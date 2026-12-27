@@ -1,0 +1,118 @@
+//! Decodes and resizes pictures on worker threads, straight to the size they are drawn at.
+use image::{RgbaImage, imageops};
+use std::sync::{Arc, Mutex, mpsc};
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Key {
+    pub path: String,
+    pub w: u32,
+    pub h: u32,
+}
+
+pub type Done = (Key, Option<RgbaImage>);
+
+const MISSING: &str = r#"<rect x="4" y="4" width="16" height="16"/>"#;
+
+#[cfg(test)]
+pub fn has_icon(name: &str) -> bool {
+    icon_paths(name) != MISSING
+}
+
+/// Original line icons on a 24x24 grid.
+fn icon_paths(name: &str) -> &'static str {
+    match name {
+        "pad" => r#"<path d="M7 8h10a4 4 0 0 1 4 4.5l-.5 4a2.2 2.2 0 0 1-4 .8L15 15H9l-1.500 2.300a2.200 2.200 0 0 1-4-.8l-.5-4A4 4 0 0 1 7 8z"/><path d="M8.500 10v3M7 11.500h3M15.500 10.800v.1M17 12.400v.1"/>"#,
+        "clock" => r#"<circle cx="12" cy="12" r="9"/><path d="M12 7v5h4"/>"#,
+        "disc" => r#"<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.500"/><path d="M7 12a5 5 0 0 1 5-5"/>"#,
+        "people" => r#"<circle cx="9" cy="8" r="3.500"/><path d="M2.500 20c0-4 2.500-6.500 6.500-6.500s6.500 2.500 6.500 6.500M15 4.800a3.500 3.500 0 0 1 0 6.400M17.500 13.800c2.500.8 4 3 4 6.200"/>"#,
+        "person" => r#"<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.500 3-7 8-7s8 2.500 8 7"/>"#,
+        "globe" => r#"<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c5 5 5 13 0 18M12 3c-5 5-5 13 0 18"/>"#,
+        "play" => r#"<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9l5 3-5 3z"/>"#,
+        "film" => r#"<rect x="3" y="5" width="18" height="14"/><path d="M7.500 5v14M16.500 5v14M3 9.700h4.500M3 14.300h4.500M16.500 9.700H21M16.500 14.300H21"/>"#,
+        "bag" => r#"<path d="M5 8h14l1 12H4zM8.500 10.500V7a3.500 3.500 0 0 1 7 0v3.500"/>"#,
+        "note" => r#"<circle cx="7" cy="18" r="2.800"/><circle cx="17" cy="16" r="2.800"/><path d="M9.800 18V6l10-2v12"/>"#,
+        "gear" => r#"<circle cx="12" cy="12" r="3.500"/><circle cx="12" cy="12" r="7"/><path d="M12 2.500V5M12 19v2.500M2.500 12H5M19 12h2.500M5.300 5.300L7 7M17 17l1.700 1.700M18.700 5.300L17 7M7 17l-1.700 1.700"/>"#,
+        "screen" => r#"<rect x="3" y="4" width="18" height="12"/><path d="M8 20h8M12 16v4"/>"#,
+        "brush" => r#"<path d="M20 3L10 13l2 2L22 5zM9 14c-3 0-3 3-6 5 4 2 9 1 9-2.500z"/>"#,
+        "refresh" => r#"<path d="M20 12a8 8 0 1 1-2.500-5.800M20 3v5h-5"/>"#,
+        "folder" => r#"<path d="M3 6h6l2 2.500h10V19H3z"/>"#,
+        "down" => r#"<path d="M4 20h16M12 4v11M7 10.500l5 5 5-5"/>"#,
+        "info" => r#"<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.500v.1"/>"#,
+        "power" => r#"<path d="M12 3v9M7 6a8 8 0 1 0 10 0"/>"#,
+        "sound" => r#"<path d="M4 9.500h4l5-4.500v14l-5-4.500H4zM16.500 9a4.500 4.500 0 0 1 0 6M19 6.500a8 8 0 0 1 0 11"/>"#,
+        "search" => r#"<circle cx="10" cy="10" r="6.500"/><path d="M15 15l6 6"/>"#,
+        _ => MISSING,
+    }
+}
+
+fn icon(name: &str, w: u32, h: u32) -> Option<RgbaImage> {
+    use resvg::{tiny_skia, usvg};
+    let svg = format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">{}</svg>"##,
+        icon_paths(name)
+    );
+    let tree = usvg::Tree::from_str(&svg, &usvg::Options::default()).ok()?;
+    let mut pix = tiny_skia::Pixmap::new(w, h)?;
+    resvg::render(&tree, tiny_skia::Transform::from_scale(w as f32 / 24.0, h as f32 / 24.0), &mut pix.as_mut());
+    // White strokes only, so colour stays white and the shader applies alpha.
+    RgbaImage::from_raw(w, h, pix.data().chunks_exact(4).flat_map(|p| [255, 255, 255, p[3]]).collect())
+}
+
+fn load(k: &Key) -> Option<RgbaImage> {
+    if let Some(name) = k.path.strip_prefix("icon:") {
+        return icon(name, k.w, k.h);
+    }
+    // Trust the contents over the extension: Steam names some PNG files .jpg.
+    let img = image::ImageReader::open(&k.path).ok()?.with_guessed_format().ok()?.decode().ok()?;
+    Some(img.resize_to_fill(k.w, k.h, imageops::FilterType::Triangle).into_rgba8())
+}
+
+pub struct Loader {
+    tx: mpsc::Sender<Key>,
+    pub rx: mpsc::Receiver<Done>,
+}
+
+impl Loader {
+    pub fn new(wake: impl Fn() + Send + Sync + 'static) -> Self {
+        let (tx, jobs) = mpsc::channel::<Key>();
+        let (done, rx) = mpsc::channel();
+        let (jobs, wake) = (Arc::new(Mutex::new(jobs)), Arc::new(wake));
+        for _ in 0..std::thread::available_parallelism().map_or(2, |n| (n.get() / 2).clamp(1, 4)) {
+            let (jobs, done, wake) = (jobs.clone(), done.clone(), wake.clone());
+            std::thread::spawn(move || {
+                loop {
+                    let Ok(k) = jobs.lock().unwrap().recv() else { return };
+                    let img = load(&k);
+                    if done.send((k, img)).is_err() {
+                        return;
+                    }
+                    wake();
+                }
+            });
+        }
+        Self { tx, rx }
+    }
+    pub fn request(&self, k: Key) {
+        let _ = self.tx.send(k);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_icon_in_the_layout_draws_something() {
+        for t in crate::state::Layout::built_in().tabs.iter().flat_map(|t| &t.tiles) {
+            let Some(name) = &t.icon else { continue };
+            assert!(has_icon(name), "{name} is missing");
+            assert!(icon(name, 48, 48).unwrap().pixels().any(|p| p[3] > 200), "{name} is empty");
+        }
+    }
+
+    #[test]
+    fn bad_files_are_reported_not_fatal() {
+        assert!(load(&Key { path: "Cargo.toml".into(), w: 8, h: 8 }).is_none());
+        assert!(load(&Key { path: "nope.png".into(), w: 8, h: 8 }).is_none());
+    }
+}

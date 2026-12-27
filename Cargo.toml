@@ -1,0 +1,45 @@
+[package]
+name = "metro360"
+version = "0.3.0"
+edition = "2024"
+
+[dependencies]
+wgpu = "30"
+winit = "0.30"
+glyphon = "0.12"
+bytemuck = { version = "1", features = ["derive"] }
+pollster = "0.4"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+gilrs = "0.11"
+kira = { version = "0.12", default-features = false, features = ["cpal"] }
+
+ureq = { version = "3", default-features = false, features = ["native-tls-no-default", "win-system-proxy", "json"] }
+resvg = { version = "0.45", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+windows-registry = "0.6"
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_LibraryLoader",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Input_XboxController",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(not(windows))'.dependencies]
+libc = "0.2"
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true
+panic = "abort"
+
+[profile.dev.package."*"]
+opt-level = 2

@@ -1,0 +1,673 @@
+{
+ "tabs": [
+  {
+   "key": "bing",
+   "title": "bing",
+   "tiles": [
+    {
+     "id": "bing.search",
+     "label": "",
+     "rect": [
+      377,
+      134,
+      585,
+      92
+     ],
+     "action": "search"
+    }
+   ]
+  },
+  {
+   "key": "home",
+   "title": "home",
+   "tiles": [
+    {
+     "id": "home.games",
+     "label": "My Games",
+     "rect": [
+      224.0,
+      31.0,
+      185.0,
+      131.0
+     ],
+     "icon": "pad",
+     "action": "my_games"
+    },
+    {
+     "id": "home.recent",
+     "label": "Play Last Game",
+     "rect": [
+      224.0,
+      164.0,
+      185.0,
+      131.0
+     ],
+     "icon": "clock",
+     "action": {
+      "recent_game": 0
+     }
+    },
+    {
+     "id": "home.steam",
+     "label": "Steam",
+     "rect": [
+      224.0,
+      297.0,
+      185.0,
+      131.0
+     ],
+     "icon": "disc",
+     "action": {
+      "open": "steam://open/main"
+     }
+    },
+    {
+     "id": "home.feature",
+     "label": "",
+     "rect": [
+      411.0,
+      31.0,
+      466.0,
+      263.0
+     ],
+     "game": 0,
+     "action": {
+      "recent_game": 0
+     }
+    },
+    {
+     "id": "home.b",
+     "label": "",
+     "rect": [
+      411.0,
+      296.0,
+      231.0,
+      133.0
+     ],
+     "game": 1,
+     "action": {
+      "recent_game": 1
+     }
+    },
+    {
+     "id": "home.c",
+     "label": "",
+     "rect": [
+      644.0,
+      296.0,
+      233.0,
+      133.0
+     ],
+     "game": 2,
+     "action": {
+      "recent_game": 2
+     }
+    },
+    {
+     "id": "home.d",
+     "label": "",
+     "rect": [
+      879.0,
+      31.0,
+      179.0,
+      131.0
+     ],
+     "game": 3,
+     "action": {
+      "recent_game": 3
+     }
+    },
+    {
+     "id": "home.e",
+     "label": "",
+     "rect": [
+      879.0,
+      164.0,
+      179.0,
+      131.0
+     ],
+     "game": 4,
+     "action": {
+      "recent_game": 4
+     }
+    },
+    {
+     "id": "home.f",
+     "label": "",
+     "rect": [
+      879.0,
+      297.0,
+      179.0,
+      131.0
+     ],
+     "game": 5,
+     "action": {
+      "recent_game": 5
+     }
+    }
+   ]
+  },
+  {
+   "key": "social",
+   "title": "social",
+   "tiles": [
+    {
+     "id": "social.friends",
+     "label": "Friends",
+     "rect": [
+      224.0,
+      31.0,
+      177.0,
+      122.0
+     ],
+     "icon": "people",
+     "action": {
+      "open": "steam://open/friends"
+     }
+    },
+    {
+     "id": "social.profile",
+     "label": "My Profile",
+     "rect": [
+      224.0,
+      154.0,
+      177.0,
+      122.0
+     ],
+     "icon": "person",
+     "action": {
+      "open": "steam://url/SteamIDMyProfile"
+     }
+    },
+    {
+     "id": "social.community",
+     "label": "Community",
+     "rect": [
+      224.0,
+      277.0,
+      177.0,
+      122.0
+     ],
+     "icon": "globe",
+     "action": {
+      "open": "steam://url/CommunityHome/"
+     }
+    }
+   ]
+  },
+  {
+   "key": "media",
+   "title": "video",
+   "tiles": [
+    {
+     "id": "media.youtube",
+     "label": "YouTube",
+     "rect": [
+      236.0,
+      76.0,
+      146.0,
+      148.0
+     ],
+     "icon": "play",
+     "action": {
+      "open": "https://www.youtube.com"
+     }
+    },
+    {
+     "id": "media.twitch",
+     "label": "Twitch",
+     "rect": [
+      236.0,
+      226.0,
+      146.0,
+      148.0
+     ],
+     "icon": "play",
+     "action": {
+      "open": "https://www.twitch.tv"
+     }
+    },
+    {
+     "id": "media.netflix",
+     "label": "Netflix",
+     "rect": [
+      384.0,
+      73.0,
+      308.0,
+      301.0
+     ],
+     "icon": "film",
+     "action": {
+      "open": "https://www.netflix.com"
+     }
+    },
+    {
+     "id": "media.prime",
+     "label": "Prime Video",
+     "rect": [
+      694.0,
+      73.0,
+      148.0,
+      150.0
+     ],
+     "icon": "film",
+     "action": {
+      "open": "https://www.primevideo.com"
+     }
+    },
+    {
+     "id": "media.disney",
+     "label": "Disney+",
+     "rect": [
+      844.0,
+      73.0,
+      198.0,
+      150.0
+     ],
+     "icon": "film",
+     "action": {
+      "open": "https://www.disneyplus.com"
+     }
+    },
+    {
+     "id": "media.plex",
+     "label": "Plex",
+     "rect": [
+      694.0,
+      225.0,
+      148.0,
+      149.0
+     ],
+     "icon": "play",
+     "action": {
+      "open": "https://app.plex.tv"
+     }
+    },
+    {
+     "id": "media.crunchyroll",
+     "label": "Crunchyroll",
+     "rect": [
+      844.0,
+      225.0,
+      198.0,
+      149.0
+     ],
+     "icon": "film",
+     "action": {
+      "open": "https://www.crunchyroll.com"
+     }
+    }
+   ]
+  },
+  {
+   "key": "games",
+   "title": "games",
+   "tiles": [
+    {
+     "id": "games.mine",
+     "label": "My Games",
+     "rect": [
+      258.0,
+      74.0,
+      155.0,
+      153.0
+     ],
+     "icon": "pad",
+     "action": "my_games"
+    },
+    {
+     "id": "games.store",
+     "label": "Game Store",
+     "rect": [
+      258.0,
+      229.0,
+      155.0,
+      149.0
+     ],
+     "icon": "bag",
+     "action": {
+      "open": "steam://store"
+     }
+    },
+    {
+     "id": "games.feature",
+     "label": "",
+     "rect": [
+      415.0,
+      74.0,
+      400.0,
+      303.0
+     ],
+     "game": 0,
+     "action": {
+      "recent_game": 0
+     }
+    },
+    {
+     "id": "games.b",
+     "label": "",
+     "rect": [
+      817.0,
+      74.0,
+      200.0,
+      151.0
+     ],
+     "game": 1,
+     "action": {
+      "recent_game": 1
+     }
+    },
+    {
+     "id": "games.c",
+     "label": "",
+     "rect": [
+      817.0,
+      227.0,
+      200.0,
+      150.0
+     ],
+     "game": 2,
+     "action": {
+      "recent_game": 2
+     }
+    }
+   ]
+  },
+  {
+   "key": "music",
+   "title": "music",
+   "tiles": [
+    {
+     "id": "music.spotify",
+     "label": "Spotify",
+     "rect": [
+      236.0,
+      76.0,
+      148.0,
+      148.0
+     ],
+     "icon": "note",
+     "action": {
+      "open": "https://open.spotify.com"
+     }
+    },
+    {
+     "id": "music.soundcloud",
+     "label": "SoundCloud",
+     "rect": [
+      236.0,
+      226.0,
+      148.0,
+      148.0
+     ],
+     "icon": "note",
+     "action": {
+      "open": "https://soundcloud.com"
+     }
+    },
+    {
+     "id": "music.ytmusic",
+     "label": "YouTube Music",
+     "rect": [
+      386.0,
+      76.0,
+      306.0,
+      298.0
+     ],
+     "icon": "note",
+     "action": {
+      "open": "https://music.youtube.com"
+     }
+    },
+    {
+     "id": "music.bandcamp",
+     "label": "Bandcamp",
+     "rect": [
+      694.0,
+      76.0,
+      158.0,
+      148.0
+     ],
+     "icon": "note",
+     "action": {
+      "open": "https://bandcamp.com"
+     }
+    },
+    {
+     "id": "music.apple",
+     "label": "Apple Music",
+     "rect": [
+      854.0,
+      76.0,
+      188.0,
+      148.0
+     ],
+     "icon": "note",
+     "action": {
+      "open": "https://music.apple.com"
+     }
+    },
+    {
+     "id": "music.tidal",
+     "label": "Tidal",
+     "rect": [
+      694.0,
+      226.0,
+      348.0,
+      148.0
+     ],
+     "icon": "note",
+     "action": {
+      "open": "https://listen.tidal.com"
+     }
+    }
+   ]
+  },
+  {
+   "key": "apps",
+   "title": "apps",
+   "tiles": [
+    {
+     "id": "apps.discord",
+     "label": "Discord",
+     "rect": [
+      236.0,
+      76.0,
+      148.0,
+      148.0
+     ],
+     "icon": "people",
+     "action": {
+      "open": "https://discord.com/app"
+     }
+    },
+    {
+     "id": "apps.downloads",
+     "label": "Downloads",
+     "rect": [
+      236.0,
+      226.0,
+      148.0,
+      148.0
+     ],
+     "icon": "bag",
+     "action": {
+      "open": "steam://open/downloads"
+     }
+    },
+    {
+     "id": "apps.store",
+     "label": "Steam Store",
+     "rect": [
+      386.0,
+      76.0,
+      306.0,
+      298.0
+     ],
+     "icon": "bag",
+     "action": {
+      "open": "steam://store"
+     }
+    },
+    {
+     "id": "apps.browser",
+     "label": "Browser",
+     "rect": [
+      694.0,
+      76.0,
+      158.0,
+      148.0
+     ],
+     "icon": "globe",
+     "action": {
+      "open": "https://www.bing.com"
+     }
+    },
+    {
+     "id": "apps.screens",
+     "label": "Screenshots",
+     "rect": [
+      854.0,
+      76.0,
+      188.0,
+      148.0
+     ],
+     "icon": "film",
+     "action": {
+      "open": "steam://open/screenshots"
+     }
+    },
+    {
+     "id": "apps.news",
+     "label": "Gaming News",
+     "rect": [
+      694.0,
+      226.0,
+      158.0,
+      148.0
+     ],
+     "icon": "globe",
+     "action": {
+      "open": "steam://open/news"
+     }
+    },
+    {
+     "id": "apps.settings",
+     "label": "Steam Settings",
+     "rect": [
+      854.0,
+      226.0,
+      188.0,
+      148.0
+     ],
+     "icon": "gear",
+     "action": {
+      "open": "steam://open/settings"
+     }
+    }
+   ]
+  },
+  {
+   "key": "settings",
+   "title": "settings",
+   "tiles": [
+    {
+     "id": "settings.display",
+     "label": "Full Screen",
+     "rect": [
+      224.0,
+      31.0,
+      203.61,
+      194.32
+     ],
+     "icon": "screen",
+     "action": "fullscreen"
+    },
+    {
+     "id": "settings.colour",
+     "label": "Tile Colour",
+     "rect": [
+      427.61,
+      31.0,
+      203.61,
+      194.32
+     ],
+     "icon": "brush",
+     "action": "accent"
+    },
+    {
+     "id": "settings.sounds",
+     "label": "Sounds",
+     "rect": [
+      631.21,
+      31.0,
+      203.61,
+      194.32
+     ],
+     "icon": "note",
+     "action": "sounds"
+    },
+    {
+     "id": "settings.rescan",
+     "label": "Rescan Games",
+     "rect": [
+      834.82,
+      31.0,
+      203.61,
+      194.32
+     ],
+     "icon": "refresh",
+     "action": "rescan"
+    },
+    {
+     "id": "settings.folder",
+     "label": "Data Folder",
+     "rect": [
+      224.0,
+      225.32,
+      203.61,
+      194.32
+     ],
+     "icon": "folder",
+     "action": "data_folder"
+    },
+    {
+     "id": "settings.minimise",
+     "label": "Hide On Launch",
+     "rect": [
+      427.61,
+      225.32,
+      203.61,
+      194.32
+     ],
+     "icon": "down",
+     "action": "minimise"
+    },
+    {
+     "id": "settings.about",
+     "label": "About",
+     "rect": [
+      631.21,
+      225.32,
+      203.61,
+      194.32
+     ],
+     "icon": "info",
+     "action": "about"
+    },
+    {
+     "id": "settings.exit",
+     "label": "Exit",
+     "rect": [
+      834.82,
+      225.32,
+      203.61,
+      194.32
+     ],
+     "icon": "power",
+     "action": "exit"
+    }
+   ]
+  }
+ ]
+}

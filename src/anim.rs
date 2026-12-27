@@ -1,0 +1,83 @@
+//! Easing curves and tweens, as pure functions of time (seconds).
+
+#[derive(Clone, Copy, Debug)]
+pub enum Ease {
+    CubicOut,
+    SineOut,
+    CubicIn,
+    SineIn,
+    QuartInOut,
+}
+
+impl Ease {
+    pub fn at(self, t: f64) -> f64 {
+        let t = t.clamp(0.0, 1.0);
+        match self {
+            Ease::CubicOut => 1.0 - (1.0 - t).powi(3),
+            Ease::SineOut => (t * std::f64::consts::FRAC_PI_2).sin(),
+            Ease::CubicIn => t.powi(3),
+            Ease::SineIn => 1.0 - (t * std::f64::consts::FRAC_PI_2).cos(),
+            Ease::QuartInOut if t < 0.5 => 8.0 * t.powi(4),
+            Ease::QuartInOut => 1.0 - (-2.0 * t + 2.0).powi(4) / 2.0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Tween {
+    pub from: f64,
+    pub to: f64,
+    pub start: f64,
+    pub dur: f64,
+    pub ease: Ease,
+}
+
+impl Tween {
+    pub fn new(from: f64, to: f64, start: f64, dur: f64, ease: Ease) -> Self {
+        Self { from, to, start, dur, ease }
+    }
+    pub fn fixed(v: f64) -> Self {
+        Self::new(v, v, 0.0, 0.0, Ease::SineOut)
+    }
+    pub fn done(&self, now: f64) -> bool {
+        now >= self.start + self.dur
+    }
+    pub fn at(&self, now: f64) -> f64 {
+        if self.done(now) {
+            return self.to;
+        }
+        self.from + (self.to - self.from) * self.ease.at((now - self.start) / self.dur)
+    }
+    /// Start a new tween from wherever this one currently is.
+    pub fn retarget(&self, to: f64, now: f64, dur: f64, ease: Ease) -> Self {
+        Self::new(self.at(now), to, now, dur, ease)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn curves_hit_endpoints_and_never_go_backwards() {
+        for e in [Ease::CubicOut, Ease::SineOut, Ease::CubicIn, Ease::SineIn, Ease::QuartInOut] {
+            assert!(e.at(0.0).abs() < 1e-9);
+            assert!((e.at(1.0) - 1.0).abs() < 1e-9);
+            let mut last = 0.0;
+            for i in 0..=100 {
+                let v = e.at(i as f64 / 100.0);
+                assert!(v >= last - 1e-12);
+                last = v;
+            }
+        }
+        assert!((Ease::QuartInOut.at(0.5) - 0.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn retarget_is_continuous() {
+        let a = Tween::new(1.0, 1.07, 0.0, 0.16, Ease::CubicOut);
+        let b = a.retarget(1.0, 0.05, 0.12, Ease::SineOut);
+        assert!((a.at(0.05) - b.at(0.05)).abs() < 1e-9);
+        assert_eq!(b.at(1.0), 1.0);
+    }
+}

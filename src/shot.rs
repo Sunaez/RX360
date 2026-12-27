@@ -1,0 +1,206 @@
+//! Development helpers: draw a scripted scene to a PNG, or time frames, without a window.
+//!   metro360 --shot out.png "search left a" [ms after the last press] [demo games] [WxH] [picture folder]
+//!   metro360 --bench
+use crate::{
+    images::Loader,
+    library::Game,
+    render::Renderer,
+    scene,
+    state::{Action, Layout, Settings, State},
+};
+use std::{error::Error, time::Instant};
+
+type Res<T> = Result<T, Box<dyn Error>>;
+
+pub fn gpu(instance: &wgpu::Instance, surface: Option<&wgpu::Surface>, backends: wgpu::Backends, screen: Option<(u32, u32)>) -> Res<(wgpu::AdapterInfo, wgpu::Device, wgpu::Queue, wgpu::Adapter)> {
+    // Best is the card the screen is plugged into.
+    let same = screen.and_then(|ids| {
+        let mut all = pollster::block_on(instance.enumerate_adapters(backends)).into_iter();
+        all.find(|a| {
+            let i = a.get_info();
+            (i.vendor, i.device) == ids && surface.is_none_or(|s| a.is_surface_supported(s))
+        })
+    });
+    let ask = instance.request_adapter(&wgpu::RequestAdapterOptions {
+        // The dashboard is light work; leave the big GPU asleep until a game starts.
+        power_preference: wgpu::PowerPreference::LowPower,
+        compatible_surface: surface,
+        ..Default::default()
+    });
+    let adapter = match same {
+        Some(a) => a,
+        None => pollster::block_on(ask)?,
+    };
+    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        required_limits: wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits()),
+        memory_hints: wgpu::MemoryHints::MemoryUsage,
+        ..Default::default()
+    }))?;
+    Ok((adapter.get_info(), device, queue, adapter))
+}
+
+fn demo(n: usize) -> Vec<Game> {
+    const NAMES: [&str; 8] =
+        ["Ember Coast", "Night Courier", "Hollow Atlas", "Paper Armada", "Quiet Orbit", "Redline Valley", "The Long Winter Below the Mountain", "Tiny Harvest"];
+    (0..n)
+        .map(|i| Game {
+            title: if i < 8 { NAMES[i].into() } else { format!("{} {}", NAMES[i % 8], i / 8 + 1) },
+            target: format!("steam://rungameid/{i}"),
+            args: String::new(),
+            cover: None,
+            wide: None,
+            last_played: (n - i) as u64,
+        })
+        .collect()
+}
+
+pub fn run(args: &[String]) -> Res<()> {
+    let arg = |i: usize| args.get(i).map(String::as_str);
+    let bench = args[0] == "--bench";
+    let (w, h) = arg(5).and_then(|s| s.split_once('x')).and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))).unwrap_or((1920u32, 1080u32));
+    let (info, device, queue, _) = gpu(&wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle()), None, wgpu::Backends::all(), None)?;
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let mut r = Renderer::new(device, queue, format, Loader::new(|| {}));
+    let tex = r.device.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = tex.create_view(&Default::default());
+    let mut s = State::new(Layout::built_in(), Settings { gamertag: "Player One".into(), ..Default::default() }, 0.0);
+    s.clock = "8:45 PM".into();
+    s.set_games(demo(arg(4).and_then(|n| n.parse().ok()).unwrap_or(if bench { 500 } else { 24 })));
+    let pictures = arg(6).map(|d| crate::find_pictures(d.as_ref())).unwrap_or_default();
+    let pics = |id: &str| pictures.get(id).cloned();
+    let settle = |r: &mut Renderer, s: &State, t: f64| {
+        loop {
+            r.receive();
+            let over = s.guide.as_ref().is_some_and(|g| g.over_game);
+            let layers = if over { scene::build_overlay(s, t) } else { scene::build(s, &pics, t) };
+            r.draw(&layers, w, h, &view, wgpu::Color::TRANSPARENT);
+            if !r.loading() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    };
+
+    if bench {
+        // Every moving scene at a chosen frame rate. "First" is a cold start, "again" is the same thing repeated.
+        let hz: f64 = arg(1).and_then(|h| h.parse().ok()).unwrap_or(540.0);
+        println!("{} ({:?}), {w}x{h}, 500 games, {hz} Hz = {:.2} ms per frame", info.name, info.backend, 1000.0 / hz);
+        settle(&mut r, &s, 5.0);
+        let start = Instant::now();
+        for l in scene::upcoming(&s, &pics) {
+            r.warm(&l, w, h);
+        }
+        println!("preparing ahead took {:.1} ms", start.elapsed().as_secs_f64() * 1000.0);
+        r.cpu_only = true;
+        let mut t = 10.0;
+        for round in ["first", "again"] {
+            for (name, script) in [
+                ("tab slide", vec![Action::NextTab; 7]),
+                ("focus move", vec![Action::Left, Action::Up, Action::Right, Action::Down, Action::Left]),
+                ("My Games", vec![Action::Right; 12]),
+                ("guide", vec![Action::Guide, Action::Down, Action::Right, Action::Guide]),
+            ] {
+                s = State::new(Layout::built_in(), Settings::default(), 0.0);
+                s.set_games(demo(500));
+                if name == "focus move" {
+                    s.tab = s.layout.tabs.len() - 1;
+                }
+                if name == "My Games" {
+                    s.input(Action::Up, t);
+                    s.input(Action::Activate, t + 1.0);
+                    t += 5.0;
+                }
+                let mut ms = vec![];
+                for a in script {
+                    if a == Action::Guide { s.guide_press(false, t) } else { s.input(a, t) }
+                    for _ in 0..(hz * 0.45) as usize {
+                        t += 1.0 / hz;
+                        let start = Instant::now();
+                        s.tick(t);
+                        r.receive();
+                        r.draw(&scene::build(&s, &|_| None, t), w, h, &view, wgpu::Color::BLACK);
+                        ms.push(start.elapsed().as_secs_f64() * 1000.0);
+                        r.device.poll(wgpu::PollType::wait_indefinitely())?;
+                    }
+                }
+                let late = ms.iter().filter(|m| **m > 1000.0 / hz).count();
+                ms.sort_by(f64::total_cmp);
+                let at = |q: f64| ms[((ms.len() - 1) as f64 * q) as usize];
+                println!("{name:11} {round}: median {:.2}  99% {:.2}  worst {:.2} ms, over budget {late} of {}", at(0.5), at(0.99), at(1.0), ms.len());
+            }
+        }
+        return Ok(());
+    }
+
+    let mut t = 5.0;
+    for word in arg(2).unwrap_or("").split_whitespace() {
+        t += 5.0;
+        s.tick(t);
+        let a = match word {
+            "left" => Action::Left,
+            "right" => Action::Right,
+            "up" => Action::Up,
+            "down" => Action::Down,
+            "a" => Action::Activate,
+            "b" => Action::Back,
+            "y" => Action::Search,
+            "lb" => Action::PrevTab,
+            "rb" => Action::NextTab,
+            "x" => Action::Details,
+            "start" => Action::Options,
+            "lt" => Action::JumpBack,
+            "rt" => Action::JumpNext,
+            "ls" => Action::Caps,
+            "osk" => {
+                s.open_osk(t);
+                continue;
+            }
+            "battery" => {
+                s.pads = Some([Some(crate::pad::Battery::Level(2)), None, None, None]);
+                continue;
+            }
+            "guide" | "over" => {
+                s.guide_press(word == "over", t);
+                continue;
+            }
+            _ => {
+                word.trim_start_matches("type:").replace('_', " ").chars().for_each(|c| s.type_char(c));
+                continue;
+            }
+        };
+        s.input(a, t);
+    }
+    t += arg(3).and_then(|m| m.parse::<f64>().ok()).unwrap_or(1000.0) / 1000.0;
+    s.tick(t);
+    settle(&mut r, &s, t);
+
+    let stride = (w * 4).next_multiple_of(256);
+    let buf = r.device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: (stride * h) as u64,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut enc = r.device.create_command_encoder(&Default::default());
+    enc.copy_texture_to_buffer(
+        tex.as_image_copy(),
+        wgpu::TexelCopyBufferInfo { buffer: &buf, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(stride), rows_per_image: None } },
+        tex.size(),
+    );
+    r.queue.submit([enc.finish()]);
+    buf.map_async(wgpu::MapMode::Read, .., |r| r.expect("read back"));
+    r.device.poll(wgpu::PollType::wait_indefinitely())?;
+    let data = buf.get_mapped_range(..)?;
+    let rows: Vec<u8> = data.chunks_exact(stride as usize).flat_map(|r| &r[..w as usize * 4]).copied().collect();
+    image::save_buffer(arg(1).ok_or("missing output path")?, &rows, w, h, image::ExtendedColorType::Rgba8)?;
+    Ok(())
+}

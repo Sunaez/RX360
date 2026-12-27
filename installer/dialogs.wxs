@@ -29,7 +29,7 @@
           <Publish Event="EndDialog" Value="Return" />
         </Control>
         <Control Id="GoRepair" Type="PushButton" X="14" Y="203" Width="62" Height="17" Hidden="yes" Text="&amp;Repair" ShowCondition="Installed">
-          <Publish Event="ReinstallMode" Value="emus" />
+          <Publish Event="ReinstallMode" Value="amus" />
           <Publish Event="Reinstall" Value="ALL" />
           <Publish Property="DOING" Value="Repairing" />
           <Publish Event="EndDialog" Value="Return" />

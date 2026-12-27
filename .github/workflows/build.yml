@@ -44,8 +44,9 @@ jobs:
           cp target/x86_64-pc-windows-gnu/release/rx360.exe dist/
           installer/build.sh dist/rx360.exe dist/RX360.msi
           (cd dist && sha256sum rx360.exe RX360.msi > SHA256SUMS.txt && cat SHA256SUMS.txt)
-          # The same as a later version, only to test updating
+          # The same as a later version, twice, only to test updating
           installer/build.sh dist/rx360.exe next/next.msi 99.0.0
+          installer/build.sh dist/rx360.exe next/again.msi 99.0.0
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: RX360
@@ -75,7 +76,7 @@ jobs:
           path: next
       - name: Install, start, change, update and uninstall on Windows
         shell: pwsh
-        run: installer/check.ps1 -Msi dist/RX360.msi -Next next/next.msi
+        run: installer/check.ps1 -Msi dist/RX360.msi -Next next/next.msi -Again next/again.msi
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')

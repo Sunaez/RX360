@@ -1,9 +1,11 @@
 # Tries the installer on a real Windows, as part of .github/workflows/build.yml. It installs, changes and
 # removes RX360 for the user it runs as, so do not run it where RX360 is in use.
-param([Parameter(Mandatory)] [string] $Msi, [Parameter(Mandatory)] [string] $Next)
+param([Parameter(Mandatory)] [string] $Msi, [Parameter(Mandatory)] [string] $Next, [Parameter(Mandatory)] [string] $Again)
 $ErrorActionPreference = 'Stop'
 $Msi = (Resolve-Path $Msi).Path
 $Next = (Resolve-Path $Next).Path
+$Again = (Resolve-Path $Again).Path
+$whole = (Get-FileHash (Join-Path (Split-Path $Msi) rx360.exe)).Hash
 if (-not $env:CI) { throw 'This is for the build machine only' }
 
 $program = "$env:LOCALAPPDATA\Programs\RX360\rx360.exe"
@@ -77,7 +79,6 @@ try {
     Check 'it does not start with Windows' (Startup) ''
     Check 'it is on the list of apps' (@(Entry).Count) 1
     $said.Add("its place there: $((Entry).PSPath -replace '.*::', '')")
-    $said.Add("it needs administrator rights: $([bool] (Select-String -Path msi.log -Pattern 'MsiRunningElevated|requires elevation' -Quiet)); UAC: $((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System').EnableLUA)")
     Check 'it is installed for one user' ((Whom (Entry).PSChildName) -join ',') 2
     Check 'the list offers Modify' ((Entry).NoModify) ''
 
@@ -121,7 +122,7 @@ try {
         Click '&Repair'
         Click '&Finish'
     }) 0
-    Check 'the program is whole again' ((Get-Item $program).Length -gt 1MB) $true
+    Check 'the program is whole again' (Get-FileHash $program).Hash $whole
 
     # Updating it
     if (-not (Test-Path $run)) { New-Item $run | Out-Null }
@@ -129,6 +130,10 @@ try {
     Set-ItemProperty $run Other 'other.exe'
     Check 'updates' (Install '/i', "`"$Next`"") 0
     Check 'only the new version is on the list' ((Entry).DisplayVersion) '99.0.0'
+    Check 'the program is whole' (Get-FileHash $program).Hash $whole
+    Check 'another build of the same version installs' (Install '/i', "`"$Again`"") 0
+    Check 'there is still only one' (@(Entry).Count) 1
+    Check 'the program is still whole' (Get-FileHash $program).Hash $whole
     Check 'the Start menu stays as chosen' (Test-Path $start) $false
     Check 'the desktop stays as chosen' (Test-Path $desktop) $true
     Check 'starting with Windows stays on' (Startup) "`"$program`" --background"

@@ -10,6 +10,9 @@
     <!-- A newer version takes the place of the older one, and shortcuts stay as they were chosen. -->
     <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of RX360 is already installed." />
 
+    <!-- Always write the program, whatever is there. Windows would otherwise keep a damaged one. -->
+    <Property Id="REINSTALLMODE" Value="amus" />
+
     <Icon Id="rx360.ico" SourceFile="$(var.Root)/assets/rx360.ico" />
     <Property Id="ARPPRODUCTICON" Value="rx360.ico" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/Sunaez/RX360" />

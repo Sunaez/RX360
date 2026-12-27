@@ -1,23 +1,29 @@
 //! Everything the dashboard knows and how input changes it. No window, GPU or OS calls.
+//! The screens that open over the dashboard are in `shelf.rs` and `lists.rs`.
 use crate::{
     anim::{Ease, Tween},
     audio::Sound,
-    guide::{Guide, MediaKey},
-    library::Game,
+    friends::Friends,
+    guide::{Control, Guide, MediaKey, Player},
+    library::{Book, Game, Source, Swap, unix_now},
+    lists::{Entry, Keys, Question},
     osk::Osk,
     pad::{Battery, Pads},
     picker::{Ask, Picker},
+    shelf::{Screen, Show, Which},
+    tube::Tube,
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, path::PathBuf};
 
 pub const SLIDE: f64 = 0.420;
+/// A slide that starts before the last one has finished has no slow start.
+const HURRIED: f64 = 0.260;
 pub const TOAST: f64 = 2.8;
 pub const FADE: f64 = 0.28;
-pub const COVER_W: f64 = 188.0;
-pub const COVER_GAP: f64 = 8.0;
-pub const STRIP_X: f64 = 75.0;
-pub const SEARCH_MAX: usize = 120;
+pub const TEXT_MAX: usize = 120;
+/// The target of the YouTube app, which this launcher installs and starts itself.
+pub const YOUTUBE: &str = "rx360:youtube";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
@@ -27,6 +33,7 @@ pub enum Action {
     Down,
     Activate,
     Back,
+    /// Y
     Search,
     PrevTab,
     NextTab,
@@ -37,7 +44,7 @@ pub enum Action {
     /// Triggers
     JumpBack,
     JumpNext,
-    /// Stick clicks, for the on-screen keyboard
+    /// Stick clicks. The left one goes to the row of tabs; both work the on-screen keyboard.
     Caps,
     Symbols,
     /// Handled by the window code, which knows whether a game is in front.
@@ -48,9 +55,21 @@ pub enum Action {
 #[serde(rename_all = "snake_case")]
 pub enum TileAction {
     Open(String),
+    /// The n-th most recently opened game or app.
+    Recent(usize),
     RecentGame(usize),
+    RecentApp(usize),
+    /// The n-th friend who is online.
+    Friend(usize),
     MyGames,
-    Search,
+    MyApps,
+    MyPins,
+    Friends,
+    Youtube,
+    Browser,
+    Personalise,
+    Startup,
+    Boot,
     Fullscreen,
     Accent,
     Sounds,
@@ -69,9 +88,9 @@ pub struct Tile {
     pub rect: [f64; 4],
     #[serde(default)]
     pub icon: Option<String>,
-    /// Show the n-th most recently played game on this tile.
+    /// A brand from `brands.rs`, shown in its own colour.
     #[serde(default)]
-    pub game: Option<usize>,
+    pub logo: Option<String>,
     pub action: TileAction,
 }
 
@@ -96,7 +115,21 @@ pub struct Layout {
 
 impl Layout {
     pub fn parse(json: &str) -> Result<Self, String> {
-        let l: Layout = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        let mut v: serde_json::Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        // Layouts made before 0.5 may still have the web search tile.
+        if let Some(tabs) = v["tabs"].as_array_mut() {
+            for t in tabs.iter_mut() {
+                if let Some(tiles) = t["tiles"].as_array_mut() {
+                    let before = tiles.len();
+                    tiles.retain(|t| t["action"] != "search");
+                    if tiles.is_empty() && before > 0 {
+                        t["gone"] = true.into();
+                    }
+                }
+            }
+            tabs.retain(|t| t["gone"] != true);
+        }
+        let l: Layout = serde_json::from_value(v).map_err(|e| e.to_string())?;
         if l.tabs.is_empty() || l.tabs.iter().any(|t| t.tiles.is_empty()) {
             return Err("every tab needs at least one tile".into());
         }
@@ -107,6 +140,24 @@ impl Layout {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Sort {
+    Title,
+    TitleBack,
+    Recent,
+    /// In the order they were pinned.
+    Added,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TileStyle {
+    Gradient,
+    Flat,
+    Glass,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -115,27 +166,83 @@ pub struct Settings {
     pub minimise_on_launch: bool,
     /// Look online for artwork that is not on this PC.
     pub download_artwork: bool,
-    /// My Games shows the most recently played first instead of A to Z.
-    pub recent_first: bool,
+    pub sort_games: Sort,
+    pub sort_apps: Sort,
+    pub sort_pins: Sort,
     /// The user's own key for steamgriddb.com. Empty until they add one.
     pub steamgriddb_key: String,
+    /// The user's own Steam Web API key, for the friends list.
+    pub steam_key: String,
+    /// Wait in the background from the moment Windows starts, ready for the Guide.
+    pub startup: bool,
+    /// Open the dashboard when Windows starts.
+    pub boot: bool,
+    /// Where this program was when Windows was last told to start it.
+    pub startup_exe: String,
+    /// A version of VacuumTube the user does not want to be asked about.
+    pub tube_skip: String,
     pub accent: [u8; 3],
     pub gamertag: String,
+    /// One of `THEMES`, or "picture", or "game". Empty: the user's picture if there is one.
+    pub background: String,
+    /// How much darker a picture in the background is made, in percent.
+    pub background_dim: u8,
+    pub tile_style: TileStyle,
+    /// Brand tiles in their own colour rather than the tile colour.
+    pub brand_colours: bool,
+    pub show_clock: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { fullscreen: true, sounds: true, minimise_on_launch: true, download_artwork: true, recent_first: false, steamgriddb_key: String::new(), accent: ACCENTS[0].1, gamertag: String::new() }
+        Self {
+            fullscreen: true,
+            sounds: true,
+            minimise_on_launch: true,
+            download_artwork: true,
+            sort_games: Sort::Title,
+            sort_apps: Sort::Title,
+            sort_pins: Sort::Added,
+            steamgriddb_key: String::new(),
+            steam_key: String::new(),
+            startup: false,
+            boot: false,
+            startup_exe: String::new(),
+            tube_skip: String::new(),
+            accent: ACCENTS[0].1,
+            gamertag: String::new(),
+            background: String::new(),
+            background_dim: 20,
+            tile_style: TileStyle::Gradient,
+            brand_colours: true,
+            show_clock: true,
+        }
     }
 }
 
-pub const ACCENTS: [(&str, [u8; 3]); 6] = [
+pub const ACCENTS: [(&str, [u8; 3]); 10] = [
     ("Green", [2, 141, 2]),
     ("Blue", [0, 114, 198]),
+    ("Teal", [0, 128, 128]),
     ("Purple", [104, 33, 122]),
+    ("Pink", [200, 40, 120]),
     ("Red", [178, 29, 34]),
     ("Orange", [210, 95, 10]),
+    ("Gold", [176, 132, 16]),
     ("Graphite", [70, 76, 80]),
+    ("Black", [24, 26, 28]),
+];
+
+/// Background colours from the top, a little below the middle, and the bottom.
+pub const THEMES: [(&str, [[u8; 3]; 3]); 8] = [
+    ("Silver", [[60, 65, 67], [102, 107, 109], [199, 201, 200]]),
+    ("Midnight", [[10, 12, 16], [22, 26, 34], [48, 56, 70]]),
+    ("Ocean", [[6, 28, 54], [14, 62, 104], [84, 146, 186]]),
+    ("Forest", [[10, 34, 20], [24, 70, 42], [118, 160, 112]]),
+    ("Ember", [[42, 10, 12], [104, 28, 24], [206, 112, 62]]),
+    ("Violet", [[28, 14, 48], [70, 36, 104], [160, 120, 190]]),
+    ("Dusk", [[24, 28, 52], [92, 60, 98], [226, 150, 120]]),
+    ("Black", [[0, 0, 0], [8, 8, 8], [22, 22, 22]]),
 ];
 
 #[derive(Clone, Debug, PartialEq)]
@@ -143,27 +250,38 @@ pub enum Effect {
     Play(Sound),
     Open { target: String, args: String, game: bool },
     SaveSettings,
+    SaveBook,
     Fullscreen(bool),
     Rescan,
     GetArtwork,
     /// Ask SteamGridDB; the answers carry the same number.
     Grid(u64, Ask),
-    /// Read a SteamGridDB key from the clipboard.
-    PasteKey,
+    /// Find a large picture to go behind the details of this one.
+    Hero(Box<Game>),
+    /// Read a key from the clipboard.
+    PasteKey(Keys),
+    /// Ask Steam who is online.
+    Friends,
     DataFolder,
+    /// Show a file in its folder.
+    ShowFile(PathBuf),
+    /// Let the user pick a file with the system's own window.
+    Choose(crate::lists::File),
+    AddOwn { app: bool, game: Box<Game> },
+    RenameOwn { app: bool, target: String, old: String, title: String },
+    RemoveOwn { app: bool, target: String },
+    /// Tell Windows whether to start this program.
+    Startup,
+    Browser,
+    TubeInstall,
     /// The Guide opened: give it a window of its own if a game is in front.
     GuideShown { over_game: bool },
     GuideGone { back_to_game: bool },
     ShowLauncher,
+    /// Bring the running game to the front.
+    Resume,
     Media(MediaKey),
     Exit,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct Slide {
-    pub from: usize,
-    pub to: usize,
-    pub start: f64,
 }
 
 /// When the next frame is needed.
@@ -174,73 +292,142 @@ pub enum Wake {
     Never,
 }
 
+/// A place in `games` or `apps`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Ref {
+    pub app: bool,
+    pub i: usize,
+}
+
+/// What the pointer is over.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Hit {
+    Tab(usize),
+    Tile(usize),
+    Cover(usize),
+    /// A button above the covers.
+    Drop(usize),
+    MenuRow(usize),
+    /// A row of whichever list is open.
+    Row(usize),
+    GuidePage(usize),
+    GuideRow(usize),
+    Control(Control),
+    Key(usize, usize),
+    Pick(usize),
+}
+
+/// How to come into a tab.
+#[derive(Clone, Copy)]
+enum Enter {
+    /// At the left or right side, near this height.
+    Left(f64),
+    Right(f64),
+    Usual,
+}
+
 pub struct State {
     pub layout: Layout,
     pub settings: Settings,
+    pub book: Book,
     pub games: Vec<Game>,
-    /// Indices into `games`, most recently played first.
-    pub recent: Vec<usize>,
+    pub apps: Vec<Game>,
+    /// Most recently opened first.
+    pub recent: Vec<Ref>,
     pub scanning: bool,
+    pub scanning_apps: bool,
     pub tab: usize,
     pub focus: Vec<usize>,
-    pub slide: Option<Slide>,
-    queued: Option<isize>,
+    /// Where the eye is while moving about, so that going right and then left again comes back
+    /// to the same tile.
+    anchor: (f64, f64),
+    /// The row of tabs has the focus instead of a tile.
+    pub bar: bool,
+    pub bar_glow: Tween,
+    /// Which tab is in view; between two while sliding.
+    pub view: Tween,
     /// Tile scales that are not at rest.
     scales: HashMap<(usize, usize), Tween>,
-    pub games_open: bool,
-    pub games_anim: Tween,
-    pub sel: usize,
-    pub scroll: Tween,
-    pub cover_scales: HashMap<usize, Tween>,
-    pub query: String,
+    /// Screens over the dashboard, the one in front last.
+    pub screens: Vec<Screen>,
+    /// The last screen closed, while it fades.
+    pub leaving: Option<Screen>,
+    pub screens_anim: Tween,
+    pub shows: HashMap<Which, Show>,
+    /// The selected game or app on each shelf, to find it again when the lists change.
+    pub(crate) kept: HashMap<Which, String>,
     pub toast: Option<(String, f64)>,
     pub entrance: Tween,
     pub guide: Option<Guide>,
     pub osk: Option<Osk>,
     pub picker: Option<Picker>,
+    pub entry: Option<Entry>,
+    pub question: Option<Question>,
     pub(crate) last_ticket: u64,
     pub pads: Option<Pads>,
+    pub friends: Friends,
+    pub tube: Tube,
+    pub player: Player,
+    /// The title of the game that is running, if its window was found.
+    pub running: Option<String>,
     /// The F3 frame rate display.
     pub meter: Option<String>,
     pub(crate) last_guide: f64,
-    /// Shown in the Guide; kept up to date by the window code.
+    /// These two are kept up to date by the window code. The second is everything the window
+    /// shows, in design coordinates; it is larger than 1280x720 unless the window is 16:9.
     pub clock: String,
+    pub window: [f64; 4],
     pub(crate) fx: Vec<Effect>,
 }
 
 impl State {
     pub fn new(layout: Layout, settings: Settings, now: f64) -> Self {
         let tab = layout.tabs.iter().position(|t| t.key == "home").unwrap_or(0);
-        let focus = layout.tabs.iter().map(default_focus).collect();
+        let focus: Vec<usize> = layout.tabs.iter().map(default_focus).collect();
+        let anchor = anchor_of(&layout.tabs[tab].tiles[focus[tab]]);
         let mut s = Self {
             layout,
             settings,
+            book: Book::default(),
             games: vec![],
+            apps: vec![],
             recent: vec![],
             scanning: true,
+            scanning_apps: true,
             tab,
             focus,
-            slide: None,
-            queued: None,
+            anchor,
+            bar: false,
+            bar_glow: Tween::fixed(0.0),
+            view: Tween::fixed(tab as f64),
             scales: HashMap::new(),
-            games_open: false,
-            games_anim: Tween::fixed(0.0),
-            sel: 0,
-            scroll: Tween::fixed(0.0),
-            cover_scales: HashMap::new(),
-            query: String::new(),
+            screens: vec![],
+            leaving: None,
+            screens_anim: Tween::fixed(0.0),
+            shows: HashMap::new(),
+            kept: HashMap::new(),
             toast: None,
             entrance: Tween::new(0.0, 1.0, now, 0.470, Ease::CubicOut),
             guide: None,
             osk: None,
             picker: None,
+            entry: None,
+            question: None,
             last_ticket: 0,
             pads: None,
+            friends: Friends::default(),
+            tube: Tube::default(),
+            player: Player::default(),
+            running: None,
             meter: None,
             last_guide: -1.0,
             clock: String::new(),
+            window: [0.0, 0.0, 1280.0, 720.0],
             fx: vec![],
         };
+        // The dashboard's own apps can be pinned and found before the PC has been searched.
+        s.set_apps(vec![]);
+        s.scanning_apps = true;
         s.play(Sound::Start);
         s.scale_to((tab, s.focus[tab]), 1.07, now);
         s
@@ -264,23 +451,70 @@ impl State {
         self.toast = Some((msg.into(), now));
     }
 
+    pub fn item(&self, r: Ref) -> &Game {
+        if r.app { &self.apps[r.i] } else { &self.games[r.i] }
+    }
+
+    pub fn find(&self, target: &str) -> Option<Ref> {
+        let at = |app: bool, v: &[Game]| v.iter().position(|g| g.target == target).map(|i| Ref { app, i });
+        at(false, &self.games).or_else(|| at(true, &self.apps))
+    }
+
+    pub fn is_hidden(&self, g: &Game) -> bool {
+        self.book.hidden.contains(&g.target)
+    }
+
     pub fn set_games(&mut self, mut games: Vec<Game>) {
-        let keep = self.games.get(self.sel).map(|g| g.target.clone());
         crate::library::sort(&mut games);
-        if self.settings.recent_first {
-            games.sort_by_key(|g| std::cmp::Reverse(g.last_played));
-        }
-        self.recent = (0..games.len()).collect();
-        self.recent.sort_by_key(|&i| std::cmp::Reverse(games[i].last_played));
-        self.sel = keep.and_then(|k| games.iter().position(|g| g.target == k)).unwrap_or(0);
+        self.with_opened(&mut games);
         self.games = games;
         self.scanning = false;
-        self.cover_scales.clear();
-        if self.games_open {
-            // Still show which one is selected.
-            self.cover_scales.insert(self.sel, Tween::fixed(1.07));
+        self.refresh();
+    }
+
+    /// The apps on this PC, joined by the dashboard's own.
+    pub fn set_apps(&mut self, mut apps: Vec<Game>) {
+        let mut names: std::collections::HashSet<String> = apps.iter().map(|a| a.title.to_lowercase()).collect();
+        let mut web = vec![];
+        for t in self.layout.tabs.iter().flat_map(|t| &t.tiles) {
+            let target = match &t.action {
+                TileAction::Open(u) if u.starts_with("http") => u.as_str(),
+                TileAction::Youtube => YOUTUBE,
+                _ => continue,
+            };
+            // An installed app is better than the website of the same name.
+            if names.insert(t.label.to_lowercase()) || target == YOUTUBE {
+                let icon = t.logo.as_ref().map(|l| PathBuf::from(format!("logo:{l}")));
+                web.push(Game { title: t.label.clone(), target: target.into(), icon, source: Source::Web, ..Default::default() });
+            }
         }
-        self.scroll = Tween::fixed(self.scroll_for(self.sel));
+        apps.extend(web);
+        crate::library::sort(&mut apps);
+        self.with_opened(&mut apps);
+        self.apps = apps;
+        self.scanning_apps = false;
+        self.refresh();
+    }
+
+    fn with_opened(&self, v: &mut [Game]) {
+        for g in v {
+            g.last_played = g.last_played.max(self.book.opened.get(&g.target).copied().unwrap_or(0));
+        }
+    }
+
+    /// Bring everything that is worked out from the lists up to date.
+    pub(crate) fn refresh(&mut self) {
+        let games = (0..self.games.len()).map(|i| Ref { app: false, i });
+        // Apps never opened are not worth a tile on Home; games are, as a suggestion.
+        let apps = (0..self.apps.len()).map(|i| Ref { app: true, i }).filter(|r| self.apps[r.i].last_played > 0);
+        let mut v: Vec<Ref> = games.chain(apps).filter(|&r| !self.is_hidden(self.item(r))).collect();
+        v.sort_by_key(|&r| std::cmp::Reverse(self.item(r).last_played));
+        self.recent = v;
+        // It would still be drawn while it fades, with places that no longer mean the same.
+        if matches!(self.leaving, Some(Screen::Shelf(_))) {
+            self.leaving = None;
+        }
+        self.refresh_shelves();
     }
 
     /// Artwork has arrived for a game.
@@ -288,6 +522,25 @@ impl State {
         for g in self.games.iter_mut().filter(|g| g.target == target) {
             g.cover = g.cover.take().or(cover.clone());
             g.wide = g.wide.take().or(wide.clone());
+        }
+    }
+
+    pub fn set_hero(&mut self, target: &str, hero: PathBuf) {
+        for g in self.games.iter_mut().chain(&mut self.apps).filter(|g| g.target == target) {
+            g.hero = Some(hero.clone());
+        }
+    }
+
+    pub fn set_info(&mut self, found: Vec<(String, std::sync::Arc<crate::library::Info>)>) {
+        for (t, i) in found {
+            self.games.iter_mut().filter(|g| g.target == t).for_each(|g| g.info = Some(i.clone()));
+        }
+        self.refresh_shelves();
+    }
+
+    pub fn set_icon(&mut self, target: &str, icon: PathBuf) {
+        for g in self.games.iter_mut().chain(&mut self.apps).filter(|g| g.target == target) {
+            g.icon = Some(icon.clone());
         }
     }
 
@@ -307,16 +560,46 @@ impl State {
         }
     }
 
-    pub fn recent_game(&self, n: usize) -> Option<&Game> {
-        self.recent.get(n).map(|&i| &self.games[i])
+    pub fn recent_of(&self, app: bool, n: usize) -> Option<Ref> {
+        self.recent.iter().filter(|r| r.app == app).nth(n).copied()
     }
 
-    /// True while letters should go to the search box.
-    pub fn typing(&self) -> bool {
-        if self.picker.is_some() {
-            return self.guide.is_none() && self.osk.is_some();
+    /// The game or app a tile stands for.
+    pub fn tile_item(&self, t: &Tile) -> Option<Ref> {
+        if let Some(w) = self.book.tiles.get(&t.id) {
+            return self.find(&w.target);
         }
-        self.guide.is_none() && !self.games_open && self.focused_tile().action == TileAction::Search
+        match &t.action {
+            TileAction::Recent(n) => self.recent.get(*n).copied(),
+            TileAction::RecentGame(n) => self.recent_of(false, *n),
+            TileAction::RecentApp(n) => self.recent_of(true, *n),
+            TileAction::Youtube => self.find(YOUTUBE),
+            // The app itself, if it is installed, rather than its website.
+            TileAction::Open(u) => self.find(u).or_else(|| {
+                let same = |g: &Game| u.starts_with("http") && g.title.eq_ignore_ascii_case(&t.label);
+                self.apps.iter().position(same).map(|i| Ref { app: true, i })
+            }),
+            _ => None,
+        }
+    }
+
+    pub fn swapped(&self, t: &Tile) -> Option<&Swap> {
+        self.book.tiles.get(&t.id)
+    }
+
+    /// Whether another app can take this tile's place.
+    pub fn can_swap(&self, tab: usize, t: &Tile) -> bool {
+        matches!(self.layout.tabs[tab].key.as_str(), "media" | "music" | "apps") && matches!(t.action, TileAction::Open(_) | TileAction::Youtube | TileAction::Browser)
+    }
+
+    /// Tiles for friends are only there while there is a friend to show.
+    pub fn shown(&self, t: &Tile) -> bool {
+        !matches!(t.action, TileAction::Friend(n) if n >= self.friends.online.len())
+    }
+
+    /// True while letters should go to a text box.
+    pub fn typing(&self) -> bool {
+        self.guide.is_none() && self.osk.is_some()
     }
 
     pub fn focused_tile(&self) -> &Tile {
@@ -324,21 +607,24 @@ impl State {
     }
 
     pub fn type_char(&mut self, c: char) {
-        let q = self.text();
-        if !c.is_control() && q.chars().count() < SEARCH_MAX {
+        if let Some(q) = self.text()
+            && !c.is_control()
+            && q.chars().count() < TEXT_MAX
+        {
             q.push(c);
         }
     }
 
     pub fn delete_char(&mut self) {
-        self.text().pop();
+        self.text().map(String::pop);
     }
 
     /// The box that letters go to.
-    fn text(&mut self) -> &mut String {
-        match &mut self.picker {
-            Some(p) => &mut p.query,
-            None => &mut self.query,
+    fn text(&mut self) -> Option<&mut String> {
+        match (&mut self.entry, &mut self.picker) {
+            (Some(e), _) => Some(&mut e.text),
+            (None, Some(p)) => Some(&mut p.query),
+            _ => None,
         }
     }
 
@@ -353,125 +639,123 @@ impl State {
     }
 
     pub fn set_focus(&mut self, tile: usize, now: f64) {
+        self.leave_bar(now);
         let old = self.focus[self.tab];
         if old != tile {
             self.scale_to((self.tab, old), 1.0, now);
             self.scale_to((self.tab, tile), 1.07, now);
             self.focus[self.tab] = tile;
+            self.anchor = anchor_of(self.focused_tile());
             self.play(Sound::Focus);
         }
     }
 
     pub fn go_tab(&mut self, to: usize, now: f64) {
-        if to == self.tab || to >= self.layout.tabs.len() || self.slide.is_some() {
+        self.enter_tab(to, Enter::Usual, now);
+    }
+
+    fn enter_tab(&mut self, to: usize, how: Enter, now: f64) {
+        if to == self.tab || to >= self.layout.tabs.len() {
             return;
         }
         self.scale_to((self.tab, self.focus[self.tab]), 1.0, now);
-        self.slide = Some(Slide { from: self.tab, to, start: now });
+        self.view = if self.view.done(now) {
+            Tween::new(self.tab as f64, to as f64, now, SLIDE, Ease::QuartInOut)
+        } else {
+            self.view.retarget(to as f64, now, HURRIED, Ease::CubicOut)
+        };
         self.tab = to;
-        self.scale_to((to, self.focus[to]), 1.07, now);
+        let tab = &self.layout.tabs[to];
+        self.focus[to] = match how {
+            Enter::Usual => default_focus(tab),
+            Enter::Left(y) => self.edge(tab, true, y),
+            Enter::Right(y) => self.edge(tab, false, y),
+        };
+        let mut at = anchor_of(self.focused_tile());
+        if let Enter::Left(y) | Enter::Right(y) = how {
+            let [_, top, _, h] = self.focused_tile().rect;
+            at.1 = y.clamp(top, top + h);
+        }
+        self.anchor = at;
+        if !self.bar {
+            self.scale_to((to, self.focus[to]), 1.07, now);
+        }
         self.play(Sound::Tab);
     }
 
+    /// The tile at one side of a tab that is nearest to a height.
+    fn edge(&self, tab: &Tab, left: bool, y: f64) -> usize {
+        let side = |t: &Tile| if left { t.rect[0] } else { -(t.rect[0] + t.rect[2]) };
+        let all = || tab.tiles.iter().enumerate().filter(|(_, t)| self.shown(t));
+        let end = all().map(|(_, t)| side(t)).fold(f64::MAX, f64::min);
+        let miss = |t: &Tile| (t.rect[1] - y).max(y - t.rect[1] - t.rect[3]).max(0.0);
+        all().filter(|(_, t)| side(t) < end + 8.0).min_by(|a, b| miss(a.1).total_cmp(&miss(b.1))).map_or(0, |(i, _)| i)
+    }
+
+    /// Going right comes in on the left of the next tab, and going left on the right of the previous one.
     fn step_tab(&mut self, d: isize, now: f64) {
         if let Some(to) = self.tab.checked_add_signed(d) {
-            self.go_tab(to, now);
+            let y = self.anchor.1;
+            self.enter_tab(to, if d > 0 { Enter::Left(y) } else { Enter::Right(y) }, now);
         }
     }
 
-    pub fn scroll_max(&self) -> f64 {
-        (self.games.len() as f64 * (COVER_W + COVER_GAP) - COVER_GAP - (1280.0 - 2.0 * STRIP_X)).max(0.0)
-    }
-
-    /// Keep the selected cover near the middle of the screen.
-    fn scroll_for(&self, i: usize) -> f64 {
-        let x = i as f64 * (COVER_W + COVER_GAP);
-        (x - (1280.0 - 2.0 * STRIP_X - COVER_W) / 2.0).clamp(0.0, self.scroll_max())
-    }
-
-    pub fn select_game(&mut self, i: usize, scroll: bool, now: f64) {
-        if i == self.sel || i >= self.games.len() {
-            return;
-        }
-        for (k, to) in [(self.sel, 1.0), (i, 1.07)] {
-            let from = self.cover_scales.get(&k).copied().unwrap_or(Tween::fixed(1.0));
-            self.cover_scales.insert(k, from.retarget(to, now, 0.150, Ease::CubicOut));
-        }
-        self.sel = i;
-        if scroll {
-            self.scroll = self.scroll.retarget(self.scroll_for(i), now, 0.230, Ease::CubicOut);
-        }
-        self.play(Sound::Focus);
-    }
-
-    fn launch(&mut self, i: usize, now: f64) {
-        let g = &self.games[i];
-        self.fx.push(Effect::Open { target: g.target.clone(), args: g.args.clone(), game: true });
-        let msg = format!("Starting {}", g.title);
-        self.say(msg, now);
-    }
-
-    fn open_games(&mut self, now: f64) {
-        self.games_open = true;
-        self.games_anim = self.games_anim.retarget(1.0, now, 0.230, Ease::CubicOut);
-        self.scroll = Tween::fixed(self.scroll_for(self.sel));
-        self.cover_scales = HashMap::from([(self.sel, Tween::fixed(1.07))]);
-    }
-
-    pub(crate) fn leave_games(&mut self, now: f64) {
-        if self.games_open {
-            self.games_open = false;
-            self.picker = None;
-            self.games_anim = self.games_anim.retarget(0.0, now, 0.160, Ease::SineOut);
+    fn enter_bar(&mut self, now: f64) {
+        if !self.bar {
+            self.bar = true;
+            self.bar_glow = self.bar_glow.retarget(1.0, now, 0.140, Ease::CubicOut);
+            self.scale_to((self.tab, self.focus[self.tab]), 1.0, now);
+            self.play(Sound::Focus);
         }
     }
 
-    /// The next or previous first letter, or fifteen games along when sorted by date.
-    fn jump(&self, forward: bool) -> usize {
-        let last = self.games.len().saturating_sub(1);
-        if self.settings.recent_first {
-            return if forward { (self.sel + 15).min(last) } else { self.sel.saturating_sub(15) };
+    fn leave_bar(&mut self, now: f64) {
+        if self.bar {
+            self.bar = false;
+            self.bar_glow = self.bar_glow.retarget(0.0, now, 0.140, Ease::SineOut);
+            self.scale_to((self.tab, self.focus[self.tab]), 1.07, now);
         }
-        let letter = |i: usize| self.games[i].title.chars().next().map(|c| if c.is_alphabetic() { c.to_lowercase().next() } else { None });
-        let Some(here) = (self.sel < self.games.len()).then(|| letter(self.sel)) else { return 0 };
-        if forward {
-            return (self.sel..=last).find(|&i| letter(i) != here).unwrap_or(last);
-        }
-        // Back to the start of this letter, or of the one before if already there.
-        let start = |i: usize| (0..=i).rev().take_while(|&j| letter(j) == letter(i)).last().unwrap_or(i);
-        let s = start(self.sel);
-        if s < self.sel || s == 0 { s } else { start(s - 1) }
     }
 
-    fn on_games(&mut self, a: Action, now: f64) {
-        let last = self.games.len().saturating_sub(1);
-        match a {
-            Action::Left => self.select_game(self.sel.saturating_sub(1), true, now),
-            Action::Right => self.select_game((self.sel + 1).min(last), true, now),
-            Action::JumpBack | Action::JumpNext => {
-                let to = self.jump(a == Action::JumpNext);
-                self.select_game(to, true, now);
+    fn on_bar(&mut self, a: Action, now: f64) {
+        let last = self.layout.tabs.len() - 1;
+        let to = match a {
+            Action::Left | Action::PrevTab => self.tab.saturating_sub(1),
+            Action::Right | Action::NextTab => (self.tab + 1).min(last),
+            Action::JumpBack => 0,
+            Action::JumpNext => last,
+            Action::Down | Action::Activate | Action::Back | Action::Caps => {
+                self.leave_bar(now);
+                return self.play(Sound::Focus);
             }
-            Action::Details => {
-                self.settings.recent_first = !self.settings.recent_first;
-                // A copy, so that the selected game can still be found in the old order.
-                self.set_games(self.games.clone());
-                self.play(Sound::Tab);
-                self.fx.push(Effect::SaveSettings);
-            }
-            Action::Search => self.open_picker(now),
-            Action::PrevTab => self.select_game(self.sel.saturating_sub(5), true, now),
-            Action::NextTab => self.select_game((self.sel + 5).min(last), true, now),
-            Action::Activate if !self.games.is_empty() => {
-                self.play(Sound::Select);
-                self.launch(self.sel, now);
-            }
-            Action::Back => {
-                self.play(Sound::Back);
-                self.leave_games(now);
-            }
-            _ => {}
+            Action::Up | Action::Details | Action::Symbols | Action::Guide => return,
+            Action::Search | Action::Options => return self.dash_button(a, now),
+        };
+        // Down from here starts at the top left.
+        self.enter_tab(to, Enter::Left(0.0), now);
+    }
+
+    pub(crate) fn remember(&mut self, target: &str) {
+        let t = unix_now();
+        self.book.opened.insert(target.into(), t);
+        for g in self.games.iter_mut().chain(&mut self.apps).filter(|g| g.target == target) {
+            g.last_played = t;
         }
+        self.fx.push(Effect::SaveBook);
+        // The screens stay as they are until they are opened again.
+        let screens = std::mem::take(&mut self.screens);
+        self.refresh();
+        self.screens = screens;
+    }
+
+    pub(crate) fn launch(&mut self, r: Ref, now: f64) {
+        let g = self.item(r).clone();
+        if g.target == YOUTUBE {
+            return self.youtube(now);
+        }
+        self.remember(&g.target);
+        self.fx.push(Effect::Open { target: g.target, args: g.args, game: !r.app });
+        self.say(format!("Starting {}", g.title), now);
     }
 
     pub fn input(&mut self, a: Action, now: f64) {
@@ -479,38 +763,41 @@ impl State {
         if self.guide.is_some() {
             return self.guide_input(a, now);
         }
+        if self.question.is_some() {
+            return self.question_input(a, now);
+        }
         if self.osk.is_some() {
             return self.osk_input(a, now);
         }
         if self.picker.is_some() {
             return self.picker_input(a, now);
         }
-        if self.games_open {
-            return self.on_games(a, now);
+        if !self.screens.is_empty() {
+            return self.screen_input(a, now);
         }
-        if self.slide.is_some() {
-            // One slot, newest press wins. Replayed when the slide ends.
-            match a {
-                Action::Left | Action::PrevTab => self.queued = Some(-1),
-                Action::Right | Action::NextTab => self.queued = Some(1),
-                _ => {}
-            }
-            return;
+        if self.bar {
+            return self.on_bar(a, now);
         }
         match a {
             Action::PrevTab => self.step_tab(-1, now),
             Action::NextTab => self.step_tab(1, now),
             Action::Left | Action::Right | Action::Up | Action::Down => {
-                match neighbour(&self.layout.tabs[self.tab].tiles, self.focus[self.tab], a) {
-                    Some(i) => self.set_focus(i, now),
+                let tiles = &self.layout.tabs[self.tab].tiles;
+                match neighbour(tiles, self.focus[self.tab], a, self.anchor, |t| self.shown(t)) {
+                    Some(i) => {
+                        let at = self.anchor;
+                        self.set_focus(i, now);
+                        // Keep the row while going sideways, and the column while going up or down.
+                        let [x, y, w, h] = self.focused_tile().rect;
+                        match a {
+                            Action::Left | Action::Right => self.anchor.1 = at.1.clamp(y, y + h),
+                            _ => self.anchor.0 = at.0.clamp(x, x + w),
+                        }
+                    }
                     None if a == Action::Left => self.step_tab(-1, now),
                     None if a == Action::Right => self.step_tab(1, now),
+                    None if a == Action::Up => self.enter_bar(now),
                     None => {}
-                }
-            }
-            Action::Search => {
-                if let Some(i) = self.layout.tabs.iter().position(|t| t.tiles.iter().any(|t| t.action == TileAction::Search)) {
-                    self.go_tab(i, now);
                 }
             }
             Action::Back => {
@@ -519,9 +806,32 @@ impl State {
                 }
             }
             Action::Activate => self.activate(now),
+            Action::Caps => self.enter_bar(now),
+            _ => self.dash_button(a, now),
+        }
+    }
+
+    /// Buttons that do the same on a tile and on the row of tabs.
+    fn dash_button(&mut self, a: Action, now: f64) {
+        match a {
             Action::Details => {
+                let t = self.focused_tile();
+                let (id, item, swap) = (t.id.clone(), self.tile_item(t), self.can_swap(self.tab, t));
+                match item {
+                    Some(r) => {
+                        self.play(Sound::Select);
+                        self.open_details(r, swap.then_some(id), now);
+                    }
+                    None if swap => {
+                        self.play(Sound::Select);
+                        self.open_chooser(crate::lists::Purpose::Replace(id), now);
+                    }
+                    None => {}
+                }
+            }
+            Action::Search => {
                 self.play(Sound::Select);
-                self.open_games(now);
+                self.open_shelf(Which::Games, now);
             }
             Action::Options => {
                 self.guide_press(false, now);
@@ -529,32 +839,62 @@ impl State {
             }
             Action::JumpBack => self.go_tab(0, now),
             Action::JumpNext => self.go_tab(self.layout.tabs.len() - 1, now),
-            Action::Guide | Action::Caps | Action::Symbols => {}
+            _ => {}
         }
     }
 
     pub(crate) fn activate(&mut self, now: f64) {
         self.play(Sound::Select);
-        self.run(self.focused_tile().action.clone(), now);
+        let t = self.focused_tile();
+        if let Some(w) = self.swapped(t).cloned() {
+            return match self.find(&w.target) {
+                Some(r) => self.launch(r, now),
+                None => self.fx.push(Effect::Open { target: w.target, args: w.args, game: false }),
+            };
+        }
+        match (&t.action, self.tile_item(t)) {
+            (TileAction::Open(_), Some(r)) => self.launch(r, now),
+            (a, _) => self.run(a.clone(), now),
+        }
+    }
+
+    fn launch_recent(&mut self, r: Option<Ref>, now: f64) {
+        match r {
+            Some(r) => self.launch(r, now),
+            None => self.say(if self.scanning { "Still looking for games" } else { "Nothing here yet" }, now),
+        }
+    }
+
+    /// Change a setting and say what it is now.
+    fn flip(&mut self, get: impl Fn(&mut Settings) -> &mut bool, on: &str, off: &str, now: f64) {
+        let v = get(&mut self.settings);
+        *v = !*v;
+        let on = if *v { on } else { off };
+        self.say(on, now);
+        self.fx.push(Effect::SaveSettings);
     }
 
     pub(crate) fn run(&mut self, action: TileAction, now: f64) {
         match action {
             TileAction::Open(target) => self.fx.push(Effect::Open { target, args: String::new(), game: false }),
-            TileAction::MyGames => self.open_games(now),
-            TileAction::RecentGame(n) => match self.recent.get(n) {
-                Some(&i) => self.launch(i, now),
-                None => self.say(if self.scanning { "Still looking for games" } else { "No game here yet" }, now),
-            },
-            TileAction::Search => {
-                let q = self.query.trim();
-                if q.is_empty() {
-                    self.say("Type something to search for", now);
+            TileAction::MyGames => self.open_shelf(Which::Games, now),
+            TileAction::MyApps => self.open_shelf(Which::Apps, now),
+            TileAction::MyPins => self.open_shelf(Which::Pins, now),
+            TileAction::Recent(n) => self.launch_recent(self.recent.get(n).copied(), now),
+            TileAction::RecentGame(n) => self.launch_recent(self.recent_of(false, n), now),
+            TileAction::RecentApp(n) => self.launch_recent(self.recent_of(true, n), now),
+            TileAction::Friends => self.open_friends(now),
+            TileAction::Friend(n) => self.chat(n),
+            TileAction::Youtube => self.youtube(now),
+            TileAction::Browser => self.fx.push(Effect::Browser),
+            TileAction::Personalise => self.open_personalise(now),
+            TileAction::Startup | TileAction::Boot => {
+                if action == TileAction::Startup {
+                    self.flip(|s| &mut s.startup, "The Guide will be ready when Windows starts", "Will not wait in the background", now);
                 } else {
-                    let target = format!("https://www.bing.com/search?q={}", encode(q));
-                    self.fx.push(Effect::Open { target, args: String::new(), game: false });
-                    self.query.clear();
+                    self.flip(|s| &mut s.boot, "The dashboard will open when you sign in", "Will not open when you sign in", now);
                 }
+                self.fx.push(Effect::Startup);
             }
             TileAction::Fullscreen => {
                 self.settings.fullscreen = !self.settings.fullscreen;
@@ -562,33 +902,21 @@ impl State {
                 self.fx.push(Effect::SaveSettings);
             }
             TileAction::Accent => {
-                let i = ACCENTS.iter().position(|a| a.1 == self.settings.accent).map_or(0, |i| (i + 1) % ACCENTS.len());
+                let i = self.accent_index().map_or(0, |i| (i + 1) % ACCENTS.len());
                 self.settings.accent = ACCENTS[i].1;
                 self.say(format!("Tile colour: {}", ACCENTS[i].0), now);
                 self.fx.push(Effect::SaveSettings);
             }
-            TileAction::Sounds => {
-                self.settings.sounds = !self.settings.sounds;
-                self.say(if self.settings.sounds { "Sounds on" } else { "Sounds off" }, now);
-                self.fx.push(Effect::SaveSettings);
-            }
-            TileAction::Minimise => {
-                self.settings.minimise_on_launch = !self.settings.minimise_on_launch;
-                let on = self.settings.minimise_on_launch;
-                self.say(if on { "Hides when a game starts" } else { "Stays open when a game starts" }, now);
-                self.fx.push(Effect::SaveSettings);
-            }
+            TileAction::Sounds => self.flip(|s| &mut s.sounds, "Sounds on", "Sounds off", now),
+            TileAction::Minimise => self.flip(|s| &mut s.minimise_on_launch, "Hides when a game starts", "Stays open when a game starts", now),
             TileAction::Rescan => {
-                self.scanning = true;
-                self.say("Looking for games", now);
+                (self.scanning, self.scanning_apps) = (true, true);
+                self.say("Looking for games and apps", now);
                 self.fx.push(Effect::Rescan);
             }
             TileAction::Artwork => {
-                self.settings.download_artwork = !self.settings.download_artwork;
-                let on = self.settings.download_artwork;
-                self.say(if on { "Looking for artwork" } else { "Artwork downloads off" }, now);
-                self.fx.push(Effect::SaveSettings);
-                if on {
+                self.flip(|s| &mut s.download_artwork, "Looking for artwork", "Artwork downloads off", now);
+                if self.settings.download_artwork {
                     self.fx.push(Effect::GetArtwork);
                 }
             }
@@ -598,118 +926,277 @@ impl State {
         }
     }
 
+    pub fn accent_index(&self) -> Option<usize> {
+        ACCENTS.iter().position(|a| a.1 == self.settings.accent)
+    }
+
+    /// What a settings tile is set to.
+    pub fn tile_value(&self, a: &TileAction) -> Option<&'static str> {
+        let s = &self.settings;
+        let on = match a {
+            TileAction::Fullscreen => s.fullscreen,
+            TileAction::Sounds => s.sounds,
+            TileAction::Minimise => s.minimise_on_launch,
+            TileAction::Artwork => s.download_artwork,
+            TileAction::Startup => s.startup,
+            TileAction::Boot => s.boot,
+            TileAction::Accent => return Some(self.accent_index().map_or("Custom", |i| ACCENTS[i].0)),
+            _ => return None,
+        };
+        Some(if on { "On" } else { "Off" })
+    }
+
+    /// This program was moved, so tell Windows again where it is.
+    pub fn again_startup(&mut self) {
+        self.fx.push(Effect::Startup);
+    }
+
+    /// Whether pasting would hand over a key that is being asked for.
+    pub fn wants_key(&self) -> bool {
+        use crate::{friends::Stage as F, picker::Stage as P};
+        self.guide.is_none()
+            && self.osk.is_none()
+            && match (&self.picker, self.screens.last()) {
+                (Some(p), _) => matches!(p.stage, P::NeedKey { .. }),
+                (None, Some(Screen::Friends(_))) => matches!(self.friends.stage, F::NoKey | F::Refused),
+                _ => false,
+            }
+    }
+
+    /// What turning the mouse wheel does here.
+    pub fn wheel(&self, up: bool) -> Option<Action> {
+        let covers = matches!(self.screens.last(), Some(Screen::Shelf(s)) if s.menu.is_none()) && self.picker.is_none();
+        let any = self.guide.is_some() || self.question.is_some() || self.picker.is_some() || !self.screens.is_empty();
+        if !any || self.typing() {
+            return None;
+        }
+        Some(match (covers && self.guide.is_none() && self.question.is_none(), up) {
+            (true, true) => Action::Left,
+            (true, false) => Action::Right,
+            (false, true) => Action::Up,
+            (false, false) => Action::Down,
+        })
+    }
+
+    /// The pointer moved onto something.
+    pub fn point(&mut self, h: Hit, now: f64) {
+        match h {
+            Hit::Tile(i) => self.set_focus(i, now),
+            Hit::GuideRow(i) => self.guide_row(i, now),
+            Hit::Control(c) => self.guide_control(c),
+            Hit::Key(r, c) => self.osk_point(r, c),
+            Hit::Pick(i) => self.picker_select(i, false, now),
+            Hit::Cover(_) | Hit::Drop(_) | Hit::MenuRow(_) | Hit::Row(_) => self.point_screen(h, now),
+            Hit::Tab(_) | Hit::GuidePage(_) => {}
+        }
+    }
+
+    pub fn click(&mut self, h: Hit, now: f64) {
+        match h {
+            Hit::Tab(i) => self.go_tab(i, now),
+            Hit::GuidePage(p) => self.guide_page(p, now),
+            _ => {
+                self.point(h, now);
+                self.input(Action::Activate, now);
+            }
+        }
+    }
+
     /// Finish anything whose time is up.
     pub fn tick(&mut self, now: f64) {
         self.guide_tick(now);
-        if self.slide.is_some_and(|s| now >= s.start + SLIDE) {
-            self.slide = None;
-            if let Some(d) = self.queued.take() {
-                self.step_tab(d, now);
-            }
-        }
+        self.friends_tick(now);
         self.scales.retain(|_, t| !(t.done(now) && t.to == 1.0));
-        self.cover_scales.retain(|_, t| !(t.done(now) && t.to == 1.0));
+        self.shelf_tick(now);
+        if self.screens_anim.done(now) && self.leaving.is_some() {
+            self.leaving = None;
+        }
         if self.toast.as_ref().is_some_and(|t| now >= t.1 + TOAST) {
             self.toast = None;
         }
     }
 
     pub fn wake(&self, now: f64) -> Wake {
-        let moving = self.slide.is_some()
+        let moving = !self.view.done(now)
             || self.meter.is_some()
             || self.guide_moving(now)
             || !self.entrance.done(now)
-            || !self.games_anim.done(now)
-            || !self.scroll.done(now)
+            || !self.bar_glow.done(now)
+            || !self.screens_anim.done(now)
+            || self.screens_moving(now)
             || self.picker.as_ref().is_some_and(|p| !p.scroll.done(now) || now < p.opened + 0.2)
-            || self.scales.values().chain(self.cover_scales.values()).any(|t| !t.done(now));
+            || self.osk.as_ref().is_some_and(|o| now < o.opened + 0.2)
+            || self.question.as_ref().is_some_and(|q| now < q.opened + 0.2)
+            || self.scales.values().any(|t| !t.done(now));
         if moving {
             return Wake::Now;
         }
-        match &self.toast {
-            Some((_, t)) if now >= t + FADE && now < t + TOAST - FADE => Wake::At(t + TOAST - FADE),
-            Some(_) => Wake::Now,
-            None => Wake::Never,
-        }
+        let toast = match &self.toast {
+            Some((_, t)) if now >= t + FADE && now < t + TOAST - FADE => Some(t + TOAST - FADE),
+            Some(_) => return Wake::Now,
+            None => None,
+        };
+        let next = [toast, self.friends_due(), self.player_due(now)].into_iter().flatten().fold(f64::MAX, f64::min);
+        if next == f64::MAX { Wake::Never } else { Wake::At(next) }
     }
 }
 
-/// DashX360's rule: ahead of the current tile, lowest `2.4 * cross + main` distance.
-pub fn neighbour(tiles: &[Tile], cur: usize, a: Action) -> Option<usize> {
-    let (dx, dy) = match a {
-        Action::Left => (-1.0, 0.0),
-        Action::Right => (1.0, 0.0),
-        Action::Up => (0.0, -1.0),
-        Action::Down => (0.0, 1.0),
+fn anchor_of(t: &Tile) -> (f64, f64) {
+    let (x, y) = t.centre();
+    // Between two tiles under the middle of a wide one, the left one wins.
+    (x - 2.0, y)
+}
+
+/// The tile next to the current one. Sideways, only tiles on the same rows count, so that the
+/// last one of a row leads on to the next tab.
+pub fn neighbour(tiles: &[Tile], cur: usize, a: Action, at: (f64, f64), shown: impl Fn(&Tile) -> bool) -> Option<usize> {
+    let sideways = match a {
+        Action::Left | Action::Right => true,
+        Action::Up | Action::Down => false,
         _ => return None,
     };
-    let (cx, cy) = tiles[cur].centre();
+    let forward = matches!(a, Action::Right | Action::Down);
+    let span = |t: &Tile, along: bool| {
+        let [x, y, w, h] = t.rect;
+        if along == sideways { (x, x + w) } else { (y, y + h) }
+    };
+    let ((start, end), (lo, hi)) = (span(&tiles[cur], true), span(&tiles[cur], false));
+    let eye = if sideways { at.1 } else { at.0 };
     let score = |t: &Tile| {
-        let (x, y) = t.centre();
-        let (ox, oy) = (x - cx, y - cy);
-        let main = ox * dx + oy * dy;
-        let cross = (ox * dy + oy * dx).abs();
-        (main > 1.0).then_some((cross * 2.4 + main, main))
+        let ((s, e), (l, h)) = (span(t, true), span(t, false));
+        let gap = if forward { s - end } else { start - e };
+        let beside = h.min(hi) - l.max(lo) > 8.0;
+        let miss = (l - eye).max(eye - h).max(0.0);
+        // Gaps that differ by a few pixels are the same column.
+        (gap > -8.0 && (beside || !sideways)).then_some((!beside, (gap / 12.0).round() as i64, miss))
     };
     tiles
         .iter()
         .enumerate()
-        .filter(|(i, _)| *i != cur)
+        .filter(|(i, t)| *i != cur && shown(t))
         .filter_map(|(i, t)| Some((score(t)?, i)))
-        .min_by(|a, b| a.0.partial_cmp(&b.0).unwrap())
+        .min_by(|a, b| (a.0.0, a.0.1).cmp(&(b.0.0, b.0.1)).then(a.0.2.total_cmp(&b.0.2)))
         .map(|(_, i)| i)
 }
 
+/// The tile at the top left.
 fn default_focus(tab: &Tab) -> usize {
-    // The video tab starts on its left column, the rest near the middle.
-    let (left_first, x) = if tab.key == "media" { (true, 120.0) } else { (false, 560.0) };
     let left = tab.tiles.iter().map(|t| t.rect[0]).fold(f64::MAX, f64::min);
-    let key = |t: &Tile| {
-        let (cx, cy) = t.centre();
-        ((left_first && t.rect[0] > left + 1.0) as u8 as f64, (cy - 210.0).abs(), (cx - x).abs())
+    let key = |i: &usize| {
+        let [x, y, ..] = tab.tiles[*i].rect;
+        if x > left + 8.0 { f64::MAX } else { y }
     };
-    (0..tab.tiles.len()).min_by(|&a, &b| key(&tab.tiles[a]).partial_cmp(&key(&tab.tiles[b])).unwrap()).unwrap_or(0)
-}
-
-fn encode(s: &str) -> String {
-    s.bytes()
-        .map(|b| match b {
-            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
-            b' ' => "+".into(),
-            _ => format!("%{b:02X}"),
-        })
-        .collect()
+    (0..tab.tiles.len()).min_by(|a, b| key(a).total_cmp(&key(b))).unwrap_or(0)
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn state() -> State {
+    pub(crate) fn state() -> State {
         let mut s = State::new(Layout::built_in(), Settings::default(), 0.0);
         s.take_effects();
         s
     }
-    fn games(n: usize) -> Vec<Game> {
-        (0..n)
-            .map(|i| Game { title: format!("G{i:03}"), target: format!("steam://rungameid/{i}"), args: String::new(), cover: None, wide: None, last_played: i as u64 })
-            .collect()
+    /// The last one was played most recently.
+    pub(crate) fn games(n: usize) -> Vec<Game> {
+        let one = |i| Game { title: format!("G{i:03}"), target: format!("steam://rungameid/{i}"), last_played: i as u64, source: Source::Steam, ..Default::default() };
+        (0..n).map(one).collect()
+    }
+    pub(crate) fn app(title: &str, opened: u64) -> Game {
+        Game { title: title.into(), target: format!("{title}.exe"), last_played: opened, source: Source::Desktop, ..Default::default() }
+    }
+    pub(crate) fn opened(s: &mut State) -> Vec<String> {
+        s.take_effects().into_iter().filter_map(|e| if let Effect::Open { target, .. } = e { Some(target) } else { None }).collect()
     }
     fn id(s: &State) -> &str {
         &s.focused_tile().id
+    }
+    fn tab_key(s: &State) -> &str {
+        &s.layout.tabs[s.tab].key
+    }
+    fn friends(n: usize) -> crate::friends::Reply {
+        let one = |i: usize| crate::friends::Friend { id: i.to_string(), name: format!("F{i}"), status: "Online", ..Default::default() };
+        crate::friends::Reply::Online { friends: (0..n).map(one).collect(), total: 50 }
     }
 
     #[test]
     fn home_navigation_follows_the_grid() {
         let mut s = state();
-        assert_eq!(s.layout.tabs[s.tab].key, "home");
-        assert_eq!(id(&s), "home.recent");
-        s.input(Action::Up, 1.0);
-        assert_eq!(id(&s), "home.games");
+        assert_eq!((tab_key(&s), id(&s)), ("home", "home.games"));
+        s.input(Action::Down, 1.0);
+        assert_eq!(id(&s), "home.pins");
         s.input(Action::Right, 2.0);
         assert_eq!(id(&s), "home.feature");
-        s.input(Action::Down, 3.0);
-        assert_eq!(id(&s), "home.c", "centre is 116.5 away, against 117.5 for home.b");
+        s.input(Action::Left, 3.0);
+        assert_eq!(id(&s), "home.pins", "back to where it came from");
+        s.input(Action::Right, 4.0);
+        s.input(Action::Down, 5.0);
+        assert_eq!(id(&s), "home.b");
+        s.input(Action::Right, 6.0);
+        s.input(Action::Right, 7.0);
+        assert_eq!(id(&s), "home.f");
+    }
+
+    #[test]
+    fn the_end_of_a_section_leads_to_the_start_of_the_next() {
+        let mut s = state();
+        s.friends_reply(friends(6), 0.5);
+        // All the way right along every row of tiles, then all the way back.
+        for row in 0..3 {
+            let mut t = 1.0;
+            s.go_tab(0, t);
+            s.set_focus(0, t);
+            for _ in 0..row {
+                s.input(Action::Down, t);
+            }
+            let mut tab = 0;
+            for _ in 0..60 {
+                t += 1.0;
+                s.input(Action::Right, t);
+                if s.tab != tab {
+                    assert_eq!(s.tab, tab + 1);
+                    assert!(sides(&s).0, "{} starts at its left", id(&s));
+                    tab = s.tab;
+                }
+            }
+            assert_eq!(tab_key(&s), "settings");
+            assert!(sides(&s).1, "stops at the right of the last section");
+            for _ in 0..60 {
+                t += 1.0;
+                s.input(Action::Left, t);
+                if s.tab != tab {
+                    assert_eq!(s.tab, tab - 1);
+                    assert!(sides(&s).1, "{} starts at its right", id(&s));
+                    tab = s.tab;
+                }
+            }
+            assert_eq!(tab_key(&s), "home");
+            assert!(sides(&s).0);
+        }
+    }
+
+    /// Whether the focus is in the first or last column of its section.
+    fn sides(s: &State) -> (bool, bool) {
+        let tiles: Vec<&Tile> = s.layout.tabs[s.tab].tiles.iter().filter(|t| s.shown(t)).collect();
+        let [x, _, w, _] = s.focused_tile().rect;
+        let left = tiles.iter().map(|t| t.rect[0]).fold(f64::MAX, f64::min);
+        let right = tiles.iter().map(|t| t.rect[0] + t.rect[2]).fold(0.0, f64::max);
+        (x < left + 8.0, x + w > right - 8.0)
+    }
+
+    #[test]
+    fn going_sideways_keeps_to_the_same_height() {
+        let mut s = state();
+        s.input(Action::Down, 1.0);
+        s.input(Action::Down, 1.0);
+        assert_eq!(id(&s), "home.steam");
+        for i in 0..4 {
+            s.input(Action::Right, 2.0 + i as f64);
+        }
+        assert_eq!((tab_key(&s), id(&s)), ("social", "social.community"), "the bottom row leads to the bottom row");
+        s.input(Action::Left, 9.0);
+        assert_eq!(id(&s), "home.f");
     }
 
     #[test]
@@ -719,7 +1206,8 @@ mod tests {
             let mut i = 0;
             while i < seen.len() {
                 for a in [Action::Left, Action::Right, Action::Up, Action::Down] {
-                    if let Some(n) = neighbour(&tab.tiles, seen[i], a).filter(|n| !seen.contains(n)) {
+                    let c = tab.tiles[seen[i]].centre();
+                    if let Some(n) = neighbour(&tab.tiles, seen[i], a, c, |_| true).filter(|n| !seen.contains(n)) {
                         seen.push(n);
                     }
                 }
@@ -730,22 +1218,42 @@ mod tests {
     }
 
     #[test]
-    fn edge_press_changes_tab_and_queue_keeps_the_newest() {
-        let mut s = state();
-        s.input(Action::Left, 1.0);
-        assert_eq!(s.tab, 0, "left of the left column goes to bing");
-        s.input(Action::NextTab, 1.1);
-        s.input(Action::PrevTab, 1.2);
-        s.input(Action::NextTab, 1.3);
-        assert_eq!(s.tab, 0, "nothing moves until the slide ends");
-        s.tick(1.0 + SLIDE);
-        assert_eq!(s.tab, 1);
-        s.tick(9.0);
-        assert_eq!((s.tab, s.slide.is_none()), (1, true), "only one press was queued");
+    fn tiles_do_not_overlap() {
+        for tab in Layout::built_in().tabs {
+            for (i, a) in tab.tiles.iter().enumerate() {
+                for b in &tab.tiles[i + 1..] {
+                    let apart = |k: usize| a.rect[k] + a.rect[k + 2] <= b.rect[k] || b.rect[k] + b.rect[k + 2] <= a.rect[k];
+                    assert!(apart(0) || apart(1), "{} and {}", a.id, b.id);
+                }
+            }
+        }
     }
 
     #[test]
-    fn stops_at_the_last_tab() {
+    fn the_top_bar_moves_quickly_between_sections() {
+        let mut s = state();
+        s.input(Action::Caps, 1.0); // the left stick, pressed
+        assert!(s.bar);
+        // Faster than one slide takes.
+        for i in 0..6 {
+            s.input(Action::Right, 1.1 + 0.05 * i as f64);
+        }
+        assert_eq!((tab_key(&s), s.bar), ("settings", true));
+        assert_eq!(s.view.to, 6.0);
+        s.input(Action::Left, 2.0);
+        assert_eq!(tab_key(&s), "apps");
+        s.input(Action::Down, 2.1);
+        assert_eq!((s.bar, id(&s)), (false, "apps.mine"), "down goes into the section, at its start");
+        s.input(Action::Up, 3.0);
+        assert!(s.bar, "up from the top row does the same as the stick");
+        s.input(Action::Activate, 3.1);
+        assert!(!s.bar);
+        s.input(Action::Down, 3.2);
+        assert_eq!(id(&s), "apps.discord");
+    }
+
+    #[test]
+    fn stops_at_the_last_tab_and_rests() {
         let mut s = state();
         for i in 0..20 {
             s.input(Action::NextTab, 1.0 + i as f64);
@@ -768,47 +1276,55 @@ mod tests {
     }
 
     #[test]
-    fn launches_the_right_game() {
+    fn home_shows_games_and_apps_by_when_they_were_opened() {
         let mut s = state();
-        s.set_games(games(30));
-        s.input(Action::Activate, 1.0); // "Play Last Game"
-        assert!(s.take_effects().contains(&Effect::Open { target: "steam://rungameid/29".into(), args: String::new(), game: true }));
-        s.input(Action::Up, 2.0);
-        s.input(Action::Activate, 3.0);
-        assert!(s.games_open);
-        s.input(Action::NextTab, 4.0);
-        s.input(Action::Right, 5.0);
-        s.take_effects();
-        s.input(Action::Activate, 6.0);
-        assert!(s.take_effects().contains(&Effect::Open { target: "steam://rungameid/6".into(), args: String::new(), game: true }));
-        s.input(Action::Back, 7.0);
-        assert!(!s.games_open);
+        s.set_games(games(3));
+        s.set_apps(vec![app("Paint", 100), app("Never", 0)]);
+        let names = |s: &State| s.recent.iter().map(|&r| s.item(r).title.clone()).collect::<Vec<_>>();
+        assert_eq!(names(&s), ["Paint", "G002", "G001", "G000"], "apps never opened are left out");
+        s.set_focus(3, 1.0);
+        assert_eq!(id(&s), "home.feature");
+        s.input(Action::Activate, 1.0);
+        assert_eq!(opened(&mut s), ["Paint.exe"]);
+        s.set_focus(4, 2.0);
+        s.input(Action::Activate, 2.0);
+        assert_eq!(opened(&mut s), ["steam://rungameid/2"]);
+        // Opening something from here counts, even if Steam or Windows do not say so yet.
+        assert_eq!(names(&s)[..2], ["G002", "Paint"]);
+        s.set_games(games(3));
+        assert_eq!(names(&s)[..2], ["G002", "Paint"], "and still does after a rescan");
     }
 
     #[test]
-    fn my_games_sorts_and_jumps_by_letter() {
+    fn a_tile_opens_the_app_when_it_is_installed_and_the_website_otherwise() {
         let mut s = state();
-        let mut g = games(7);
-        for (g, t) in g.iter_mut().zip(["Alpha", "Ant", "Bee", "2048", "Cat", "7 Days", "Cow"]) {
-            g.title = t.into();
-        }
-        s.set_games(g);
-        s.input(Action::Details, 1.0);
-        assert!(s.games_open);
-        let title = |s: &State| s.games[s.sel].title.clone();
-        let mut seen = vec![];
-        for i in 0..4 {
-            s.input(Action::JumpNext, 2.0 + i as f64);
-            seen.push(title(&s));
-        }
-        assert_eq!(seen, ["Alpha", "Bee", "Cat", "Cow"]);
-        for i in 0..4 {
-            s.input(Action::JumpBack, 8.0 + i as f64);
-            seen.push(title(&s));
-        }
-        assert_eq!(seen[4..], ["Cat", "Bee", "Alpha", "2048"]);
-        s.input(Action::Details, 20.0);
-        assert_eq!((s.games[0].title.as_str(), title(&s).as_str()), ("Cow", "2048"), "newest first, same game still selected");
+        let press = |s: &mut State, tile: &str| {
+            let (t, n) = (0..s.layout.tabs.len()).find_map(|t| s.layout.tabs[t].tiles.iter().position(|x| x.id == tile).map(|n| (t, n))).unwrap();
+            s.go_tab(t, 1.0);
+            s.set_focus(n, 1.0);
+            s.input(Action::Activate, 1.0);
+            opened(s)
+        };
+        assert_eq!(press(&mut s, "music.spotify"), ["https://open.spotify.com"]);
+        s.set_apps(vec![app("Spotify", 0)]);
+        assert_eq!(press(&mut s, "music.spotify"), ["Spotify.exe"]);
+        assert_eq!(press(&mut s, "home.steam"), ["steam://open/main"]);
+        assert_eq!(s.apps.iter().filter(|a| a.title == "Spotify").count(), 1, "listed once");
+    }
+
+    #[test]
+    fn nothing_searches_the_web_any_more() {
+        let old = r#"{"tabs":[{"key":"bing","title":"bing","tiles":[{"id":"b","label":"","rect":[0,0,9,9],"action":"search"}]},
+            {"key":"home","title":"home","tiles":[{"id":"h","label":"","rect":[0,0,9,9],"action":"my_games"}]}]}"#;
+        let l = Layout::parse(old).unwrap();
+        assert_eq!(l.tabs.iter().map(|t| t.key.as_str()).collect::<Vec<_>>(), ["home"], "an old layout still works");
+        assert!(!include_str!("../assets/layout.json").contains("bing"));
+    }
+
+    #[test]
+    fn old_settings_are_kept() {
+        let s: Settings = serde_json::from_str(r#"{"fullscreen":false,"accent":[1,2,3],"sort_recent":true,"steamgriddb_key":"k"}"#).unwrap();
+        assert_eq!((s.fullscreen, s.accent, s.steamgriddb_key.as_str(), s.startup), (false, [1, 2, 3], "k", false));
     }
 
     #[test]
@@ -825,38 +1341,60 @@ mod tests {
     }
 
     #[test]
-    fn empty_library_is_safe() {
+    fn friends_can_come_and_go_while_selected() {
         let mut s = state();
-        s.set_games(vec![]);
-        s.input(Action::Up, 1.0);
-        s.input(Action::Activate, 2.0);
-        for a in [Action::Left, Action::Right, Action::NextTab, Action::Activate, Action::Back] {
-            s.input(a, 3.0);
-        }
-        assert!(!s.games_open);
-        s.take_effects();
-    }
-
-    #[test]
-    fn rescan_keeps_the_selected_game() {
-        let mut s = state();
-        s.set_games(games(10));
-        s.sel = 7;
-        s.games_open = true;
-        s.set_games(games(10).split_off(3));
-        assert_eq!(s.games[s.sel].title, "G007");
-        assert_eq!(s.cover_scales.get(&s.sel).map(|t| t.to), Some(1.07), "and shows it");
-    }
-
-    #[test]
-    fn search_encodes_the_query() {
-        let mut s = state();
-        s.input(Action::Search, 1.0);
-        s.tick(2.0);
-        assert!(s.typing());
-        "halo & co é".chars().for_each(|c| s.type_char(c));
-        s.take_effects();
+        s.friends_reply(friends(3), 0.5);
+        s.go_tab(1, 1.0);
+        s.input(Action::Right, 2.0);
+        s.input(Action::Right, 3.0);
         s.input(Action::Activate, 3.0);
-        assert!(s.take_effects().iter().any(|e| matches!(e, Effect::Open { target, .. } if target.ends_with("?q=halo+%26+co+%C3%A9"))));
+        assert_eq!(opened(&mut s), ["steam://friends/message/1"]);
+        s.friends_reply(friends(1), 4.0);
+        assert_eq!(id(&s), "social.friends", "the friend left");
+        s.input(Action::Right, 5.0);
+        s.input(Action::Right, 6.0);
+        assert_eq!(tab_key(&s), "media", "empty places are stepped over");
+    }
+
+    /// Any button, any time, with nothing or a lot on the PC.
+    #[test]
+    fn no_sequence_of_buttons_breaks_it() {
+        const ALL: [Action; 16] = [
+            Action::Left, Action::Right, Action::Up, Action::Down, Action::Activate, Action::Back, Action::Search, Action::PrevTab,
+            Action::NextTab, Action::Details, Action::Options, Action::JumpBack, Action::JumpNext, Action::Caps, Action::Symbols, Action::Guide,
+        ];
+        for seed in 0..60u64 {
+            let mut s = state();
+            if seed % 3 > 0 {
+                s.set_games(games(30));
+                s.set_apps(vec![app("Paint", 5), app("Spotify", 0)]);
+                s.friends_reply(friends(seed as usize % 9), 0.0);
+                s.settings.steamgriddb_key = "k".repeat(32);
+            }
+            let (mut x, mut t) = (seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1, 1.0);
+            for _ in 0..1500 {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                t += (x >> 40 & 255) as f64 / 400.0;
+                match ALL[(x >> 20) as usize % ALL.len()] {
+                    Action::Guide => s.guide_press(x & 1 == 0, t),
+                    a => s.input(a, t),
+                }
+                match x >> 32 & 63 {
+                    0 => s.set_games(games((x >> 50) as usize % 40)),
+                    1 => s.friends_reply(friends((x >> 50) as usize % 9), t),
+                    2 => s.set_apps(if x & 2 == 0 { vec![app("Paint", 9)] } else { vec![] }),
+                    3 => {
+                        let some = |i: usize| (format!("steam://rungameid/{i}"), std::sync::Arc::new(crate::library::Info { genres: vec!["Action".into()], ..Default::default() }));
+                        s.set_info((0..x as usize % 9).map(some).collect());
+                    }
+                    _ => {}
+                }
+                s.take_effects();
+                crate::scene::build(&s, &|_| None, t);
+                crate::scene::hit(&s, (x >> 10) as f64 % 1280.0, (x >> 24) as f64 % 720.0, t);
+            }
+        }
     }
 }

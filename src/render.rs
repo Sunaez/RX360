@@ -46,6 +46,11 @@ impl Fit {
         let scale = (w as f64 / 1280.0).min(h as f64 / 720.0);
         Self { scale, x: (w as f64 - 1280.0 * scale) / 2.0, y: (h as f64 - 720.0 * scale) / 2.0 }
     }
+    /// The whole window in design coordinates.
+    pub fn window(&self) -> [f64; 4] {
+        let (x, y) = (self.x / self.scale, self.y / self.scale);
+        [-x, -y, 1280.0 + 2.0 * x, 720.0 + 2.0 * y]
+    }
     fn rect(&self, r: [f64; 4]) -> [f32; 4] {
         [self.x + r[0] * self.scale, self.y + r[1] * self.scale, r[2] * self.scale, r[3] * self.scale].map(|v| v as f32)
     }

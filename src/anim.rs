@@ -48,6 +48,10 @@ impl Tween {
         }
         self.from + (self.to - self.from) * self.ease.at((now - self.start) / self.dur)
     }
+    /// How much of the way has been covered, from 0 to 1.
+    pub fn progress(&self, now: f64) -> f64 {
+        if self.done(now) { 1.0 } else { self.ease.at((now - self.start) / self.dur) }
+    }
     /// Start a new tween from wherever this one currently is.
     pub fn retarget(&self, to: f64, now: f64, dur: f64, ease: Ease) -> Self {
         Self::new(self.at(now), to, now, dur, ease)

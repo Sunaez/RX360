@@ -1,11 +1,39 @@
-//! Finds installed Steam games from local files only. No network access.
+//! The games on this PC: Steam's from its own files, and the user's. No network access.
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use std::{
+    collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Source {
+    Steam,
+    /// Added by the user, in `games.json` or `apps.json`.
+    #[default]
+    Own,
+    /// Installed on this PC.
+    Desktop,
+    /// From the Microsoft Store.
+    Store,
+    /// A website with a tile on the dashboard.
+    Web,
+}
+
+/// What Steam's store says about a game.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Info {
+    pub genres: Vec<String>,
+    pub by: String,
+    pub year: Option<i64>,
+    pub about: String,
+}
+
+/// A game or an app.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Game {
     pub title: String,
     /// URI (steam://...) or a path to an executable.
@@ -16,9 +44,48 @@ pub struct Game {
     pub cover: Option<PathBuf>,
     #[serde(default)]
     pub wide: Option<PathBuf>,
-    /// Unix seconds; 0 when never played.
+    /// The picture behind the details screen.
+    #[serde(default)]
+    pub hero: Option<PathBuf>,
+    /// A file, or `logo:name`.
+    #[serde(default)]
+    pub icon: Option<PathBuf>,
+    /// Unix seconds; 0 when never opened.
     #[serde(default)]
     pub last_played: u64,
+    #[serde(skip)]
+    pub source: Source,
+    /// The program itself, or for Steam games the folder it is in.
+    #[serde(skip)]
+    pub place: Option<PathBuf>,
+    #[serde(skip)]
+    pub info: Option<Arc<Info>>,
+}
+
+/// Another app in place of a tile's own.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Swap {
+    pub label: String,
+    pub target: String,
+    pub args: String,
+    pub icon: Option<PathBuf>,
+}
+
+/// `library.json`: what the user did with games and apps, by target.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Book {
+    pub pins: Vec<String>,
+    pub hidden: Vec<String>,
+    /// When each was last opened from here, in Unix seconds.
+    pub opened: BTreeMap<String, u64>,
+    /// Tiles showing another app, by tile id.
+    pub tiles: BTreeMap<String, Swap>,
+}
+
+pub fn unix_now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
 /// Quoted tokens on one VDF line, with \\ and \" unescaped.
@@ -42,6 +109,20 @@ fn value(text: &str, key: &str) -> Option<String> {
         let mut t = tokens(l).into_iter();
         (t.next()?.eq_ignore_ascii_case(key)).then(|| t.next()).flatten()
     })
+}
+
+/// The account that used Steam last, from `loginusers.vdf`.
+pub fn last_user(text: &str) -> Option<u64> {
+    let (mut id, mut first) = (None, None);
+    for l in text.lines() {
+        match &tokens(l)[..] {
+            [one] => id = one.parse().ok().or(id),
+            [k, v] if k.eq_ignore_ascii_case("MostRecent") && v == "1" => return id,
+            _ => {}
+        }
+        first = first.or(id);
+    }
+    first
 }
 
 fn library_roots(steam: &Path) -> Vec<PathBuf> {
@@ -106,11 +187,14 @@ pub fn scan_steam(steam: &Path) -> Vec<Game> {
             }
             games.push(Game {
                 target: format!("steam://rungameid/{id}"),
-                args: String::new(),
                 cover: artwork(&cache, &id, "library_600x900.jpg").or_else(|| artwork(&cache, &id, "library_capsule.jpg")),
                 wide: artwork(&cache, &id, "library_hero.jpg").or_else(|| artwork(&cache, &id, "header.jpg")).or_else(|| artwork(&cache, &id, "library_header.jpg")),
+                hero: artwork(&cache, &id, "library_hero.jpg"),
                 last_played: value(&text, "LastPlayed").and_then(|s| s.parse().ok()).unwrap_or(0),
+                source: Source::Steam,
+                place: value(&text, "installdir").map(|d| root.join("steamapps/common").join(d)),
                 title,
+                ..Default::default()
             });
         }
     }
@@ -120,14 +204,67 @@ pub fn scan_steam(steam: &Path) -> Vec<Game> {
 /// Steam games plus the user's own `games.json`, sorted by title.
 pub fn load(data_dir: &Path) -> Vec<Game> {
     let mut games = crate::platform::steam_dir().map(|d| scan_steam(&d)).unwrap_or_default();
-    if let Ok(text) = fs::read_to_string(data_dir.join("games.json")) {
-        match serde_json::from_str::<Vec<Game>>(&text) {
-            Ok(extra) => games.extend(extra),
-            Err(e) => eprintln!("games.json ignored: {e}"),
-        }
-    }
+    games.extend(own(&data_dir.join("games.json")));
     sort(&mut games);
     games
+}
+
+/// The user's own list, `games.json` or `apps.json`.
+pub fn own(file: &Path) -> Vec<Game> {
+    let Ok(text) = fs::read_to_string(file) else { return vec![] };
+    match serde_json::from_str::<Vec<Game>>(&text) {
+        Ok(mut v) => {
+            for g in &mut v {
+                g.place = Some(PathBuf::from(&g.target)).filter(|p| p.is_file());
+            }
+            v
+        }
+        Err(e) => {
+            eprintln!("{} ignored: {e}", file.display());
+            vec![]
+        }
+    }
+}
+
+/// Change the user's own list. Anything else they wrote in it stays, and a file with a mistake
+/// in it is left alone rather than replaced.
+fn edit(file: &Path, f: impl FnOnce(&mut Vec<Value>)) -> Result<(), String> {
+    let mut list = match fs::read_to_string(file) {
+        Ok(t) => serde_json::from_str::<Vec<Value>>(&t).map_err(|e| format!("{} has a mistake in it: {e}", file.display()))?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => vec![],
+        Err(e) => return Err(e.to_string()),
+    };
+    f(&mut list);
+    save(file, &list)
+}
+
+/// Written beside the old file and swapped in, so a crash cannot leave half a file.
+pub fn save(file: &Path, what: &impl Serialize) -> Result<(), String> {
+    let tmp = file.with_extension("json.tmp");
+    let json = serde_json::to_string_pretty(what).map_err(|e| e.to_string())?;
+    fs::write(&tmp, json).and_then(|_| fs::rename(&tmp, file)).map_err(|e| e.to_string())
+}
+
+pub fn add_own(file: &Path, g: &Game) -> Result<(), String> {
+    let mut v = json!({ "title": g.title, "target": g.target });
+    if !g.args.is_empty() {
+        v["args"] = json!(g.args);
+    }
+    if let Some(i) = &g.icon {
+        v["icon"] = json!(i);
+    }
+    edit(file, |l| {
+        l.retain(|o| o["target"] != v["target"]);
+        l.push(v);
+    })
+}
+
+pub fn rename_own(file: &Path, target: &str, title: &str) -> Result<(), String> {
+    edit(file, |l| l.iter_mut().filter(|o| o["target"] == target).for_each(|o| o["title"] = json!(title)))
+}
+
+pub fn remove_own(file: &Path, target: &str) -> Result<(), String> {
+    edit(file, |l| l.retain(|o| o["target"] != target))
 }
 
 pub fn sort(games: &mut [Game]) {
@@ -145,6 +282,14 @@ mod tests {
     }
 
     #[test]
+    fn finds_who_used_steam_last() {
+        let user = |id: u64, recent: u8| format!("\t\"{id}\"\n\t{{\n\t\t\"AccountName\"\t\"x\"\n\t\t\"MostRecent\"\t\"{recent}\"\n\t}}\n");
+        let all = |r: [u8; 2]| format!("\"users\"\n{{\n{}{}}}", user(76561197960265729, r[0]), user(76561197960265730, r[1]));
+        assert_eq!(last_user(&all([0, 1])), Some(76561197960265730));
+        assert_eq!(last_user(&all([0, 0])), Some(76561197960265729));
+    }
+
+    #[test]
     fn scans_two_libraries_and_every_art_layout() {
         let base = std::env::temp_dir().join(format!("rx360-test-{}", std::process::id()));
         let (steam, second) = (base.join("steam"), base.join("second"));
@@ -155,7 +300,7 @@ mod tests {
         let app = |root: &Path, id: u32, name: &str, flags: u32| {
             fs::write(
                 root.join(format!("steamapps/appmanifest_{id}.acf")),
-                format!("\"AppState\"\n{{\n\"appid\" \"{id}\"\n\"name\" \"{name}\"\n\"StateFlags\" \"{flags}\"\n\"LastPlayed\" \"{}\"\n}}", id * 10),
+                format!("\"AppState\"\n{{\n\"appid\" \"{id}\"\n\"name\" \"{name}\"\n\"StateFlags\" \"{flags}\"\n\"LastPlayed\" \"{}\"\n\"installdir\" \"{name} Folder\"\n}}", id * 10),
             )
             .unwrap()
         };
@@ -178,5 +323,27 @@ mod tests {
         assert!(g.iter().all(|g| g.cover.is_some()));
         assert_eq!(g[2].target, "steam://rungameid/30");
         assert_eq!(g[2].last_played, 300);
+        assert!(g[2].place.as_ref().unwrap().ends_with("second/steamapps/common/Hashed Folder"));
+    }
+
+    #[test]
+    fn changes_to_the_own_list_keep_what_else_is_in_it() {
+        let dir = std::env::temp_dir().join(format!("rx360-own-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("games.json");
+        let game = |t: &str| Game { title: t.into(), target: format!("/{t}"), ..Default::default() };
+        add_own(&f, &game("One")).unwrap();
+        fs::write(&f, r#"[{ "title": "One", "target": "/One", "note": "mine" }]"#).unwrap();
+        add_own(&f, &game("Two")).unwrap();
+        add_own(&f, &game("Two")).unwrap();
+        rename_own(&f, "/One", "First").unwrap();
+        assert_eq!(own(&f).iter().map(|g| &*g.title).collect::<Vec<_>>(), ["First", "Two"]);
+        assert!(fs::read_to_string(&f).unwrap().contains("mine"));
+        remove_own(&f, "/Two").unwrap();
+        assert_eq!(own(&f).len(), 1);
+        fs::write(&f, "[ oops").unwrap();
+        assert!(add_own(&f, &game("Three")).is_err());
+        assert_eq!(fs::read_to_string(&f).unwrap(), "[ oops", "the user's file is not lost");
+        fs::remove_dir_all(dir).unwrap();
     }
 }

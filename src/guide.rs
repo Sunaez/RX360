@@ -1,12 +1,18 @@
-//! The Guide: five pages of shortcuts over the dashboard or over a running game.
+//! The Guide: five sections of shortcuts over the dashboard or over a running game.
 use crate::{
     anim::{Ease, Tween},
     audio::Sound,
-    state::{ACCENTS, Action, Effect, State, TileAction},
+    friends::Stage,
+    shelf::keep_in_view,
+    state::{ACCENTS, Action, Effect, Ref, State, TileAction},
 };
+use std::path::PathBuf;
 
 pub const PAGES: usize = 5;
 pub const HOME: usize = 2;
+pub const MUSIC: usize = 3;
+/// Rows that fit in the Guide.
+pub const ROWS: usize = 7;
 /// Until the side pages have faded in.
 pub const OPENING: f64 = 0.575;
 const CLOSING: f64 = 0.190;
@@ -23,11 +29,58 @@ pub enum MediaKey {
     Mute,
 }
 
+/// The buttons of the music player.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Control {
+    Previous,
+    Next,
+    Play,
+    Quieter,
+    Louder,
+    Mute,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Song {
+    pub title: String,
+    pub artist: String,
+    /// The app it is playing in.
+    pub app: String,
+    pub cover: Option<PathBuf>,
+    /// Seconds. The length is 0 when the app does not say.
+    pub at: f64,
+    pub length: f64,
+    pub playing: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Player {
+    pub song: Option<Song>,
+    /// From 0 to 1, and whether it is muted.
+    pub volume: Option<(f32, bool)>,
+    /// When this was true.
+    pub(crate) seen: f64,
+}
+
+impl Player {
+    /// Seconds into the song, carried on since the app last said.
+    pub fn position(&self, now: f64) -> f64 {
+        self.song.as_ref().map_or(0.0, |s| {
+            let t = s.at + if s.playing { now - self.seen } else { 0.0 };
+            if s.length > 0.0 { t.clamp(0.0, s.length) } else { t.max(0.0) }
+        })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Cmd {
     Home,
-    Close,
-    Media(MediaKey),
+    /// Back to the running game, wherever its window went.
+    Resume,
+    Launch(Ref),
+    Friends,
+    Friend(usize),
+    Nothing,
     /// Something the dashboard's tiles can do too.
     Tile(TileAction),
 }
@@ -35,7 +88,8 @@ pub enum Cmd {
 pub struct Row {
     pub label: String,
     pub value: String,
-    pub icon: &'static str,
+    /// As in `scene::ImageRef`.
+    pub icon: String,
     pub cmd: Cmd,
 }
 
@@ -44,6 +98,11 @@ pub struct Guide {
     pub over_game: bool,
     pub page: usize,
     pub sel: [usize; PAGES],
+    /// Showing friends in place of the page's rows, with this row first.
+    pub friends: bool,
+    pub top: usize,
+    friend: usize,
+    pub control: Control,
     pub opened: f64,
     pub closing: Option<f64>,
     /// Hand the screen back to whatever was in front before.
@@ -52,23 +111,19 @@ pub struct Guide {
     pub nudge: Tween,
 }
 
-fn on_off(b: bool) -> String {
-    if b { "On" } else { "Off" }.into()
+impl Guide {
+    pub fn row(&self) -> usize {
+        if self.friends { self.friend } else { self.sel[self.page] }
+    }
 }
 
 impl State {
-    pub fn guide_title(&self, page: usize) -> String {
-        match page {
-            0 => "Games & Apps".into(),
-            1 => self.gamertag(),
-            2 => "Home".into(),
-            3 => "Media".into(),
-            _ => "Settings".into(),
-        }
+    pub fn guide_title(&self, page: usize) -> &'static str {
+        ["Games & Apps", "Profile", "Home", "Music", "Settings"][page]
     }
 
     pub fn guide_rows(&self) -> Vec<Row> {
-        self.guide.as_ref().map_or(vec![], |g| self.rows_of(g.page, g.over_game))
+        self.guide.as_ref().map_or(vec![], |g| if g.friends { self.friend_rows() } else { self.rows_of(g.page, g.over_game) })
     }
 
     /// Every row of every page, for preparing the letters.
@@ -76,54 +131,84 @@ impl State {
         (0..PAGES).flat_map(|p| self.rows_of(p, true)).collect()
     }
 
+    fn friend_rows(&self) -> Vec<Row> {
+        let row = |label: &str, cmd| Row { label: label.into(), value: String::new(), icon: "icon:people".into(), cmd };
+        let f = &self.friends;
+        if f.online.is_empty() {
+            return vec![match f.stage {
+                Stage::NoKey | Stage::Refused => row("Set up friends", Cmd::Tile(TileAction::Friends)),
+                Stage::Busy => row("Asking Steam", Cmd::Nothing),
+                Stage::Failed(why) => row(why, Cmd::Nothing),
+                Stage::Ready => row("No one is online", Cmd::Nothing),
+            }];
+        }
+        let one = |(i, f): (usize, &crate::friends::Friend)| Row {
+            label: f.name.clone(),
+            value: f.game.clone().unwrap_or_else(|| f.status.into()),
+            icon: f.avatar.as_ref().map_or("icon:person".into(), |p| p.to_string_lossy().into_owned()),
+            cmd: Cmd::Friend(i),
+        };
+        f.online.iter().enumerate().map(one).collect()
+    }
+
     fn rows_of(&self, page: usize, over_game: bool) -> Vec<Row> {
-        let row = |label: &str, value: String, icon, cmd| Row { label: label.into(), value, icon, cmd };
+        let row = |label: &str, value: String, icon: &str, cmd| Row { label: label.into(), value, icon: format!("icon:{icon}"), cmd };
         let tile = |label: &str, icon, a| row(label, String::new(), icon, Cmd::Tile(a));
-        let open = |label: &str, icon, uri: &str| row(label, String::new(), icon, Cmd::Tile(TileAction::Open(uri.into())));
-        let games = || row("My Games", self.games.len().to_string(), "pad", Cmd::Tile(TileAction::MyGames));
-        let recent = |n: usize| self.recent_game(n).map(|g| row(&g.title, String::new(), "disc", Cmd::Tile(TileAction::RecentGame(n))));
-        let media = |label: &str, icon, k| row(label, String::new(), icon, Cmd::Media(k));
+        let open = |label: &str, icon, uri: &str| tile(label, icon, TileAction::Open(uri.into()));
+        let set = |label: &str, icon, a: TileAction| row(label, self.tile_value(&a).unwrap_or_default().into(), icon, Cmd::Tile(a));
+        let item = |r: Ref| row(&self.item(r).title, String::new(), if r.app { "grid" } else { "disc" }, Cmd::Launch(r));
+        let games = row("My Games", self.games.len().to_string(), "pad", Cmd::Tile(TileAction::MyGames));
+        let pins = row("My Pins", self.book.pins.len().to_string(), "pin", Cmd::Tile(TileAction::MyPins));
+        let friends = || {
+            let n = self.friends.online.len();
+            row("Friends", if self.friends.stage == Stage::Ready { format!("{n} online") } else { String::new() }, "people", Cmd::Friends)
+        };
         match page {
-            0 => [games()].into_iter().chain((0..4).filter_map(recent)).chain([open("Game Store", "bag", "steam://store")]).collect(),
+            0 => {
+                let mut v = vec![games, row("My Apps", self.apps.len().to_string(), "grid", Cmd::Tile(TileAction::MyApps)), pins];
+                v.extend(self.recent.iter().take(3).map(|&r| item(r)));
+                v.push(open("Game Store", "bag", "steam://store"));
+                v
+            }
             1 => vec![
                 open("My Profile", "person", "steam://url/SteamIDMyProfile"),
-                games(),
+                friends(),
                 open("Active Downloads", "down", "steam://open/downloads"),
                 open("Screenshots", "film", "steam://open/screenshots"),
                 open("Redeem Code", "bag", "steam://open/activateproduct"),
             ],
-            2 => {
+            HOME => {
                 let mut v = vec![row("Home", String::new(), "screen", Cmd::Home)];
-                if over_game {
-                    v.push(row("Return to Game", String::new(), "play", Cmd::Close));
+                if over_game || self.running.is_some() {
+                    v.push(row("Return to Game", self.running.clone().unwrap_or_default(), "resume", Cmd::Resume));
                 }
-                v.push(open("Friends", "people", "steam://open/friends"));
-                v.push(open("Community", "globe", "steam://url/CommunityHome/"));
-                v.extend(recent(0));
+                v.push(friends());
+                // Pinned things first, then whatever was open lately.
+                let pinned = self.book.pins.iter().filter_map(|t| self.find(t));
+                let mut quick: Vec<Ref> = vec![];
+                for r in pinned.chain(self.recent.iter().copied()) {
+                    if quick.len() < ROWS - v.len() && !quick.contains(&r) {
+                        quick.push(r);
+                    }
+                }
+                v.extend(quick.into_iter().map(item));
                 v
             }
-            3 => vec![
-                media("Play / Pause", "play", MediaKey::PlayPause),
-                media("Next Track", "note", MediaKey::Next),
-                media("Previous Track", "note", MediaKey::Previous),
-                media("Volume Up", "sound", MediaKey::VolumeUp),
-                media("Volume Down", "sound", MediaKey::VolumeDown),
-                media("Mute", "sound", MediaKey::Mute),
-            ],
+            // The player is drawn instead.
+            MUSIC => vec![],
             _ => {
-                let s = &self.settings;
-                let accent = ACCENTS.iter().find(|a| a.1 == s.accent).map_or("Custom", |a| a.0);
+                let accent = self.accent_index().map_or("Custom", |i| ACCENTS[i].0);
                 let mut v = vec![];
                 // Changing this would pull the launcher in front of the game.
                 if !over_game {
-                    v.push(row("Full Screen", on_off(s.fullscreen), "screen", Cmd::Tile(TileAction::Fullscreen)));
+                    v.push(set("Full Screen", "screen", TileAction::Fullscreen));
                 }
                 v.extend([
-                    row("Tile Colour", accent.into(), "brush", Cmd::Tile(TileAction::Accent)),
-                    row("Sounds", on_off(s.sounds), "note", Cmd::Tile(TileAction::Sounds)),
-                    row("Hide On Launch", on_off(s.minimise_on_launch), "down", Cmd::Tile(TileAction::Minimise)),
-                    row("Download Artwork", on_off(s.download_artwork), "globe", Cmd::Tile(TileAction::Artwork)),
-                    tile("Data Folder", "folder", TileAction::DataFolder),
+                    tile("Personalise", "brush", TileAction::Personalise),
+                    row("Tile Colour", accent.into(), "grid", Cmd::Tile(TileAction::Accent)),
+                    set("Sounds", "sound", TileAction::Sounds),
+                    set("Start With Windows", "clock", TileAction::Startup),
+                    set("Launch On Boot", "play", TileAction::Boot),
                     tile("Turn Off Launcher", "power", TileAction::Exit),
                 ]);
                 v
@@ -137,7 +222,7 @@ impl State {
             return;
         }
         self.last_guide = now;
-        self.osk = None;
+        (self.osk, self.entry) = (None, None);
         match &self.guide {
             Some(g) if g.closing.is_some() => {}
             Some(_) => self.close_guide(true, now),
@@ -146,6 +231,10 @@ impl State {
                     over_game,
                     page: HOME,
                     sel: [0; PAGES],
+                    friends: false,
+                    top: 0,
+                    friend: 0,
+                    control: Control::Play,
                     opened: now,
                     closing: None,
                     back_to_game: false,
@@ -178,28 +267,84 @@ impl State {
         self.guide.as_ref().is_some_and(|g| g.closing.is_some() || now < g.opened + OPENING || !g.shift.done(now) || !g.nudge.done(now))
     }
 
+    /// The song's progress moves by itself, slowly.
+    pub(crate) fn player_due(&self, now: f64) -> Option<f64> {
+        let shown = self.guide.as_ref().is_some_and(|g| g.page == MUSIC && g.closing.is_none());
+        (shown && self.player.song.as_ref().is_some_and(|s| s.playing)).then_some(now + 0.25)
+    }
+
+    pub fn set_player(&mut self, song: Option<Song>, volume: Option<(f32, bool)>, now: f64) {
+        self.player = Player { song, volume, seen: now };
+    }
+
     pub fn guide_page(&mut self, to: usize, now: f64) {
-        let Some(g) = self.guide.as_mut().filter(|g| to < PAGES && to != g.page) else { return };
-        g.shift = Tween::new(if to > g.page { 26.0 } else { -26.0 }, 0.0, now, 0.155, Ease::CubicOut);
-        g.page = to;
+        let Some(g) = self.guide.as_mut().filter(|g| to < PAGES && (to != g.page || g.friends)) else { return };
+        g.shift = Tween::new(if to >= g.page { 26.0 } else { -26.0 }, 0.0, now, 0.155, Ease::CubicOut);
+        (g.page, g.friends, g.top, g.control) = (to, false, 0, Control::Play);
         self.play(Sound::Tab);
     }
 
     pub fn guide_row(&mut self, to: usize, now: f64) {
         let rows = self.guide_rows().len();
-        let Some(g) = self.guide.as_mut().filter(|g| to < rows && to != g.sel[g.page]) else { return };
-        g.sel[g.page] = to;
+        let Some(g) = self.guide.as_mut().filter(|g| to < rows && to != g.row()) else { return };
+        if g.friends { g.friend = to } else { g.sel[g.page] = to }
+        g.top = keep_in_view(g.top, to, ROWS);
         g.nudge = Tween::new(5.0, 0.0, now, 0.105, Ease::CubicOut);
         self.play(Sound::Focus);
+    }
+
+    pub fn guide_control(&mut self, c: Control) {
+        if let Some(g) = self.guide.as_mut().filter(|g| g.control != c) {
+            g.control = c;
+            self.play(Sound::Focus);
+        }
+    }
+
+    /// Moving about the player. Past its left or right end lies the next section.
+    fn player_input(&mut self, a: Action, at: Control, now: f64) {
+        use Control::*;
+        let to = match (a, at) {
+            (Action::Left, Next | Play) => Previous,
+            (Action::Left, Louder) => Quieter,
+            (Action::Left, Mute) => Louder,
+            (Action::Left, Previous | Quieter) => return self.guide_page(MUSIC - 1, now),
+            (Action::Right, Previous | Play) => Next,
+            (Action::Right, Quieter) => Louder,
+            (Action::Right, Louder) => Mute,
+            (Action::Right, Next | Mute) => return self.guide_page(MUSIC + 1, now),
+            (Action::Down, Previous | Next) => Play,
+            (Action::Down, Play) => Quieter,
+            (Action::Up, Quieter | Louder | Mute) => Play,
+            (Action::Up, Play) => Previous,
+            (Action::Activate, c) => {
+                return self.fx.push(Effect::Media(match c {
+                    Previous => MediaKey::Previous,
+                    Next => MediaKey::Next,
+                    Play => MediaKey::PlayPause,
+                    Quieter => MediaKey::VolumeDown,
+                    Louder => MediaKey::VolumeUp,
+                    Mute => MediaKey::Mute,
+                }));
+            }
+            _ => return,
+        };
+        self.guide_control(to);
     }
 
     pub(crate) fn guide_input(&mut self, a: Action, now: f64) {
         let Some(g) = self.guide.as_ref().filter(|g| g.closing.is_none()) else { return };
         // A rescan can shorten a page while it is open.
-        let (page, sel) = (g.page, g.sel[g.page].min(self.guide_rows().len().saturating_sub(1)));
+        let (page, control, friends) = (g.page, g.control, g.friends);
+        let sel = g.row().min(self.guide_rows().len().saturating_sub(1));
         match a {
+            Action::Left | Action::Right | Action::Up | Action::Down | Action::Activate if page == MUSIC => self.player_input(a, control, now),
             Action::Up => self.guide_row(sel.saturating_sub(1), now),
             Action::Down => self.guide_row(sel + 1, now),
+            Action::Back | Action::Left if friends => {
+                let g = self.guide.as_mut().unwrap();
+                (g.friends, g.top) = (false, 0);
+                self.play(Sound::Back);
+            }
             Action::Left | Action::PrevTab => self.guide_page(page.wrapping_sub(1), now),
             Action::Right | Action::NextTab => self.guide_page(page + 1, now),
             Action::Back => self.close_guide(true, now),
@@ -218,23 +363,43 @@ impl State {
     fn guide_run(&mut self, cmd: Cmd, now: f64) {
         self.play(Sound::Select);
         match cmd {
-            Cmd::Close => self.close_guide(true, now),
-            Cmd::Media(k) => self.fx.push(Effect::Media(k)),
+            Cmd::Nothing => {}
+            Cmd::Resume if self.running.is_some() => {
+                self.close_guide(false, now);
+                self.fx.push(Effect::Resume);
+            }
+            // Its window was not found, so go back to what was in front.
+            Cmd::Resume => self.close_guide(true, now),
+            Cmd::Friends => {
+                let g = self.guide.as_mut().unwrap();
+                (g.friends, g.friend, g.top) = (true, 0, 0);
+                g.shift = Tween::new(26.0, 0.0, now, 0.155, Ease::CubicOut);
+                self.look_for_friends(now);
+            }
+            Cmd::Friend(n) => {
+                self.close_guide(false, now);
+                self.chat(n);
+            }
+            Cmd::Launch(r) => {
+                self.close_guide(false, now);
+                self.launch(r, now);
+            }
             Cmd::Home => {
                 self.close_guide(false, now);
                 self.fx.push(Effect::ShowLauncher);
-                self.leave_games(now);
+                self.leave_screens(now);
                 if let Some(i) = self.layout.tabs.iter().position(|t| t.key == "home") {
                     self.go_tab(i, now);
                 }
             }
             Cmd::Tile(a) => {
                 use TileAction as T;
-                if a == T::MyGames {
+                if matches!(a, T::MyGames | T::MyApps | T::MyPins | T::Friends | T::Personalise) {
+                    self.leave_screens(now);
                     self.fx.push(Effect::ShowLauncher);
                 }
                 // Settings are worth changing several at a time; everything else leaves the Guide.
-                if !matches!(a, T::Fullscreen | T::Accent | T::Sounds | T::Minimise | T::Artwork) {
+                if !matches!(a, T::Fullscreen | T::Accent | T::Sounds | T::Startup | T::Boot) {
                     self.close_guide(false, now);
                 }
                 self.run(a, now);
@@ -281,7 +446,7 @@ mod tests {
         s.input(Action::Back, 7.0);
         s.tick(8.0);
         assert!(s.guide.is_none());
-        s.input(Action::Up, 9.0);
+        s.input(Action::Down, 9.0);
         assert_ne!(s.focus[s.tab], tile);
     }
 
@@ -305,20 +470,82 @@ mod tests {
         s.input(Action::PrevTab, 6.0);
         s.input(Action::PrevTab, 6.1);
         select(&mut s, "My Games", 6.2);
-        assert!(s.games_open);
+        assert!(s.shelf().is_some());
         assert!(s.take_effects().contains(&Effect::ShowLauncher));
     }
 
     #[test]
-    fn settings_stay_open_and_media_keys_repeat() {
+    fn settings_stay_open_and_the_volume_can_be_pressed_again() {
         let mut s = open(false);
         s.guide_page(4, 6.0);
         select(&mut s, "Sounds", 6.1);
         assert!(!s.settings.sounds && s.guide.as_ref().unwrap().closing.is_none());
-        s.guide_page(3, 6.2);
-        select(&mut s, "Volume Up", 6.3);
-        s.input(Action::Activate, 6.4);
+        s.guide_page(MUSIC, 6.2);
+        for a in [Action::Down, Action::Right, Action::Activate, Action::Activate] {
+            s.input(a, 6.3);
+        }
         assert_eq!(s.take_effects().iter().filter(|e| **e == Effect::Media(MediaKey::VolumeUp)).count(), 2);
+    }
+
+    #[test]
+    fn the_player_leads_on_to_the_sections_beside_it() {
+        let mut s = open(false);
+        let page = |s: &State| s.guide.as_ref().unwrap().page;
+        for (a, n) in [(Action::Left, 2), (Action::Right, 2)] {
+            s.guide_page(MUSIC, 6.0);
+            for _ in 0..n {
+                s.input(a, 6.1);
+            }
+            assert_eq!(page(&s), if a == Action::Left { MUSIC - 1 } else { MUSIC + 1 });
+        }
+    }
+
+    #[test]
+    fn the_song_moves_on_by_itself() {
+        let mut s = open(false);
+        s.guide_page(MUSIC, 6.0);
+        let song = |playing| Some(Song { at: 10.0, length: 60.0, playing, ..Default::default() });
+        s.set_player(song(true), None, 7.0);
+        assert_eq!(s.player.position(9.0), 12.0);
+        assert_eq!(s.player.position(900.0), 60.0);
+        assert_eq!(s.wake(8.0), Wake::At(8.25));
+        s.set_player(song(false), None, 9.0);
+        assert_eq!((s.player.position(20.0), s.wake(20.0)), (10.0, Wake::Never));
+    }
+
+    #[test]
+    fn return_to_game_finds_the_game_even_from_the_dashboard() {
+        let mut s = open(false);
+        assert!(!s.guide_rows().iter().any(|r| r.label == "Return to Game"));
+        s.running = Some("Portal 2".into());
+        select(&mut s, "Return to Game", 6.0);
+        s.tick(7.0);
+        let fx = s.take_effects();
+        assert!(fx.contains(&Effect::Resume) && fx.contains(&Effect::GuideGone { back_to_game: false }));
+        // Its window is unknown: whatever was in front comes back.
+        let mut s = open(true);
+        select(&mut s, "Return to Game", 6.0);
+        s.tick(7.0);
+        assert!(s.take_effects().contains(&Effect::GuideGone { back_to_game: true }));
+    }
+
+    #[test]
+    fn friends_open_inside_the_guide() {
+        let mut s = open(true);
+        let f = |i: usize| crate::friends::Friend { id: i.to_string(), name: format!("F{i:02}"), status: "Online", ..Default::default() };
+        s.friends_reply(crate::friends::Reply::Online { friends: (0..12).map(f).collect(), total: 12 }, 5.5);
+        select(&mut s, "Friends", 6.0);
+        for _ in 0..9 {
+            s.input(Action::Down, 6.5);
+        }
+        assert_eq!(s.guide.as_ref().unwrap().top, 3, "scrolls to keep the row in view");
+        s.input(Action::Activate, 7.0);
+        assert!(s.take_effects().iter().any(|e| matches!(e, Effect::Open { target, .. } if target.ends_with("/9"))));
+        let mut s = open(true);
+        select(&mut s, "Friends", 6.0);
+        assert_eq!(s.guide_rows()[0].label, "Set up friends");
+        s.input(Action::Back, 7.0);
+        assert!(s.guide.as_ref().is_some_and(|g| !g.friends && g.closing.is_none()), "back to the section first");
     }
 
     #[test]
@@ -335,15 +562,16 @@ mod tests {
             let mut s = open(over);
             s.set_games(
                 (0..9)
-                    .map(|i| crate::library::Game { title: format!("G{i}"), target: "x".into(), args: String::new(), cover: None, wide: None, last_played: i })
+                    .map(|i| crate::library::Game { title: format!("G{i}"), target: format!("x{i}"), last_played: i, ..Default::default() })
                     .collect(),
             );
-            for p in 0..PAGES {
+            s.running = Some("G1".into());
+            for p in (0..PAGES).filter(|&p| p != MUSIC) {
                 s.guide_page(p, 6.0);
                 let rows = s.guide_rows();
-                assert!((1..=7).contains(&rows.len()), "page {p} has {} rows", rows.len());
+                assert!((1..=ROWS).contains(&rows.len()), "page {p} has {} rows", rows.len());
                 for r in rows {
-                    assert!(crate::images::has_icon(r.icon), "{} has no icon {}", r.label, r.icon);
+                    assert!(crate::images::has_icon(&r.icon["icon:".len()..]), "{} has no icon {}", r.label, r.icon);
                 }
             }
         }

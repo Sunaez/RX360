@@ -2,13 +2,14 @@
 //!   rx360 --shot out.png "search left a" [ms after the last press] [demo games] [WxH] [picture folder]
 //!   rx360 --bench
 use crate::{
+    friends::{Friend, Reply},
     images::Loader,
-    library::Game,
-    render::Renderer,
+    library::{Game, Info, Source, unix_now},
+    render::{Fit, Renderer},
     scene,
     state::{Action, Layout, Settings, State},
 };
-use std::{error::Error, time::Instant};
+use std::{error::Error, sync::Arc, time::Instant};
 
 type Res<T> = Result<T, Box<dyn Error>>;
 
@@ -46,12 +47,46 @@ fn demo(n: usize) -> Vec<Game> {
         .map(|i| Game {
             title: if i < 8 { NAMES[i].into() } else { format!("{} {}", NAMES[i % 8], i / 8 + 1) },
             target: format!("steam://rungameid/{i}"),
-            args: String::new(),
-            cover: None,
-            wide: None,
-            last_played: (n - i) as u64,
+            last_played: unix_now() - 86_400 * i as u64,
+            source: Source::Steam,
+            place: Some("/".into()),
+            info: Some(Arc::new(Info {
+                genres: [["Racing", "Open World"], ["Adventure", "Stealth"], ["Puzzle", "Casual"], ["Strategy", "Simulation"]][i % 4].map(String::from).to_vec(),
+                by: "Demo Studio".into(),
+                year: Some(2015 + i as i64 % 10),
+                about: "A made-up game that shows how a real one would look here, with a few lines about what it is and why anyone would want to play it.".into(),
+            })),
+            ..Default::default()
         })
         .collect()
+}
+
+fn demo_apps() -> Vec<Game> {
+    ["Calculator", "Discord", "Firefox", "Notepad", "Paint", "Spotify", "VLC media player"]
+        .iter()
+        .enumerate()
+        .map(|(i, n)| Game {
+            title: n.to_string(),
+            target: format!(r"shell:AppsFolder\{n}"),
+            source: if i % 3 == 0 { Source::Store } else { Source::Desktop },
+            icon: crate::brands::brand(&n.to_lowercase()).map(|_| format!("logo:{}", n.to_lowercase()).into()),
+            last_played: if i % 2 == 1 { unix_now() - 40_000 * (i as u64 + 1) } else { 0 },
+            ..Default::default()
+        })
+        .collect()
+}
+
+fn demo_friends() -> Reply {
+    let all = [("Mara", Some("Ember Coast")), ("Tobi_K", Some("Quiet Orbit")), ("quietstorm", None), ("Ola", None), ("BeepBoop", None), ("Nia", None), ("zed", None)];
+    let one = |(i, (n, g)): (usize, &(&str, Option<&str>))| Friend {
+        id: i.to_string(),
+        name: n.to_string(),
+        game: g.map(String::from),
+        join: g.map(|_| String::new()),
+        status: if i > 4 { "Away" } else { "Online" },
+        ..Default::default()
+    };
+    Reply::Online { friends: all.iter().enumerate().map(one).collect(), total: 41 }
 }
 
 pub fn run(args: &[String]) -> Res<()> {
@@ -74,6 +109,8 @@ pub fn run(args: &[String]) -> Res<()> {
     let view = tex.create_view(&Default::default());
     let mut s = State::new(Layout::built_in(), Settings { gamertag: "Player One".into(), ..Default::default() }, 0.0);
     s.clock = "8:45 PM".into();
+    s.window = Fit::new(w, h).window();
+    s.set_apps(demo_apps());
     s.set_games(demo(arg(4).and_then(|n| n.parse().ok()).unwrap_or(if bench { 500 } else { 24 })));
     let pictures = arg(6).map(|d| crate::find_pictures(d.as_ref())).unwrap_or_default();
     let pics = |id: &str| pictures.get(id).cloned();
@@ -81,7 +118,7 @@ pub fn run(args: &[String]) -> Res<()> {
         loop {
             r.receive();
             let over = s.guide.as_ref().is_some_and(|g| g.over_game);
-            let layers = if over { scene::build_overlay(s, t) } else { scene::build(s, &pics, t) };
+            let layers = if over { scene::build_overlay(s, &pics, t) } else { scene::build(s, &pics, t) };
             r.draw(&layers, w, h, &view, wgpu::Color::TRANSPARENT);
             if !r.loading() {
                 return;
@@ -115,8 +152,7 @@ pub fn run(args: &[String]) -> Res<()> {
                     s.tab = s.layout.tabs.len() - 1;
                 }
                 if name == "My Games" {
-                    s.input(Action::Up, t);
-                    s.input(Action::Activate, t + 1.0);
+                    s.input(Action::Search, t);
                     t += 5.0;
                 }
                 let mut ms = vec![];
@@ -160,8 +196,54 @@ pub fn run(args: &[String]) -> Res<()> {
             "lt" => Action::JumpBack,
             "rt" => Action::JumpNext,
             "ls" => Action::Caps,
-            "osk" => {
-                s.open_osk(t);
+            "rs" => Action::Symbols,
+            "friends" => {
+                s.settings.steam_key = "0".repeat(32);
+                s.friends_reply(demo_friends(), t);
+                continue;
+            }
+            // Pin the first few games and an app.
+            "pins" => {
+                s.book.pins = s.games.iter().step_by(3).take(5).chain(s.apps.iter().take(1)).map(|g| g.target.clone()).collect();
+                s.refresh();
+                continue;
+            }
+            "running" => {
+                s.running = Some("Ember Coast".into());
+                continue;
+            }
+            "song" => {
+                use crate::guide::Song;
+                let song = Song { title: "Harbour Lights".into(), artist: "The Demo Tapes".into(), app: "Spotify".into(), cover: arg(6).map(|d| format!("{d}/song.png").into()), at: 83.0, length: 214.0, playing: true };
+                s.set_player(Some(song), Some((0.45, false)), t);
+                continue;
+            }
+            "download" => {
+                s.tube_event(crate::tube::Event::Progress(97, 230), t);
+                continue;
+            }
+            "update" => {
+                s.tube_event(crate::tube::Event::Installed(Some(("/".into(), "2.0.0".into()))), t);
+                s.tube_event(crate::tube::Event::Latest("2.1.1".into()), t);
+                continue;
+            }
+            // A picture for each game, and one behind the details, from the folder.
+            "art" => {
+                let dir = std::path::PathBuf::from(arg(6).unwrap_or("."));
+                let have = |n: String| Some(dir.join(n)).filter(|p| p.is_file());
+                for i in 0..s.games.len() {
+                    s.games[i].cover = have(format!("cover{}.png", i % 8));
+                    s.games[i].wide = have(format!("wide{}.png", i % 8));
+                    s.games[i].hero = have(format!("hero{}.png", i % 3));
+                }
+                continue;
+            }
+            // One field of the settings, as in settings.json: set:tile_style="glass"
+            w if w.starts_with("set:") => {
+                let (k, v) = w[4..].split_once('=').ok_or("set:name=value")?;
+                let mut all = serde_json::to_value(&s.settings)?;
+                all[k] = serde_json::from_str(v)?;
+                s.settings = serde_json::from_value(all)?;
                 continue;
             }
             // The artwork picker, with pictures from the folder in the last argument.

@@ -1,0 +1,838 @@
+//! My Games, My Apps and My Pins: a row of covers with menus above it, and the details of one of them.
+use crate::{
+    anim::{Ease, Tween},
+    audio::Sound,
+    library::{Game, Source},
+    lists::{EntryFor, List, Purpose},
+    picker::Kind,
+    state::{Action, Effect, Hit, Ref, Sort, State, YOUTUBE},
+};
+use std::{cmp::Reverse, collections::HashMap};
+
+pub const COVER_W: f64 = 188.0;
+pub const COVER_GAP: f64 = 8.0;
+pub const STRIP_X: f64 = 75.0;
+/// Rows of an open menu that fit on the screen.
+pub const MENU_ROWS: usize = 12;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Which {
+    Games,
+    Apps,
+    Pins,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Show {
+    #[default]
+    All,
+    From(Source),
+    Genre(String),
+    Pinned,
+    Games,
+    Apps,
+    Hidden,
+}
+
+pub struct Shelf {
+    pub which: Which,
+    /// What is on it, in order.
+    pub view: Vec<Ref>,
+    pub sel: usize,
+    pub scroll: Tween,
+    /// Cover scales that are not at rest.
+    pub scales: HashMap<usize, Tween>,
+    /// The button above the covers that has the focus.
+    pub bar: Option<usize>,
+    pub menu: Option<Menu>,
+    pub opened: f64,
+}
+
+pub struct Menu {
+    pub of: Drop,
+    /// The number of its button.
+    pub at: usize,
+    pub sel: usize,
+    /// First row shown, when there are more than fit.
+    pub top: usize,
+    pub opened: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Drop {
+    Sort,
+    Show,
+    Add,
+}
+
+pub struct Details {
+    pub target: String,
+    /// The dashboard tile this was opened from, if another app can take its place.
+    pub tile: Option<String>,
+    pub sel: usize,
+    pub opened: f64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Do {
+    Launch,
+    Pin,
+    Artwork,
+    Open(&'static str),
+    Update,
+    Rename,
+    ShowFile,
+    Hide,
+    Remove,
+    Swap,
+    SwapBack,
+}
+
+pub enum Screen {
+    Shelf(Shelf),
+    Details(Details),
+    Chooser(Purpose, List),
+    Friends(List),
+    Personalise(List),
+}
+
+/// How far along a list to start so that a row stays in view.
+pub fn keep_in_view(top: usize, sel: usize, rows: usize) -> usize {
+    top.min(sel).max((sel + 1).saturating_sub(rows))
+}
+
+impl Shelf {
+    pub fn scroll_max(&self) -> f64 {
+        (self.view.len() as f64 * (COVER_W + COVER_GAP) - COVER_GAP - (1280.0 - 2.0 * STRIP_X)).max(0.0)
+    }
+
+    /// Keep the selected cover near the middle of the screen.
+    fn scroll_for(&self, i: usize) -> f64 {
+        let x = i as f64 * (COVER_W + COVER_GAP);
+        (x - (1280.0 - 2.0 * STRIP_X - COVER_W) / 2.0).clamp(0.0, self.scroll_max())
+    }
+
+    fn raise(&mut self, i: usize, to: f64, now: f64) {
+        let from = self.scales.get(&i).copied().unwrap_or(Tween::fixed(1.0));
+        self.scales.insert(i, from.retarget(to, now, 0.150, Ease::CubicOut));
+    }
+
+    pub fn drops(&self) -> &'static [Drop] {
+        if self.which == Which::Pins { &[Drop::Sort, Drop::Show] } else { &[Drop::Sort, Drop::Show, Drop::Add] }
+    }
+}
+
+impl State {
+    pub fn shelf(&self) -> Option<&Shelf> {
+        self.screens.iter().rev().find_map(|s| if let Screen::Shelf(s) = s { Some(s) } else { None })
+    }
+
+    fn shelf_mut(&mut self) -> Option<&mut Shelf> {
+        self.screens.iter_mut().rev().find_map(|s| if let Screen::Shelf(s) = s { Some(s) } else { None })
+    }
+
+    /// Put a screen in front of everything else.
+    pub(crate) fn push_screen(&mut self, s: Screen, now: f64) {
+        if self.screens.is_empty() {
+            self.screens_anim = self.screens_anim.retarget(1.0, now, 0.230, Ease::CubicOut);
+        }
+        self.leaving = None;
+        self.screens.push(s);
+    }
+
+    pub(crate) fn pop_screen(&mut self, now: f64) {
+        let old = self.screens.pop();
+        if self.screens.is_empty() {
+            self.leaving = old;
+            self.screens_anim = self.screens_anim.retarget(0.0, now, 0.160, Ease::SineOut);
+        }
+    }
+
+    /// Back to the dashboard, however many screens are open.
+    pub(crate) fn leave_screens(&mut self, now: f64) {
+        (self.picker, self.entry, self.osk, self.question) = (None, None, None, None);
+        self.screens.truncate(1);
+        self.pop_screen(now);
+    }
+
+    /// A shelf as it looks when it opens.
+    pub(crate) fn a_shelf(&self, which: Which, now: f64) -> Shelf {
+        let view = self.view_of(which);
+        // Where it was left last time.
+        let sel = self.kept.get(&which).and_then(|k| view.iter().position(|&r| self.item(r).target == *k)).unwrap_or(0);
+        let mut s = Shelf { which, view, sel, scroll: Tween::fixed(0.0), scales: HashMap::new(), bar: None, menu: None, opened: now };
+        if s.view.is_empty() {
+            s.bar = Some(0);
+        } else {
+            s.scales.insert(sel, Tween::fixed(1.07));
+            s.scroll = Tween::fixed(s.scroll_for(sel));
+        }
+        s
+    }
+
+    pub(crate) fn open_shelf(&mut self, which: Which, now: f64) {
+        self.leave_screens(now);
+        self.push_screen(Screen::Shelf(self.a_shelf(which, now)), now);
+    }
+
+    pub fn sort_of(&self, w: Which) -> Sort {
+        match w {
+            Which::Games => self.settings.sort_games,
+            Which::Apps => self.settings.sort_apps,
+            Which::Pins => self.settings.sort_pins,
+        }
+    }
+
+    pub fn show_of(&self, w: Which) -> Show {
+        self.shows.get(&w).cloned().unwrap_or_default()
+    }
+
+    fn matches(&self, r: Ref, show: &Show) -> bool {
+        let g = self.item(r);
+        if *show == Show::Hidden {
+            return self.is_hidden(g);
+        }
+        !self.is_hidden(g)
+            && match show {
+                Show::All | Show::Hidden => true,
+                Show::From(s) => g.source == *s,
+                Show::Genre(n) => g.info.as_ref().is_some_and(|i| i.genres.contains(n)),
+                Show::Pinned => self.book.pins.contains(&g.target),
+                Show::Games => !r.app,
+                Show::Apps => r.app,
+            }
+    }
+
+    fn all_of(&self, w: Which) -> Vec<Ref> {
+        match w {
+            Which::Games => (0..self.games.len()).map(|i| Ref { app: false, i }).collect(),
+            Which::Apps => (0..self.apps.len()).map(|i| Ref { app: true, i }).collect(),
+            Which::Pins => self.book.pins.iter().filter_map(|t| self.find(t)).collect(),
+        }
+    }
+
+    /// The lists are kept from A to Z, so only the other orders need sorting.
+    fn view_of(&self, w: Which) -> Vec<Ref> {
+        let show = self.show_of(w);
+        let mut v = self.all_of(w);
+        v.retain(|&r| self.matches(r, &show));
+        match (self.sort_of(w), w) {
+            (Sort::Recent, _) => v.sort_by_key(|&r| Reverse(self.item(r).last_played)),
+            (Sort::Title, Which::Pins) => v.sort_by_cached_key(|&r| self.item(r).title.to_lowercase()),
+            (Sort::TitleBack, _) => v.reverse(),
+            _ => {}
+        }
+        v
+    }
+
+    /// Something in the lists changed: rebuild what is on the shelves, and stay on the same cover.
+    pub(crate) fn refresh_shelves(&mut self) {
+        for n in 0..self.screens.len() {
+            let Screen::Shelf(s) = &self.screens[n] else { continue };
+            let which = s.which;
+            let view = self.view_of(which);
+            let Screen::Shelf(s) = &mut self.screens[n] else { continue };
+            // The places in the old view may no longer mean the same, so go by what was noted.
+            let keep = self.kept.get(&which).and_then(|k| view.iter().position(|&r| (if r.app { &self.apps[r.i] } else { &self.games[r.i] }).target == *k));
+            s.sel = keep.unwrap_or(s.sel.min(view.len().saturating_sub(1)));
+            s.view = view;
+            s.scales.clear();
+            if s.view.is_empty() {
+                s.bar = s.bar.or(Some(0));
+            } else if s.bar.is_none() {
+                s.scales.insert(s.sel, Tween::fixed(1.07));
+            }
+            s.scroll = Tween::fixed(s.scroll_for(s.sel));
+        }
+    }
+
+    pub fn select_cover(&mut self, i: usize, scroll: bool, now: f64) {
+        let Some(s) = self.shelf_mut() else { return };
+        let from_bar = s.bar.is_some();
+        if i >= s.view.len() || (i == s.sel && !from_bar) {
+            return;
+        }
+        s.bar = None;
+        let old = s.sel;
+        if old != i {
+            s.raise(old, 1.0, now);
+        }
+        s.raise(i, 1.07, now);
+        s.sel = i;
+        if scroll {
+            s.scroll = s.scroll.retarget(s.scroll_for(i), now, 0.230, Ease::CubicOut);
+        }
+        let (r, w) = (s.view[i], s.which);
+        self.kept.insert(w, self.item(r).target.clone());
+        self.play(Sound::Focus);
+    }
+
+    fn select_drop(&mut self, i: usize, now: f64) {
+        let Some(s) = self.shelf_mut() else { return };
+        if i < s.drops().len() && s.bar != Some(i) {
+            if s.bar.is_none() && !s.view.is_empty() {
+                let sel = s.sel;
+                s.raise(sel, 1.0, now);
+            }
+            s.bar = Some(i);
+            self.play(Sound::Focus);
+        }
+    }
+
+    /// The next or previous first letter, or fifteen along when sorted by date.
+    fn jump(&self, forward: bool) -> usize {
+        let Some(s) = self.shelf() else { return 0 };
+        let last = s.view.len().saturating_sub(1);
+        if !matches!(self.sort_of(s.which), Sort::Title | Sort::TitleBack) {
+            return if forward { (s.sel + 15).min(last) } else { s.sel.saturating_sub(15) };
+        }
+        let letter = |i: usize| self.item(s.view[i]).title.chars().next().map(|c| if c.is_alphabetic() { c.to_lowercase().next() } else { None });
+        let Some(here) = (s.sel < s.view.len()).then(|| letter(s.sel)) else { return 0 };
+        if forward {
+            return (s.sel..=last).find(|&i| letter(i) != here).unwrap_or(last);
+        }
+        // Back to the start of this letter, or of the one before if already there.
+        let start = |i: usize| (0..=i).rev().take_while(|&j| letter(j) == letter(i)).last().unwrap_or(i);
+        let first = start(s.sel);
+        if first < s.sel || first == 0 { first } else { start(first - 1) }
+    }
+
+    pub fn drop_label(&self, w: Which, d: Drop) -> (&'static str, String) {
+        match d {
+            Drop::Add => ("", if w == Which::Games { "Add a game" } else { "Add an app" }.into()),
+            _ => {
+                let rows = self.menu_rows(w, d);
+                (if d == Drop::Sort { "Sort by" } else { "Show me" }, rows.into_iter().find(|r| r.2).map_or(String::new(), |r| r.0))
+            }
+        }
+    }
+
+    /// Label, count, and whether it is the current choice.
+    pub fn menu_rows(&self, w: Which, d: Drop) -> Vec<(String, String, bool)> {
+        if d == Drop::Sort {
+            let now = self.sort_of(w);
+            return sorts(w).iter().map(|&(n, s)| (n.into(), String::new(), s == now)).collect();
+        }
+        let (now, all) = (self.show_of(w), self.all_of(w));
+        self.show_choices(w, &all).into_iter().map(|(n, s)| (n, all.iter().filter(|&&r| self.matches(r, &s)).count().to_string(), s == now)).collect()
+    }
+
+    fn show_choices(&self, w: Which, all: &[Ref]) -> Vec<(String, Show)> {
+        let any = |s: &Show| all.iter().any(|&r| self.matches(r, s));
+        let row = |n: &str, s: Show| (n.to_string(), s);
+        let mut v = match w {
+            Which::Games => vec![row("All games", Show::All), row("Steam", Show::From(Source::Steam)), row("Added by me", Show::From(Source::Own)), row("My pins", Show::Pinned)],
+            Which::Apps => vec![
+                row("All apps", Show::All),
+                row("On this PC", Show::From(Source::Desktop)),
+                row("Microsoft Store", Show::From(Source::Store)),
+                row("Websites", Show::From(Source::Web)),
+                row("Added by me", Show::From(Source::Own)),
+                row("My pins", Show::Pinned),
+            ],
+            Which::Pins => vec![row("Games and apps", Show::All), row("Games", Show::Games), row("Apps", Show::Apps)],
+        };
+        let mut genres: Vec<&String> = all.iter().filter_map(|&r| self.item(r).info.as_ref()).flat_map(|i| &i.genres).collect();
+        genres.sort();
+        genres.dedup();
+        if w == Which::Games {
+            v.extend(genres.into_iter().map(|g| (g.clone(), Show::Genre(g.clone()))));
+        }
+        v.push(row("Hidden", Show::Hidden));
+        let now = self.show_of(w);
+        // Steam stays even when there is nothing from it, so it is clear where games are looked for.
+        v.retain(|(_, s)| matches!(s, Show::All | Show::From(Source::Steam)) || *s == now || any(s));
+        v
+    }
+
+    fn open_menu(&mut self, at: usize, now: f64) {
+        let Some(s) = self.shelf() else { return };
+        let (w, of) = (s.which, s.drops()[at]);
+        self.play(Sound::Select);
+        if of == Drop::Add {
+            return self.open_chooser(if w == Which::Games { Purpose::AddGame } else { Purpose::AddApp }, now);
+        }
+        let sel = self.menu_rows(w, of).iter().position(|r| r.2).unwrap_or(0);
+        let menu = Menu { of, at, sel, top: keep_in_view(0, sel, MENU_ROWS), opened: now };
+        self.shelf_mut().unwrap().menu = Some(menu);
+    }
+
+    fn menu_input(&mut self, a: Action) {
+        let Some(Shelf { which, menu: Some(m), .. }) = self.shelf() else { return };
+        let (which, of, sel) = (*which, m.of, m.sel);
+        let len = self.menu_rows(which, of).len();
+        match a {
+            Action::Up => self.menu_select(sel.saturating_sub(1)),
+            Action::Down => self.menu_select((sel + 1).min(len - 1)),
+            Action::PrevTab | Action::JumpBack => self.menu_select(sel.saturating_sub(6)),
+            Action::NextTab | Action::JumpNext => self.menu_select((sel + 6).min(len - 1)),
+            Action::Activate => {
+                if of == Drop::Sort {
+                    let to = sorts(which)[sel].1;
+                    let set = match which {
+                        Which::Games => &mut self.settings.sort_games,
+                        Which::Apps => &mut self.settings.sort_apps,
+                        Which::Pins => &mut self.settings.sort_pins,
+                    };
+                    *set = to;
+                    self.fx.push(Effect::SaveSettings);
+                } else {
+                    let all = self.all_of(which);
+                    if let Some((_, s)) = self.show_choices(which, &all).into_iter().nth(sel) {
+                        self.shows.insert(which, s);
+                    }
+                }
+                self.play(Sound::Select);
+                self.kept.remove(&which);
+                // The new order is worth seeing from its start.
+                if let Some(s) = self.shelf_mut() {
+                    (s.menu, s.sel) = (None, 0);
+                }
+                self.refresh_shelves();
+            }
+            Action::Back | Action::Left | Action::Right => {
+                self.play(Sound::Back);
+                self.shelf_mut().unwrap().menu = None;
+            }
+            _ => {}
+        }
+    }
+
+    fn menu_select(&mut self, i: usize) {
+        if let Some(m) = self.shelf_mut().and_then(|s| s.menu.as_mut()).filter(|m| m.sel != i) {
+            m.sel = i;
+            m.top = keep_in_view(m.top, i, MENU_ROWS);
+            self.play(Sound::Focus);
+        }
+    }
+
+    fn shelf_input(&mut self, a: Action, now: f64) {
+        let Some(s) = self.shelf() else { return };
+        if s.menu.is_some() {
+            return self.menu_input(a);
+        }
+        let (sel, last, empty) = (s.sel, s.view.len().saturating_sub(1), s.view.is_empty());
+        if a == Action::Back {
+            self.play(Sound::Back);
+            return self.pop_screen(now);
+        }
+        if let Some(b) = s.bar {
+            match a {
+                Action::Left => self.select_drop(b.saturating_sub(1), now),
+                Action::Right => self.select_drop(b + 1, now),
+                Action::Down if !empty => self.select_cover(sel, true, now),
+                Action::Activate => self.open_menu(b, now),
+                _ => {}
+            }
+            return;
+        }
+        let r = s.view.get(sel).copied();
+        match a {
+            Action::Left => self.select_cover(sel.saturating_sub(1), true, now),
+            Action::Right => self.select_cover((sel + 1).min(last), true, now),
+            Action::Up | Action::Caps => self.select_drop(0, now),
+            Action::JumpBack | Action::JumpNext => {
+                let to = self.jump(a == Action::JumpNext);
+                self.select_cover(to, true, now);
+            }
+            Action::PrevTab => self.select_cover(sel.saturating_sub(5), true, now),
+            Action::NextTab => self.select_cover((sel + 5).min(last), true, now),
+            Action::Activate | Action::Details | Action::Search => {
+                let Some(r) = r else { return };
+                self.play(Sound::Select);
+                match a {
+                    Action::Activate => self.launch(r, now),
+                    Action::Details => self.open_details(r, None, now),
+                    _ => self.open_picker(r, Kind::Cover, now),
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(crate) fn open_details(&mut self, r: Ref, tile: Option<String>, now: f64) {
+        let g = self.item(r);
+        let d = Details { target: g.target.clone(), tile, sel: 0, opened: now };
+        if g.hero.is_none() && self.settings.download_artwork && !r.app {
+            self.fx.push(Effect::Hero(Box::new(g.clone())));
+        }
+        self.push_screen(Screen::Details(d), now);
+    }
+
+    /// What can be done with a game or app: label, icon, action.
+    pub fn details_rows(&self, d: &Details) -> Vec<(String, &'static str, Do)> {
+        let Some(r) = self.find(&d.target) else { return vec![] };
+        let g = self.item(r);
+        let row = |n: &str, i, a| (n.to_string(), i, a);
+        let what = if r.app { "App" } else { "Game" };
+        let mut v = vec![row(if r.app { "Open" } else { "Play Now" }, "resume", Do::Launch)];
+        if g.target == YOUTUBE {
+            if self.tube.job.is_some() {
+                v[0].0 = "Installing".into();
+            } else if self.tube.installed.is_none() && crate::tube::CAN_INSTALL {
+                v[0] = row("Install", "down", Do::Launch);
+            } else if let Some(n) = self.tube.update() {
+                v.push(row(&format!("Update to {n}"), "refresh", Do::Update));
+            }
+        }
+        let pinned = self.book.pins.contains(&g.target);
+        v.push(row(&format!("{} {what}", if pinned { "Unpin" } else { "Pin" }), "pin", Do::Pin));
+        if d.tile.is_some() {
+            v.push(row("Use Another App Here", "swap", Do::Swap));
+        }
+        if let Some((t, w)) = d.tile.as_ref().and_then(|t| Some((t, self.book.tiles.get(t)?))) {
+            let first = self.layout.tabs.iter().flat_map(|x| &x.tiles).find(|x| x.id == *t).map_or(&w.label, |x| &x.label);
+            v.push(row(&format!("Put {first} Back"), "refresh", Do::SwapBack));
+        }
+        v.push(row("Change Artwork", "brush", Do::Artwork));
+        if g.source == Source::Steam {
+            v.push(row("Store Page", "bag", Do::Open("steam://store/")));
+            v.push(row("Achievements", "trophy", Do::Open("steam://url/SteamIDAchievementsPage/")));
+            v.push(row("Steam Properties", "gear", Do::Open("steam://gameproperties/")));
+        }
+        if g.source == Source::Own {
+            v.push(row("Rename", "pencil", Do::Rename));
+        }
+        if g.place.is_some() {
+            v.push(row("Show in Folder", "folder", Do::ShowFile));
+        }
+        v.push(row(&format!("{} {what}", if self.is_hidden(g) { "Unhide" } else { "Hide" }), "hide", Do::Hide));
+        if g.source == Source::Own {
+            v.push(row("Remove", "bin", Do::Remove));
+        }
+        v
+    }
+
+    fn details_input(&mut self, a: Action, now: f64) {
+        let Some(Screen::Details(d)) = self.screens.last() else { return };
+        let (sel, target, tile) = (d.sel, d.target.clone(), d.tile.clone());
+        let mut rows = self.details_rows(d);
+        let Some(r) = self.find(&target) else { return self.pop_screen(now) };
+        let last = rows.len() - 1;
+        match a {
+            Action::Up => self.details_select(sel.saturating_sub(1)),
+            Action::Down => self.details_select((sel + 1).min(last)),
+            Action::JumpBack | Action::PrevTab => self.details_select(0),
+            Action::JumpNext | Action::NextTab => self.details_select(last),
+            Action::Back | Action::Details => {
+                self.play(Sound::Back);
+                self.pop_screen(now);
+            }
+            Action::Search => {
+                self.play(Sound::Select);
+                self.open_picker(r, Kind::Cover, now);
+            }
+            Action::Activate => {
+                self.play(Sound::Select);
+                let g = self.item(r).clone();
+                match rows.swap_remove(sel.min(last)).2 {
+                    Do::Launch => self.launch(r, now),
+                    Do::Update => self.install_youtube(now),
+                    Do::Pin => {
+                        let on = toggle(&mut self.book.pins, &target);
+                        self.say(format!("{} {}", g.title, if on { "is in My Pins" } else { "is no longer pinned" }), now);
+                        self.book_changed();
+                    }
+                    Do::Hide => {
+                        let on = toggle(&mut self.book.hidden, &target);
+                        let where_ = if r.app { "My Apps" } else { "My Games" };
+                        self.say(if on { format!("Hidden. Find it under Show me > Hidden in {where_}") } else { format!("Back in {where_}") }, now);
+                        self.book_changed();
+                    }
+                    Do::Artwork => self.open_picker(r, Kind::Cover, now),
+                    Do::Open(url) => {
+                        let id = target.rsplit('/').next().unwrap_or_default();
+                        self.fx.push(Effect::Open { target: format!("{url}{id}"), args: String::new(), game: false });
+                    }
+                    Do::Rename => self.open_entry(EntryFor::Rename { app: r.app, target }, g.title, now),
+                    Do::ShowFile => self.fx.extend(g.place.map(Effect::ShowFile)),
+                    Do::Remove => self.ask_remove(r, now),
+                    Do::Swap => {
+                        if let Some(t) = tile {
+                            self.open_chooser(Purpose::Replace(t), now);
+                        }
+                    }
+                    Do::SwapBack => {
+                        if let Some(t) = tile {
+                            self.book.tiles.remove(&t);
+                            self.book_changed();
+                            self.pop_screen(now);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(crate) fn book_changed(&mut self) {
+        self.fx.push(Effect::SaveBook);
+        self.refresh();
+    }
+
+    fn details_select(&mut self, i: usize) {
+        if let Some(Screen::Details(d)) = self.screens.last_mut()
+            && d.sel != i
+        {
+            d.sel = i;
+            self.play(Sound::Focus);
+        }
+    }
+
+    pub(crate) fn screen_input(&mut self, a: Action, now: f64) {
+        match self.screens.last() {
+            Some(Screen::Shelf(_)) => self.shelf_input(a, now),
+            Some(Screen::Details(_)) => self.details_input(a, now),
+            Some(_) => self.list_input(a, now),
+            None => {}
+        }
+    }
+
+    pub(crate) fn point_screen(&mut self, h: Hit, now: f64) {
+        match h {
+            Hit::Cover(i) => self.select_cover(i, false, now),
+            Hit::Drop(i) => self.select_drop(i, now),
+            Hit::MenuRow(i) => self.menu_select(i),
+            Hit::Row(i) if self.question.is_some() => self.question_select(i),
+            Hit::Row(i) if matches!(self.screens.last(), Some(Screen::Details(_))) => self.details_select(i),
+            Hit::Row(i) => self.list_select(i, false, now),
+            _ => {}
+        }
+    }
+
+    pub(crate) fn shelf_tick(&mut self, now: f64) {
+        for s in &mut self.screens {
+            if let Screen::Shelf(s) = s {
+                s.scales.retain(|_, t| !(t.done(now) && t.to == 1.0));
+            }
+        }
+    }
+
+    pub(crate) fn screens_moving(&self, now: f64) -> bool {
+        self.screens.last().is_some_and(|s| match s {
+            Screen::Shelf(s) => {
+                now < s.opened + 0.2 || !s.scroll.done(now) || s.scales.values().any(|t| !t.done(now)) || s.menu.as_ref().is_some_and(|m| now < m.opened + 0.2)
+            }
+            Screen::Details(d) => now < d.opened + 0.3,
+            Screen::Chooser(_, l) | Screen::Friends(l) | Screen::Personalise(l) => now < l.opened + 0.2 || !l.scroll.done(now),
+        })
+    }
+}
+
+fn sorts(w: Which) -> &'static [(&'static str, Sort)] {
+    match w {
+        Which::Pins => &[("Order pinned", Sort::Added), ("A to Z", Sort::Title), ("Recently opened", Sort::Recent)],
+        Which::Games => &[("A to Z", Sort::Title), ("Z to A", Sort::TitleBack), ("Recently played", Sort::Recent)],
+        Which::Apps => &[("A to Z", Sort::Title), ("Z to A", Sort::TitleBack), ("Recently opened", Sort::Recent)],
+    }
+}
+
+/// Returns true if it is in the list afterwards.
+fn toggle(v: &mut Vec<String>, t: &str) -> bool {
+    let before = v.len();
+    v.retain(|x| x != t);
+    if v.len() < before {
+        return false;
+    }
+    v.push(t.into());
+    true
+}
+
+/// Where it comes from, for showing under its title.
+pub fn source_name(g: &Game) -> &'static str {
+    match g.source {
+        _ if g.target == YOUTUBE => "VacuumTube",
+        Source::Steam => "Steam",
+        Source::Store => "Microsoft Store",
+        Source::Web => "Website",
+        Source::Own | Source::Desktop => "PC",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::tests::{app, games, opened, state};
+    use std::sync::Arc;
+
+    fn titles(s: &State) -> Vec<String> {
+        s.shelf().unwrap().view.iter().map(|&r| s.item(r).title.clone()).collect()
+    }
+    fn title(s: &State) -> String {
+        let v = s.shelf().unwrap();
+        s.item(v.view[v.sel]).title.clone()
+    }
+    /// Open one of the menus and choose a row by its label.
+    fn choose(s: &mut State, drop: usize, label: &str, now: f64) {
+        s.input(Action::Caps, now);
+        for _ in 0..drop {
+            s.input(Action::Right, now);
+        }
+        s.input(Action::Activate, now);
+        let (w, m) = (s.shelf().unwrap().which, s.shelf().unwrap().menu.as_ref().expect("an open menu").of);
+        let i = s.menu_rows(w, m).iter().position(|r| r.0 == label).unwrap_or_else(|| panic!("no {label}"));
+        for _ in 0..20 {
+            s.input(Action::Up, now);
+        }
+        for _ in 0..i {
+            s.input(Action::Down, now);
+        }
+        s.input(Action::Activate, now);
+        s.input(Action::Down, now);
+    }
+    /// Choose an action in the details.
+    fn press(s: &mut State, label: &str, now: f64) {
+        let Some(Screen::Details(d)) = s.screens.last() else { panic!("no details") };
+        let i = s.details_rows(d).iter().position(|r| r.0 == label).unwrap_or_else(|| panic!("no {label}"));
+        s.input(Action::JumpBack, now);
+        for _ in 0..i {
+            s.input(Action::Down, now);
+        }
+        s.input(Action::Activate, now);
+    }
+    fn mixed() -> State {
+        let mut s = state();
+        let mut g = games(7);
+        for (i, (g, t)) in g.iter_mut().zip(["Alpha", "Ant", "Bee", "2048", "Cat", "7 Days", "Cow"]).enumerate() {
+            g.title = t.into();
+            g.info = Some(Arc::new(crate::library::Info { genres: vec![["Racing", "Puzzle"][i % 2].into()], ..Default::default() }));
+        }
+        g[5].source = Source::Own;
+        s.set_games(g);
+        s
+    }
+
+    #[test]
+    fn sorting_is_a_menu_and_is_remembered() {
+        let mut s = mixed();
+        s.input(Action::Search, 1.0); // Y
+        assert_eq!(titles(&s), ["2048", "7 Days", "Alpha", "Ant", "Bee", "Cat", "Cow"]);
+        choose(&mut s, 0, "Recently played", 2.0);
+        assert_eq!(titles(&s), ["Cow", "7 Days", "Cat", "2048", "Bee", "Ant", "Alpha"]);
+        assert!(s.take_effects().contains(&Effect::SaveSettings));
+        choose(&mut s, 0, "Z to A", 3.0);
+        assert_eq!((titles(&s)[0].as_str(), title(&s).as_str()), ("Cow", "Cow"));
+        s.input(Action::Back, 4.0);
+        s.input(Action::Search, 5.0);
+        assert_eq!(titles(&s)[0], "Cow");
+    }
+
+    #[test]
+    fn shows_one_genre_or_place() {
+        let mut s = mixed();
+        s.input(Action::Search, 1.0);
+        let labels: Vec<String> = s.menu_rows(Which::Games, Drop::Show).into_iter().map(|r| format!("{} {}", r.0, r.1)).collect();
+        assert_eq!(labels, ["All games 7", "Steam 6", "Added by me 1", "Puzzle 3", "Racing 4"]);
+        choose(&mut s, 1, "Puzzle", 2.0);
+        assert_eq!(titles(&s), ["2048", "7 Days", "Ant"]);
+        choose(&mut s, 1, "Steam", 3.0);
+        assert_eq!(titles(&s).len(), 6);
+        assert_eq!(s.drop_label(Which::Games, Drop::Show), ("Show me", "Steam".into()));
+    }
+
+    #[test]
+    fn triggers_jump_by_letter() {
+        let mut s = mixed();
+        s.input(Action::Search, 1.0);
+        let mut seen = vec![];
+        for i in 0..4 {
+            s.input(Action::JumpNext, 2.0 + i as f64);
+            seen.push(title(&s));
+        }
+        assert_eq!(seen, ["Alpha", "Bee", "Cat", "Cow"]);
+        for i in 0..4 {
+            s.input(Action::JumpBack, 8.0 + i as f64);
+            seen.push(title(&s));
+        }
+        assert_eq!(seen[4..], ["Cat", "Bee", "Alpha", "2048"]);
+    }
+
+    #[test]
+    fn details_can_play_pin_and_hide() {
+        let mut s = state();
+        s.set_games(games(5));
+        s.input(Action::Search, 1.0);
+        s.input(Action::Right, 1.0);
+        s.take_effects();
+        s.input(Action::Details, 2.0); // X
+        assert!(s.take_effects().iter().any(|e| matches!(e, Effect::Hero(g) if g.title == "G001")), "looks for a background");
+        press(&mut s, "Play Now", 2.5);
+        assert_eq!(opened(&mut s), ["steam://rungameid/1"]);
+        press(&mut s, "Pin Game", 3.0);
+        assert_eq!(s.book.pins, ["steam://rungameid/1"]);
+        assert!(s.take_effects().contains(&Effect::SaveBook));
+        press(&mut s, "Store Page", 3.5);
+        assert_eq!(opened(&mut s), ["steam://store/1"]);
+        press(&mut s, "Hide Game", 4.0);
+        s.input(Action::Back, 5.0);
+        assert_eq!(titles(&s), ["G000", "G002", "G003", "G004"]);
+        choose(&mut s, 1, "Hidden", 6.0);
+        assert_eq!(titles(&s), ["G001"]);
+        s.input(Action::Details, 7.0);
+        press(&mut s, "Unhide Game", 7.0);
+        press(&mut s, "Unpin Game", 8.0);
+        assert!(s.book.hidden.is_empty() && s.book.pins.is_empty());
+    }
+
+    #[test]
+    fn pins_hold_games_and_apps_in_their_order() {
+        let mut s = state();
+        s.set_games(games(3));
+        s.set_apps(vec![app("Paint", 0)]);
+        for (tile, n) in [("home.games", 2), ("apps.mine", 0)] {
+            let t = s.layout.tabs.iter().position(|t| t.tiles.iter().any(|t| t.id == tile)).unwrap();
+            s.go_tab(t, 1.0);
+            s.set_focus(0, 1.0);
+            s.input(Action::Activate, 2.0);
+            if n == 0 {
+                let i = titles(&s).iter().position(|t| t == "Paint").unwrap();
+                s.select_cover(i, true, 2.0);
+            } else {
+                s.select_cover(n, true, 2.0);
+            }
+            s.input(Action::Details, 3.0);
+            press(&mut s, if n == 0 { "Pin App" } else { "Pin Game" }, 3.0);
+            s.input(Action::Back, 4.0);
+            s.input(Action::Back, 4.0);
+            assert!(s.screens.is_empty());
+        }
+        s.go_tab(0, 5.0);
+        s.set_focus(1, 5.0);
+        s.input(Action::Activate, 6.0);
+        assert_eq!(titles(&s), ["G002", "Paint"]);
+        s.input(Action::Right, 7.0);
+        s.input(Action::Activate, 7.0);
+        assert!(opened(&mut s).contains(&"Paint.exe".to_string()));
+        // What is gone from the PC is not shown, but comes back with it.
+        s.set_games(vec![]);
+        assert_eq!(titles(&s), ["Paint"]);
+        s.set_games(games(3));
+        assert_eq!(titles(&s), ["G002", "Paint"]);
+    }
+
+    #[test]
+    fn a_rescan_keeps_the_selected_game() {
+        let mut s = state();
+        s.set_games(games(10));
+        s.input(Action::Search, 1.0);
+        s.select_cover(7, true, 2.0);
+        s.set_games(games(10).split_off(3));
+        assert_eq!(title(&s), "G007");
+        let v = s.shelf().unwrap();
+        assert_eq!(v.scales.get(&v.sel).map(|t| t.to), Some(1.07), "and shows it");
+    }
+
+    #[test]
+    fn an_empty_shelf_still_leads_to_adding_a_game() {
+        let mut s = state();
+        s.set_games(vec![]);
+        s.input(Action::Search, 1.0);
+        for a in [Action::Down, Action::Details, Action::NextTab, Action::Search, Action::Left] {
+            s.input(a, 2.0);
+        }
+        s.input(Action::Right, 3.0);
+        s.input(Action::Right, 3.0);
+        s.input(Action::Activate, 3.0);
+        assert!(matches!(s.screens.last(), Some(Screen::Chooser(Purpose::AddGame, _))));
+    }
+}

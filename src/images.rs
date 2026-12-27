@@ -40,16 +40,36 @@ fn icon_paths(name: &str) -> &'static str {
         "info" => r#"<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.500v.1"/>"#,
         "power" => r#"<path d="M12 3v9M7 6a8 8 0 1 0 10 0"/>"#,
         "sound" => r#"<path d="M4 9.500h4l5-4.500v14l-5-4.500H4zM16.500 9a4.500 4.500 0 0 1 0 6M19 6.500a8 8 0 0 1 0 11"/>"#,
+        "pin" => r#"<path d="M9 4v6l-2 4v2h10v-2l-2-4V4M12 16v5M8 4h8"/>"#,
+        "grid" => r#"<rect x="4" y="4" width="6.500" height="6.500"/><rect x="13.500" y="4" width="6.500" height="6.500"/><rect x="4" y="13.500" width="6.500" height="6.500"/><rect x="13.500" y="13.500" width="6.500" height="6.500"/>"#,
+        "plus" => r#"<path d="M12 5v14M5 12h14"/>"#,
+        "minus" => r#"<path d="M5 12h14"/>"#,
+        "chevron" => r#"<path d="M6 9l6 6 6-6"/>"#,
+        "tick" => r#"<path d="M5 13l4.500 4.500L19 7"/>"#,
+        "hide" => r#"<path d="M3 12c4-7 14-7 18 0-4 7-14 7-18 0zM4 20L20 4"/><circle cx="12" cy="12" r="2.500"/>"#,
+        "pencil" => r#"<path d="M4 20l1-5L16 4l4 4L9 19zM13.500 6.500l4 4"/>"#,
+        "trophy" => r#"<path d="M7 4h10v6a5 5 0 0 1-10 0zM7 6H3.500c0 3 1.500 5 3.800 5M17 6h3.500c0 3-1.500 5-3.800 5M12 15v4M8 20h8"/>"#,
+        "bin" => r#"<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/>"#,
+        "swap" => r#"<path d="M4 8h15M15 4l4 4-4 4M20 16H5M9 12l-4 4 4 4"/>"#,
+        "chat" => r#"<path d="M4 5h16v11H10l-5 4v-4H4z"/>"#,
+        "previous" => r##"<path fill="#fff" d="M18 5v14L8 12zM6 5v14"/>"##,
+        "next" => r##"<path fill="#fff" d="M6 5v14l10-7zM18 5v14"/>"##,
+        "resume" => r##"<path fill="#fff" d="M8 5l11 7-11 7z"/>"##,
+        "pause" => r##"<path fill="#fff" d="M7 5h3v14H7zM14 5h3v14h-3z"/>"##,
+        "mute" => r#"<path d="M4 9.500h4l5-4.500v14l-5-4.500H4zM16.500 9.500l5 5M21.500 9.500l-5 5"/>"#,
         "search" => r#"<circle cx="10" cy="10" r="6.500"/><path d="M15 15l6 6"/>"#,
         _ => MISSING,
     }
 }
 
 fn icon(name: &str, w: u32, h: u32) -> Option<RgbaImage> {
+    draw(icon_paths(name), w, h)
+}
+
+fn draw(shapes: &str, w: u32, h: u32) -> Option<RgbaImage> {
     use resvg::{tiny_skia, usvg};
     let svg = format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">{}</svg>"##,
-        icon_paths(name)
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">{shapes}</svg>"##
     );
     let tree = usvg::Tree::from_str(&svg, &usvg::Options::default()).ok()?;
     let mut pix = tiny_skia::Pixmap::new(w, h)?;
@@ -58,7 +78,17 @@ fn icon(name: &str, w: u32, h: u32) -> Option<RgbaImage> {
     RgbaImage::from_raw(w, h, pix.data().chunks_exact(4).flat_map(|p| [255, 255, 255, p[3]]).collect())
 }
 
+/// Fill for logos, stroke for the few drawn as lines.
+fn logo(name: &str) -> Option<String> {
+    let b = crate::brands::brand(name)?;
+    let how = if b.lines { r##"stroke="#fff""## } else { r##"fill="#fff" stroke="none""## };
+    Some(format!(r#"<path {how} d="{}"/>"#, b.path))
+}
+
 fn load(k: &Key) -> Option<RgbaImage> {
+    if let Some(name) = k.path.strip_prefix("logo:") {
+        return draw(&logo(name)?, k.w, k.h);
+    }
     if let Some(name) = k.path.strip_prefix("icon:") {
         return icon(name, k.w, k.h);
     }
@@ -104,6 +134,11 @@ mod tests {
     #[test]
     fn every_icon_in_the_layout_draws_something() {
         for t in crate::state::Layout::built_in().tabs.iter().flat_map(|t| &t.tiles) {
+            if let Some(l) = &t.logo {
+                let img = draw(&logo(l).unwrap_or_else(|| panic!("{l} is missing")), 48, 48).unwrap();
+                assert!(img.pixels().any(|p| p[3] > 200), "{l} is empty");
+                assert!(img.pixels().any(|p| p[3] == 0), "{l} is a solid block");
+            }
             let Some(name) = &t.icon else { continue };
             assert!(has_icon(name), "{name} is missing");
             assert!(icon(name, 48, 48).unwrap().pixels().any(|p| p[3] > 200), "{name} is empty");

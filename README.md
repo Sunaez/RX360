@@ -1,12 +1,13 @@
 # RX360
 
 A Rust launcher in the style of the Xbox 360 Metro dashboard. Layout, timings and focus rules follow
-[DashX360](https://github.com/ZivvoZ/dashx360) by zivvoz. The code, icons and sounds are new, and no
-Xbox or game artwork is included.
+[DashX360](https://github.com/ZivvoZ/dashx360) by zivvoz. The code and sounds are new, and no Xbox or
+game artwork is included. YouTube runs in [VacuumTube](https://github.com/shy1132/VacuumTube) by shy1132.
+See [Credits](#credits).
 
 ## Download
 
-[Download rx360.exe](https://github.com/Sunaez/RX360/raw/main/download/rx360.exe) (version 0.4.1, 64-bit Windows 10 or 11) and run it. There is nothing to install.
+[Download rx360.exe](https://github.com/Sunaez/RX360/raw/main/download/rx360.exe) (version 0.5.0, 64-bit Windows 10 or 11) and run it. There is nothing to install.
 
 The file is not signed, so Windows may warn about it the first time: choose More info, then Run anyway.
 It has been tested under Wine and on Linux, but not yet on a real Windows PC.
@@ -18,28 +19,80 @@ It has been tested under Wine and on Linux, but not yet on a real Windows PC.
 | Move | D-pad, left stick | arrows, WASD | point |
 | Select | A | Enter, Space | click |
 | Back | B | Esc, Backspace, B | right click |
-| Previous / next tab | LB / RB | Q, PgUp / E, PgDn, Tab | click a tab |
+| Details of a game or app | X | X | |
+| My Games; inside a list, choose artwork | Y | Y, F | |
+| Row of tabs | press the left stick, or Up from the top tiles | Up | click a tab |
+| Previous / next tab | LB / RB, right stick | Q, PgUp / E, PgDn, Tab | click a tab |
 | First / last tab | LT / RT | | |
-| Change tab | right stick | | |
-| My Games; in it, sort A to Z or by recent | X | X | |
-| Search; in My Games, choose artwork | Y | Y, F | |
 | Settings | Start | | |
 | Guide | Guide button, or Back + Start | Home, Ctrl+Alt+G | |
 | Frame rate display | | F3 | |
 
-In My Games, LB, RB and the right stick jump five games, and LT and RT jump to the previous or next letter.
+On the row of tabs, hold the stick left or right to run along it, and press A or Down to go in. Going
+right past the last tile enters the next tab at its left edge, and going left does the opposite.
 
-Pressing A on the search box opens a keyboard on screen: X deletes, Y is space, the left stick click is
-capitals, LT or RT is symbols, and Start searches.
+In a list, LB, RB and the right stick jump five along, and LT and RT jump to the previous or next letter.
+
+On the on-screen keyboard X deletes, Y is space, pressing the left stick is capitals, LT or RT is
+symbols, and Start is done.
 
 Up to four Xbox 360 or other XInput controllers work at once, plugged in at any time. PlayStation and
 Switch controllers are also read. The Guide shows the battery of a wireless Xbox controller.
 
+## Games, apps and pins
+
+- **Home** shows what you opened last, games and apps together. For apps it also uses Windows' own record
+  of what was opened from the Start menu. That record stays on this PC.
+- **My Games**, **My Apps** and **My Pins** have two menus under the heading: Sort by, and Show me, which
+  filters by genre or by where the game comes from. Genres come from Steam.
+- **X shows details**: Play Now or Open, Pin, Change Artwork, Hide, and for Steam games the store page,
+  achievements, properties and folder.
+- **Add a game** or **Add an app**, next to the menus, takes any installed app or any program you browse for.
+- My Apps lists what the Start menu lists, with the apps' own icons.
+- **Use another app**: on a music, video or app tile press X, then Use Another App Here, and pick any
+  installed app. The same screen can put the original back.
+- If you have the app of a service such as Spotify or Discord installed, its tile opens the app and not
+  the website.
+
+## YouTube
+
+The YouTube tile opens [VacuumTube](https://github.com/shy1132/VacuumTube), which shows YouTube's
+television layout and works with a controller. It is a separate program by shy1132 under the MIT licence.
+RX360 does not contain it. If you do not have it, pressing the tile downloads its installer (about
+230 MB) from its GitHub releases, checks that it arrived whole, and installs it for your user only. The
+tile is grey and shows the progress until it is ready.
+
+RX360 looks for a new version each time it starts. If there is one, the tile says Update, and pressing it
+asks first. You can update, keep the one you have, or skip that version.
+
+## Friends
+
+The Social tab and the Guide show which of your Steam friends are online and what they are playing. Steam
+only tells this to programs with a key, so you need your own, which is free: open Friends, press A to open
+Steam's key page, register one, copy it, then press X. Your friends list must be visible to you on Steam,
+and Steam must have been signed in on this PC. The key is kept as plain text in `settings.json` and is sent
+only to Steam.
+
+## Starting with Windows
+
+Both are in Settings, and off at first.
+
+- **Start With Windows** waits in the background, so that the Guide button opens the Guide over whatever
+  you are doing. Closing the dashboard's window leaves this running; Settings > Exit ends it.
+- **Launch On Boot** opens the dashboard as soon as you sign in. It uses a Windows scheduled task, because
+  Windows holds back ordinary startup programs for a while. If Windows does not allow the task, it becomes
+  an ordinary startup program. You may have to bring it forward yourself if something else opens over it.
+
+If you move `rx360.exe`, open it once from its new place to put this right.
+
 ## Guide
 
-The Guide opens over the dashboard, or over a game while one is running. Left and right change page.
-Closing it over a game gives control back to the game.
+The Guide opens over the dashboard, or over a game or any other program. Its five sections, Games & Apps,
+Profile, Home, Music and Settings, are always all in view. Left and right change section.
 
+- **Return to Game** goes to the game that is running, even if you have switched to another window since.
+- **Music** shows what is playing with its cover, how far along it is, previous, play and next, and the
+  volume. It works with players that tell Windows what they play, such as Spotify and most browsers.
 - Over a game, use Ctrl+Alt+G, or the Guide button or Back + Start on an Xbox controller. Other
   controllers can open it only while the launcher is in front.
 - It cannot appear over games in exclusive full screen. Use borderless or windowed mode for those.
@@ -59,29 +112,34 @@ is showing it draws all the time.
 Covers come from Steam's own files on this PC first. Anything missing is downloaded from Steam's public
 store and kept in `%APPDATA%\RX360\art`. No account or key is needed.
 
-- This sends Steam the app numbers of your Steam games, and the titles in `games.json` that lack artwork.
+- This sends Steam the app numbers of your Steam games, and the titles of games you added that lack artwork.
   Turn it off with Guide > Settings > Download Artwork.
-- **SteamGridDB** covers games Steam does not sell. In My Games, press Y on a game to search it and pick a
-  cover, or press X there to pick the wide picture for the dashboard tiles. A picture you pick always wins.
+- **SteamGridDB** covers games and apps Steam does not sell. Press Y on one in a list, or choose Change
+  Artwork in its details, to search and pick a cover. X there changes to the wide picture for the dashboard
+  tiles, then the background. A picture you pick always wins.
 - SteamGridDB needs your own free key. The first time, press A to open its website, sign in, make a key,
   copy it, then press X in the launcher. From then on it also fills in whatever Steam lacks, by itself,
   when it is sure of the game. The key is kept as plain text in `settings.json`; leave that file out if you
   share your folder.
-- A game from `games.json` gets Steam's artwork only if Steam sells one with the same title, give or take an
-  ending such as "Remastered". For the rest, use SteamGridDB, or set `cover` and `wide` yourself.
+- A game you added gets Steam's artwork only if Steam sells one with the same title, give or take an
+  ending such as "Remastered". For the rest, use SteamGridDB, or set `cover` and `wide` in `games.json`.
 - Games with nothing found are tried again after a week, or straight away with Settings > Rescan Games.
 
 ## Making it yours
 
+**Settings > Personalise** changes the background (eight colours, your own picture, or the last game you
+played), how dark a picture is made, the tile colour and style, whether apps keep their own colours, the
+clock, your gamertag and your gamer picture. Each change shows at once.
+
 Everything lives in `%APPDATA%\RX360` (Settings > Data Folder opens it).
 Versions before 0.4.1 were called Metro360; their folder is moved here the first time RX360 starts.
 
-- `games.json` adds games that are not on Steam:
+- `games.json` and `apps.json` hold what you added. They can also be edited by hand:
   ```json
   [{ "title": "My Game", "target": "D:\\Games\\MyGame\\game.exe", "args": "", "cover": "D:\\Art\\mygame.png", "wide": "D:\\Art\\mygame-wide.png" }]
   ```
 - `tiles\<tile id>.png` puts a picture on a tile, for example `tiles\home.steam.png`. Use `.png` or `.jpg`.
-- `background.png` replaces the background.
+- `library.json` holds your pins, hidden items and changed tiles.
 - `layout.json` replaces the tabs and tiles. Copy `layout.example.json`, which Data Folder writes, and edit it.
 - `settings.json` holds the settings, including `gamertag`.
 
@@ -102,13 +160,26 @@ and `rx360 --bench 540` times frames against a 540 Hz screen.
 | File | Does |
 |---|---|
 | `state.rs` | tabs, focus, settings; input in, effects out |
-| `guide.rs` | the Guide's pages, rows and actions |
-| `scene.rs` | state and time to quads and text |
+| `shelf.rs`, `lists.rs` | My Games, My Apps, My Pins and details; menus, choosing an app, Personalise |
+| `guide.rs` | the Guide's sections, rows and player |
+| `friends.rs`, `tube.rs` | Steam friends; installing and updating VacuumTube |
+| `scene.rs`, `screens.rs` | state and time to quads and text |
 | `render.rs`, `shader.wgsl` | draws them with wgpu |
-| `images.rs` | decodes artwork on worker threads |
-| `library.rs`, `art.rs` | Steam and `games.json`; artwork downloads |
+| `images.rs`, `brands.rs` | decodes pictures on worker threads; service logos |
+| `library.rs`, `apps.rs`, `art.rs` | games; installed apps and their icons; artwork and Steam's answers |
+| `media.rs` | what is playing, and the volume |
 | `pad.rs`, `input.rs` | what controller buttons mean; reading controllers |
-| `osk.rs` | the on-screen keyboard |
-| `picker.rs` | choosing artwork from SteamGridDB |
+| `osk.rs`, `picker.rs` | the on-screen keyboard; choosing artwork from SteamGridDB |
 | `pace.rs` | frame timing |
 | `audio.rs`, `platform.rs`, `main.rs` | sounds, Windows calls, window |
+
+## Credits
+
+- [DashX360](https://github.com/ZivvoZ/dashx360) by zivvoz: the layout, timings and focus rules followed here.
+- [VacuumTube](https://github.com/shy1132/VacuumTube) by shy1132, MIT licence: YouTube.
+- [Simple Icons](https://simpleicons.org), CC0: the logos of services.
+- [Tabler Icons](https://tabler.io/icons), MIT licence, copyright (c) 2020-2026 Paweł Kuna: the Disney+ logo.
+- Artwork from Steam and [SteamGridDB](https://www.steamgriddb.com), downloaded on your PC.
+
+The full notices are in [THIRD-PARTY.md](THIRD-PARTY.md). Names and logos belong to their owners. RX360 is
+not connected with Microsoft, Xbox, Valve, Google or any of the services on its tiles.

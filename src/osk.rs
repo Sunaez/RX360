@@ -15,12 +15,12 @@ pub enum Key {
     Symbols,
     Space,
     Delete,
-    Search,
+    Done,
 }
 
 /// Bottom row, with the first column and width of each key.
 const BOTTOM: [(Key, usize, usize); 5] =
-    [(Key::Caps, 0, 1), (Key::Symbols, 1, 2), (Key::Space, 3, 3), (Key::Delete, 6, 2), (Key::Search, 8, 2)];
+    [(Key::Caps, 0, 1), (Key::Symbols, 1, 2), (Key::Space, 3, 3), (Key::Delete, 6, 2), (Key::Done, 8, 2)];
 
 #[derive(Default)]
 pub struct Osk {
@@ -51,19 +51,12 @@ impl Osk {
             Key::Symbols => "&#?".into(),
             Key::Space => "Space".into(),
             Key::Delete => "Delete".into(),
-            Key::Search => "Search".into(),
+            Key::Done => "Done".into(),
         }
     }
 }
 
 impl State {
-    pub fn open_osk(&mut self, now: f64) {
-        if self.typing() && self.osk.is_none() {
-            self.osk = Some(Osk { row: 1, opened: now, ..Default::default() });
-            self.play(Sound::Select);
-        }
-    }
-
     pub fn osk_point(&mut self, row: usize, col: usize) {
         if let Some(o) = &mut self.osk
             && o.at(o.row, o.col).map(|k| k.0) != o.at(row, col).map(|k| k.0)
@@ -90,11 +83,11 @@ impl State {
             }
             Action::Details => return self.press(Key::Delete, now),
             Action::Search => return self.press(Key::Space, now),
-            Action::Options => return self.press(Key::Search, now),
+            Action::Options => return self.press(Key::Done, now),
             Action::Caps => return self.press(Key::Caps, now),
             Action::Symbols | Action::JumpBack | Action::JumpNext => return self.press(Key::Symbols, now),
             Action::Back => {
-                self.osk = None;
+                (self.osk, self.entry) = (None, None);
                 return self.play(Sound::Back);
             }
             Action::PrevTab | Action::NextTab | Action::Guide => return,
@@ -110,21 +103,18 @@ impl State {
             Key::Char(c) => self.type_char(c),
             Key::Space => self.type_char(' '),
             Key::Delete => self.delete_char(),
-            Key::Search => return self.submit_search(now),
+            Key::Done => return self.submit_text(now),
         }
         self.play(Sound::Focus);
     }
 
-    /// Search for what was typed, and put the keyboard away if there was something.
-    pub fn submit_search(&mut self, now: f64) {
-        if self.picker.is_some() {
-            self.osk = None;
-            return self.picker_search(now);
+    /// Finish typing: search for it, or use it as a name.
+    pub fn submit_text(&mut self, now: f64) {
+        if self.entry.is_some() {
+            return self.finish_entry(now);
         }
-        if !self.query.trim().is_empty() {
-            self.osk = None;
-        }
-        self.activate(now);
+        self.osk = None;
+        self.picker_search(now);
     }
 }
 
@@ -133,12 +123,16 @@ mod tests {
     use super::*;
     use crate::state::{Effect, Layout, Settings};
 
-    #[test]
-    fn a_search_can_be_typed_with_only_a_controller() {
+    /// Typing a new gamertag.
+    fn typing(text: &str) -> State {
         let mut s = State::new(Layout::built_in(), Settings::default(), 0.0);
-        s.input(Action::Search, 1.0);
-        s.tick(2.0);
-        s.open_osk(2.0);
+        s.open_entry(crate::lists::EntryFor::Gamertag, text.into(), 1.0);
+        s
+    }
+
+    #[test]
+    fn a_name_can_be_typed_with_only_a_controller() {
+        let mut s = typing("");
         s.input(Action::Activate, 3.0); // q
         s.input(Action::Left, 3.0); // round to p
         s.input(Action::Activate, 3.0);
@@ -149,11 +143,11 @@ mod tests {
         s.input(Action::Activate, 3.0); // )
         s.input(Action::Activate, 3.0);
         s.input(Action::Details, 3.0); // X: delete one
-        assert_eq!(s.query, "qp P)");
-        s.take_effects();
-        s.input(Action::Options, 4.0); // Start: search
-        assert!(s.osk.is_none());
-        assert!(s.take_effects().iter().any(|e| matches!(e, Effect::Open { target, .. } if target.ends_with("q=qp+P%29"))));
+        assert_eq!(s.entry.as_ref().unwrap().text, "qp P)");
+        s.input(Action::Options, 4.0); // Start: done
+        assert!(s.osk.is_none() && s.entry.is_none());
+        assert_eq!(s.settings.gamertag, "qp P)");
+        assert!(s.take_effects().contains(&Effect::SaveSettings));
     }
 
     #[test]
@@ -169,12 +163,10 @@ mod tests {
     }
 
     #[test]
-    fn b_closes_only_the_keyboard() {
-        let mut s = State::new(Layout::built_in(), Settings::default(), 0.0);
-        s.input(Action::Search, 1.0);
-        s.tick(2.0);
-        s.open_osk(2.0);
+    fn b_leaves_the_name_as_it_was() {
+        let mut s = typing("Me");
+        s.type_char('x');
         s.input(Action::Back, 3.0);
-        assert!(s.osk.is_none() && s.tab == 0);
+        assert!(s.osk.is_none() && s.entry.is_none() && s.settings.gamertag.is_empty());
     }
 }

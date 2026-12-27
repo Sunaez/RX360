@@ -1,12 +1,17 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod anim;
+mod apps;
 mod art;
 mod audio;
+mod brands;
+mod friends;
 mod guide;
 mod images;
 mod input;
 mod library;
+mod lists;
+mod media;
 mod osk;
 mod pace;
 mod pad;
@@ -14,12 +19,16 @@ mod picker;
 mod platform;
 mod render;
 mod scene;
+mod screens;
+mod shelf;
 mod shot;
 mod state;
+mod tube;
 
+use library::Game;
+use lists::{File, Keys};
 use render::{Fit, Renderer};
-use scene::Hit;
-use state::{Action, Effect, Layout, Settings, State, Wake};
+use state::{Action, Effect, Hit, Layout, Settings, State, Wake};
 use std::{
     collections::HashMap,
     fs,
@@ -34,7 +43,7 @@ use std::{
 use winit::{
     application::ApplicationHandler,
     dpi::LogicalSize,
-    event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent},
+    event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, StartCause, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy},
     keyboard::{Key, NamedKey},
     window::{Fullscreen, Window, WindowId, WindowLevel},
@@ -48,8 +57,24 @@ pub enum Msg {
     Art(art::Found),
     Grid(u64, picker::Reply),
     Picture,
-    Games(Vec<library::Game>),
+    Games(Vec<Game>),
+    Apps(Vec<Game>),
+    Icon(String, PathBuf),
+    Info(Vec<(String, Arc<library::Info>)>),
+    Hero(String, PathBuf),
+    Friends(friends::Reply),
+    Tube(tube::Event),
+    Media(media::Now),
+    /// The user picked a file; for a program, with what is known of it.
+    Chosen(File, PathBuf, Option<Game>),
+    /// Something went wrong out of sight.
+    Say(String),
+    /// The program was started again while this copy was running.
+    Show,
 }
+
+/// For this long after signing in, other programs starting up may not take the dashboard's place.
+const BOOT: f64 = 12.0;
 
 /// The user's own pictures: `tiles/<tile id>.png` and `background.png` (or .jpg).
 pub fn find_pictures(dir: &std::path::Path) -> HashMap<String, String> {
@@ -57,7 +82,7 @@ pub fn find_pictures(dir: &std::path::Path) -> HashMap<String, String> {
     for d in [dir.to_path_buf(), dir.join("tiles")] {
         for p in fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()) {
             let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-            if let (Some(stem), "png" | "jpg" | "jpeg") = (p.file_stem().and_then(|s| s.to_str()), ext.as_str()) {
+            if let (Some(stem), "png" | "jpg" | "jpeg" | "bmp" | "webp") = (p.file_stem().and_then(|s| s.to_str()), ext.as_str()) {
                 out.insert(stem.to_string(), p.to_string_lossy().into_owned());
             }
         }
@@ -146,7 +171,17 @@ struct App {
     overlay_focus: bool,
     /// What was in front when the Guide opened.
     front: Option<platform::Front>,
+    /// Nothing of the launcher can be seen, so nothing needs drawing.
     hidden: bool,
+    /// Waiting in the background, without even a place on the taskbar.
+    away: bool,
+    /// Started by Windows, and still making sure of being in front.
+    booting: bool,
+    /// The window of the game that is running.
+    game: Option<platform::Front>,
+    media: mpsc::Sender<media::Ask>,
+    startup: mpsc::Sender<(bool, bool)>,
+    clock_due: f64,
     pointer: Option<(f64, f64)>,
     /// The window the pointer was last in.
     pointer_in: Option<WindowId>,
@@ -155,16 +190,64 @@ struct App {
     gfx: Option<Gfx>,
 }
 
-/// List the games at once, then fill in missing artwork as it arrives.
-fn scan(dir: PathBuf, proxy: EventLoopProxy<Msg>, download: bool, key: String) {
+type Proxy = EventLoopProxy<Msg>;
+
+/// List the games at once, then fill in missing artwork and details as they arrive.
+fn scan_games(dir: PathBuf, proxy: Proxy, download: bool, key: String) {
     std::thread::spawn(move || {
-        let art = dir.join("art");
+        let (art, icons) = (dir.join("art"), dir.join("icons"));
         let mut games = library::load(&dir);
         let missing = art::use_saved(&art, &mut games);
-        if proxy.send_event(Msg::Games(games)).is_ok() && download {
+        art::use_info(&art, &mut games);
+        apps::saved_icons(&icons, &mut games);
+        if proxy.send_event(Msg::Games(games.clone())).is_err() {
+            return;
+        }
+        if download {
+            let (art, proxy, games) = (art.clone(), proxy.clone(), games.clone());
+            std::thread::spawn(move || art::learn(art::Sites::default(), &art, &games, |i| proxy.send_event(Msg::Info(i)).is_ok()));
+        }
+        apps::icons(&icons, &games, |t, p| proxy.send_event(Msg::Icon(t.into(), p)).is_ok());
+        if download {
             art::download(art::Sites::default(), &key, &art, missing, |f| proxy.send_event(Msg::Art(f)).is_ok());
         }
     });
+}
+
+/// List the apps at once, then make the icons that are not saved yet.
+fn scan_apps(dir: PathBuf, proxy: Proxy) {
+    std::thread::spawn(move || {
+        let icons = dir.join("icons");
+        let own = library::own(&dir.join("apps.json"));
+        let mut found = apps::scan(&icons);
+        // What the user added comes first, under the name they gave it.
+        found.retain(|f| !own.iter().any(|o| o.target.eq_ignore_ascii_case(&f.target)));
+        found.extend(own);
+        apps::saved_icons(&icons, &mut found);
+        if proxy.send_event(Msg::Apps(found.clone())).is_ok() {
+            apps::icons(&icons, &found, |t, p| proxy.send_event(Msg::Icon(t.into(), p)).is_ok());
+        }
+    });
+}
+
+fn check_tube(proxy: Proxy) {
+    std::thread::spawn(move || tube::check(|e| proxy.send_event(Msg::Tube(e)).is_ok()));
+}
+
+/// Put a picture the user chose where their own pictures are. One that was there already is kept
+/// under another name.
+fn keep_picture(from: &std::path::Path, dir: &std::path::Path, name: &str) -> Result<(), String> {
+    let format = image::ImageReader::open(from).and_then(|r| r.with_guessed_format()).ok().and_then(|r| r.format()).ok_or("that is not a picture")?;
+    let ext = format.extensions_str()[0];
+    let tmp = dir.join(format!("{name}.new"));
+    fs::copy(from, &tmp).map_err(|e| e.to_string())?;
+    for e in ["png", "jpg", "jpeg", "bmp", "webp"] {
+        let old = dir.join(format!("{name}.{e}"));
+        if old.is_file() {
+            fs::rename(&old, dir.join(format!("{name}-before.{e}"))).map_err(|e| e.to_string())?;
+        }
+    }
+    fs::rename(tmp, dir.join(format!("{name}.{ext}"))).map_err(|e| e.to_string())
 }
 
 impl App {
@@ -172,8 +255,52 @@ impl App {
         self.t0.elapsed().as_secs_f64()
     }
 
-    fn scan(&self, download: bool) {
-        scan(self.dir.clone(), self.proxy.clone(), download, self.state.settings.steamgriddb_key.clone());
+    fn scan(&self) {
+        let s = &self.state.settings;
+        scan_games(self.dir.clone(), self.proxy.clone(), s.download_artwork, s.steamgriddb_key.clone());
+    }
+
+    /// Do something slow on a thread of its own.
+    fn away(&self, f: impl FnOnce(PathBuf, Proxy) + Send + 'static) {
+        let (dir, proxy) = (self.dir.clone(), self.proxy.clone());
+        std::thread::spawn(move || f(dir, proxy));
+    }
+
+    /// Say so if something did not work.
+    fn check(&mut self, what: &str, r: Result<(), impl std::fmt::Display>) -> bool {
+        if let Err(e) = &r {
+            let now = self.now();
+            self.state.say(format!("{what}: {e}"), now);
+        }
+        r.is_ok()
+    }
+
+    /// Bring the dashboard to the front from wherever it is.
+    fn show(&mut self) {
+        let now = self.now();
+        let Some(g) = &self.gfx else { return };
+        let w = &g.main.window;
+        if std::mem::take(&mut self.away) {
+            self.hidden = false;
+            if self.state.settings.fullscreen {
+                w.set_fullscreen(Some(Fullscreen::Borderless(None)));
+            }
+            w.set_visible(true);
+            self.state.entrance.start = now;
+        }
+        w.set_minimized(false);
+        w.focus_window();
+        platform::take_front(w);
+        w.request_redraw();
+    }
+
+    /// Off the screen and the taskbar, but ready for the Guide button.
+    fn hide(&mut self) {
+        (self.away, self.hidden) = (true, true);
+        if let Some(g) = &self.gfx {
+            g.main.window.set_visible(false);
+        }
+        self.set_focus(false, self.overlay_focus);
     }
 
     fn redraw(&self) {
@@ -221,22 +348,21 @@ impl App {
             let now = self.now();
             match e {
                 Effect::Play(s) => drop(self.sounds.send(s)),
-                Effect::Open { target, args, game } => match platform::open(&target, &args) {
-                    Ok(()) if game && self.state.settings.minimise_on_launch => {
+                Effect::Open { target, args, game } => {
+                    let r = platform::open(&target, &args);
+                    if self.check("Could not open that", r) && game && self.state.settings.minimise_on_launch && !self.away {
                         if let Some(g) = &self.gfx {
                             g.main.window.set_minimized(true);
                         }
                     }
-                    Ok(()) => {}
-                    Err(e) => self.state.say(format!("Could not open that: {e}"), now),
-                },
+                }
                 Effect::SaveSettings => {
-                    let json = serde_json::to_string_pretty(&self.state.settings).unwrap();
-                    // Written beside the old file and swapped in, so a crash cannot leave half a file.
-                    let tmp = self.dir.join("settings.json.tmp");
-                    if let Err(e) = fs::write(&tmp, json).and_then(|_| fs::rename(&tmp, self.dir.join("settings.json"))) {
-                        self.state.say(format!("Settings were not saved: {e}"), now);
-                    }
+                    let r = library::save(&self.dir.join("settings.json"), &self.state.settings);
+                    self.check("Settings were not saved", r);
+                }
+                Effect::SaveBook => {
+                    let r = library::save(&self.dir.join("library.json"), &self.state.book);
+                    self.check("That was not saved", r);
                 }
                 Effect::Fullscreen(on) => {
                     if let Some(g) = &self.gfx {
@@ -249,41 +375,117 @@ impl App {
                         g.renderer.forget_pictures();
                     }
                     art::retry_all(&self.dir.join("art"));
-                    self.scan(self.state.settings.download_artwork);
+                    self.scan();
+                    scan_apps(self.dir.clone(), self.proxy.clone());
+                    check_tube(self.proxy.clone());
                 }
-                Effect::GetArtwork => self.scan(true),
+                Effect::GetArtwork => self.scan(),
                 Effect::Grid(ticket, ask) => {
                     let (dir, key, proxy) = (self.dir.join("art"), self.state.settings.steamgriddb_key.clone(), self.proxy.clone());
                     std::thread::spawn(move || art::ask(art::Sites::default(), &key, &dir, ask, |r| proxy.send_event(Msg::Grid(ticket, r)).is_ok()));
                 }
-                Effect::PasteKey => {
-                    self.state.use_key(platform::clipboard(), now);
+                Effect::Hero(g) => {
+                    let key = self.state.settings.steamgriddb_key.clone();
+                    self.away(move |dir, proxy| {
+                        if let Some(p) = art::hero(art::Sites::default(), &key, &dir.join("art"), &g) {
+                            let _ = proxy.send_event(Msg::Hero(g.target, p));
+                        }
+                    });
+                }
+                Effect::PasteKey(whose) => {
+                    self.state.use_key(whose, platform::clipboard(), now);
                     // SteamGridDB may have what Steam did not.
-                    if !self.state.settings.steamgriddb_key.is_empty() && self.state.settings.download_artwork {
+                    if whose == Keys::SteamGridDb && !self.state.settings.steamgriddb_key.is_empty() && self.state.settings.download_artwork {
                         art::retry_all(&self.dir.join("art"));
-                        self.scan(true);
+                        self.scan();
                     }
                     // Saving the key and asking the first question.
                     return self.effects(el);
                 }
+                Effect::Friends => {
+                    let key = self.state.settings.steam_key.clone();
+                    self.away(move |dir, proxy| {
+                        let send = |r| proxy.send_event(Msg::Friends(r)).is_ok();
+                        art::friends_online(art::Sites::default(), &key, platform::steam_user(), &dir.join("art/avatars"), send);
+                    });
+                }
+                Effect::ShowFile(p) => {
+                    let r = platform::show_file(&p);
+                    self.check("Could not open the folder", r);
+                }
+                Effect::Browser => {
+                    let r = platform::browser();
+                    self.check("Could not open the browser", r);
+                }
+                Effect::Choose(what) => {
+                    let owner = self.gfx.as_ref().map_or(0, |g| platform::handle(&g.main.window));
+                    self.away(move |dir, proxy| {
+                        let program = matches!(what, File::Program(_));
+                        let Some(p) = platform::choose_file(owner, !program) else { return };
+                        let mut game = if program { apps::from_file(&p) } else { None };
+                        if let Some(g) = &mut game {
+                            let icons = dir.join("icons");
+                            apps::saved_icons(&icons, std::slice::from_mut(g));
+                            let made = std::cell::Cell::new(None);
+                            apps::icons(&icons, std::slice::from_ref(g), |_, p| {
+                                made.set(Some(p));
+                                true
+                            });
+                            g.icon = g.icon.take().or(made.take());
+                        }
+                        let _ = proxy.send_event(Msg::Chosen(what, p, game));
+                    });
+                }
+                Effect::AddOwn { app, game } => {
+                    let r = library::add_own(&self.own(app), &game);
+                    if self.check("That was not saved", r) && !app {
+                        self.scan();
+                    }
+                }
+                Effect::RenameOwn { app, target, old, title } => {
+                    let r = library::rename_own(&self.own(app), &target, &title);
+                    if self.check("That was not saved", r) {
+                        art::rename(&self.dir.join("art"), &target, &old, &title);
+                        // The new name may be one that artwork can be found by.
+                        if app { scan_apps(self.dir.clone(), self.proxy.clone()) } else { self.scan() }
+                    }
+                }
+                Effect::RemoveOwn { app, target } => {
+                    let r = library::remove_own(&self.own(app), &target);
+                    self.check("That was not saved", r);
+                }
+                Effect::Startup => {
+                    let exe = std::env::current_exe().unwrap_or_default().to_string_lossy().into_owned();
+                    if self.state.settings.startup_exe != exe {
+                        self.state.settings.startup_exe = exe;
+                        self.check_save();
+                    }
+                    let _ = self.startup.send((self.state.settings.startup, self.state.settings.boot));
+                }
+                Effect::TubeInstall => self.away(|dir, proxy| tube::install(&dir, |e| proxy.send_event(Msg::Tube(e)).is_ok())),
                 Effect::DataFolder => {
                     let _ = fs::write(self.dir.join("layout.example.json"), include_str!("../assets/layout.json"));
                     if let Err(e) = platform::open(&self.dir.to_string_lossy(), "") {
                         self.state.say(format!("Could not open the folder: {e}"), now);
                     }
                 }
-                Effect::GuideShown { over_game: false } => self.state.clock = platform::clock(),
-                Effect::GuideShown { over_game: true } => {
-                    // Even if Windows keeps the game in front, the controller belongs to the Guide now.
-                    self.live.store(true, Ordering::Relaxed);
+                Effect::GuideShown { over_game } => {
+                    let found = platform::running(&self.state.games);
+                    (self.state.running, self.game) = found.map_or((None, None), |(n, f)| (Some(n), Some(f)));
                     self.state.clock = platform::clock();
-                    self.front = platform::front();
-                    if let Err(e) = self.open_overlay(el) {
-                        eprintln!("guide window: {e}");
-                        self.state.guide = None;
+                    let _ = self.media.send(media::Ask::Watch(true));
+                    if over_game {
+                        // Even if Windows keeps the game in front, the controller belongs to the Guide now.
+                        self.live.store(true, Ordering::Relaxed);
+                        self.front = platform::front();
+                        if let Err(e) = self.open_overlay(el) {
+                            eprintln!("guide window: {e}");
+                            self.state.guide = None;
+                        }
                     }
                 }
                 Effect::GuideGone { back_to_game } => {
+                    let _ = self.media.send(media::Ask::Watch(false));
                     let front = self.front.take();
                     if back_to_game && let Some(f) = front {
                         platform::give_back(f);
@@ -293,15 +495,48 @@ impl App {
                     }
                     self.set_focus(self.main_focus, false);
                 }
-                Effect::ShowLauncher => {
-                    if let Some(g) = &self.gfx {
-                        g.main.window.set_minimized(false);
-                        g.main.window.focus_window();
-                        platform::take_front(&g.main.window);
+                Effect::ShowLauncher => self.show(),
+                Effect::Resume => {
+                    if let Some(f) = self.game {
+                        platform::resume(f);
                     }
                 }
-                Effect::Media(k) => platform::media(k),
+                Effect::Media(k) => drop(self.media.send(media::Ask::Press(k))),
                 Effect::Exit => el.exit(),
+            }
+        }
+    }
+
+    fn own(&self, app: bool) -> PathBuf {
+        self.dir.join(if app { "apps.json" } else { "games.json" })
+    }
+
+    fn check_save(&mut self) {
+        let r = library::save(&self.dir.join("settings.json"), &self.state.settings);
+        self.check("Settings were not saved", r);
+    }
+
+    fn chosen(&mut self, what: File, path: PathBuf, game: Option<Game>) {
+        let now = self.now();
+        let name = match what {
+            File::Program(p) => {
+                return match game {
+                    Some(g) => self.state.chosen(p, g, now),
+                    None => self.state.say("That cannot be opened from here", now),
+                };
+            }
+            File::Background => "background",
+            File::GamerPicture => "gamer",
+        };
+        let r = keep_picture(&path, &self.dir, name);
+        if self.check("Could not use that", r) {
+            if name == "background" {
+                self.state.settings.background = "picture".into();
+                self.check_save();
+            }
+            self.pictures = find_pictures(&self.dir);
+            if let Some(g) = &mut self.gfx {
+                g.renderer.forget_pictures();
             }
         }
     }
@@ -358,10 +593,10 @@ impl App {
             return;
         }
         let typing = self.state.typing();
-        // With a real keyboard, Enter means search even if the on-screen one is up.
-        if ev.logical_key == Key::Named(NamedKey::Enter) && self.state.osk.is_some() {
+        // With a real keyboard, Enter means done, whichever key of the on-screen one is selected.
+        if ev.logical_key == Key::Named(NamedKey::Enter) && typing {
             let now = self.now();
-            self.state.submit_search(now);
+            self.state.submit_text(now);
             return self.after(el);
         }
         let a = match &ev.logical_key {
@@ -395,7 +630,7 @@ impl App {
             },
             Key::Character(c) if self.ctrl && c.eq_ignore_ascii_case("v") => {
                 let now = self.now();
-                if matches!(&self.state.picker, Some(picker::Picker { stage: picker::Stage::NeedKey { .. }, .. })) {
+                if self.state.wants_key() {
                     self.state.input(Action::Details, now);
                 } else if typing {
                     platform::clipboard().iter().flat_map(|t| t.chars()).for_each(|c| self.state.type_char(c));
@@ -439,14 +674,9 @@ impl App {
     }
 
     fn hover(&mut self) {
-        let now = self.now();
-        match self.hit() {
-            Some(Hit::Tile(i)) => self.state.set_focus(i, now),
-            Some(Hit::Game(i)) => self.state.select_game(i, false, now),
-            Some(Hit::GuideRow(i)) => self.state.guide_row(i, now),
-            Some(Hit::Key(r, c)) => self.state.osk_point(r, c),
-            Some(Hit::Pick(i)) => self.state.picker_select(i, false, now),
-            _ => {}
+        if let Some(h) = self.hit() {
+            let now = self.now();
+            self.state.point(h, now);
         }
     }
 
@@ -497,7 +727,7 @@ impl App {
             }
         }
         let (layers, clear) = if overlay {
-            (scene::build_overlay(&self.state, now), wgpu::Color::TRANSPARENT)
+            (scene::build_overlay(&self.state, &|id| self.pictures.get(id).cloned(), now), wgpu::Color::TRANSPARENT)
         } else {
             (scene::build(&self.state, &|id| self.pictures.get(id).cloned(), now), wgpu::Color::BLACK)
         };
@@ -540,7 +770,8 @@ impl App {
             .with_visible(false) // until there is something to show
             .with_inner_size(LogicalSize::new(1280.0, 720.0))
             .with_min_inner_size(LogicalSize::new(480.0, 270.0))
-            .with_fullscreen(self.state.settings.fullscreen.then_some(Fullscreen::Borderless(None)));
+            // Going full screen also takes the front, so it has to wait when starting in the background.
+            .with_fullscreen((self.state.settings.fullscreen && !self.away).then_some(Fullscreen::Borderless(None)));
         let window = Arc::new(el.create_window(attrs)?);
         let mut desc = wgpu::InstanceDescriptor { backends, ..wgpu::InstanceDescriptor::new_without_display_handle() };
         // The only DirectX 12 mode in which a window can be see-through, which the Guide needs.
@@ -553,7 +784,7 @@ impl App {
         let proxy = self.proxy.clone();
         let loader = images::Loader::new(move || drop(proxy.send_event(Msg::Picture)));
         let renderer = Renderer::new(gpu.device.clone(), queue, main.config.format, loader);
-        main.window.set_visible(true);
+        main.window.set_visible(!self.away);
         Ok(Gfx { gpu, main, overlay: None, renderer })
     }
 }
@@ -566,6 +797,7 @@ impl ApplicationHandler<Msg> for App {
         match self.open_window(el) {
             Ok(g) => {
                 self.hz = refresh_rate(&g.main.window);
+                self.state.window = Fit::new(g.main.config.width, g.main.config.height).window();
                 self.gfx = Some(g);
             }
             Err(e) => {
@@ -577,7 +809,17 @@ impl ApplicationHandler<Msg> for App {
         self.warm = true; // again once the games are known
         // Start-up work is over: play the entrance from its first frame.
         self.state.entrance.start = self.now();
+        if self.booting {
+            self.show();
+        }
         self.after(el);
+    }
+
+    fn new_events(&mut self, _: &ActiveEventLoop, cause: StartCause) {
+        // Something was due now, such as the next step of a progress bar.
+        if matches!(cause, StartCause::ResumeTimeReached { .. }) {
+            self.redraw();
+        }
     }
 
     fn user_event(&mut self, el: &ActiveEventLoop, m: Msg) {
@@ -585,11 +827,6 @@ impl ApplicationHandler<Msg> for App {
             Msg::Hotkey => self.act(Action::Guide, el),
             Msg::Pad(input::Event::Action(a)) => {
                 self.show_pointer(false);
-                if a == Action::Activate && self.state.typing() && self.state.osk.is_none() {
-                    let now = self.now();
-                    self.state.open_osk(now);
-                    return self.after(el);
-                }
                 self.act(a, el);
             }
             Msg::Pad(input::Event::Pads(p)) => {
@@ -612,6 +849,61 @@ impl ApplicationHandler<Msg> for App {
                 self.warm = true;
                 self.redraw();
             }
+            Msg::Apps(a) => {
+                self.state.set_apps(a);
+                // Now that the dashboard's own apps are among them.
+                art::use_saved(&self.dir.join("art"), &mut self.state.apps);
+                self.warm = true;
+                self.redraw();
+            }
+            Msg::Icon(target, icon) => {
+                self.state.set_icon(&target, icon);
+                self.redraw();
+            }
+            Msg::Info(i) => {
+                self.state.set_info(i);
+                self.redraw();
+            }
+            Msg::Hero(target, p) => {
+                self.state.set_hero(&target, p);
+                self.redraw();
+            }
+            Msg::Friends(f) => {
+                let now = self.now();
+                self.state.friends_reply(f, now);
+                self.after(el);
+            }
+            Msg::Tube(e) => {
+                let now = self.now();
+                self.state.tube_event(e, now);
+                self.after(el);
+            }
+            Msg::Media((song, volume)) => {
+                let song = song.map(|mut s| {
+                    let id = format!(r"shell:AppsFolder\{}", s.app);
+                    let app = self.state.apps.iter().find(|a| a.target.eq_ignore_ascii_case(&id));
+                    s.app = app.map_or_else(|| media::app_name(&s.app), |a| a.title.clone());
+                    s
+                });
+                let now = self.now();
+                self.state.set_player(song, volume, now);
+                self.redraw();
+            }
+            Msg::Chosen(what, path, game) => {
+                self.chosen(what, path, game);
+                self.after(el);
+            }
+            Msg::Say(text) => {
+                let now = self.now();
+                self.state.say(text, now);
+                self.redraw();
+            }
+            Msg::Show => {
+                let now = self.now();
+                self.state.close_guide(false, now);
+                self.show();
+                self.after(el);
+            }
         }
     }
 
@@ -624,6 +916,8 @@ impl ApplicationHandler<Msg> for App {
         }
         match ev {
             WindowEvent::CloseRequested if overlay => self.act(Action::Back, el),
+            // Settings > Exit still turns it off.
+            WindowEvent::CloseRequested if self.state.settings.startup => self.hide(),
             WindowEvent::CloseRequested => el.exit(),
             WindowEvent::Focused(f) => {
                 let had = if overlay { self.overlay_focus } else { self.main_focus };
@@ -635,7 +929,7 @@ impl ApplicationHandler<Msg> for App {
                 }
                 self.after(el);
             }
-            WindowEvent::Occluded(o) if !overlay => {
+            WindowEvent::Occluded(o) if !overlay && !self.away => {
                 self.hidden = o;
                 if !o {
                     g.main.window.request_redraw();
@@ -645,9 +939,12 @@ impl ApplicationHandler<Msg> for App {
                 // Windows reports a minimised window as 0x0.
                 let empty = s.width == 0 || s.height == 0;
                 if !overlay {
-                    self.hidden = empty;
+                    self.hidden = empty || self.away;
                 }
                 if !empty {
+                    if !overlay {
+                        self.state.window = Fit::new(s.width, s.height).window();
+                    }
                     let device = g.gpu.device.clone();
                     if let Some(v) = g.view(id) {
                         v.resize(&device, s.width, s.height);
@@ -685,29 +982,22 @@ impl ApplicationHandler<Msg> for App {
                     self.after(el);
                 }
             }
-            WindowEvent::MouseWheel { delta, .. } if self.state.games_open && self.state.guide.is_none() => {
+            WindowEvent::MouseWheel { delta, .. } => {
                 let y = match delta {
                     MouseScrollDelta::LineDelta(_, y) => y as f64,
                     MouseScrollDelta::PixelDelta(p) => p.y,
                 };
-                if y != 0.0 {
-                    self.act(if y > 0.0 { Action::Left } else { Action::Right }, el);
+                if y != 0.0
+                    && let Some(a) = self.state.wheel(y > 0.0)
+                {
+                    self.act(a, el);
                 }
             }
             WindowEvent::MouseInput { state: ElementState::Pressed, button, .. } => match (button, self.hit()) {
-                (MouseButton::Left, Some(Hit::Tab(i))) => {
+                (MouseButton::Left, Some(h)) => {
                     let now = self.now();
-                    self.state.go_tab(i, now);
+                    self.state.click(h, now);
                     self.after(el);
-                }
-                (MouseButton::Left, Some(Hit::GuidePage(p))) => {
-                    let now = self.now();
-                    self.state.guide_page(p, now);
-                    self.after(el);
-                }
-                (MouseButton::Left, Some(_)) => {
-                    self.hover();
-                    self.act(Action::Activate, el);
                 }
                 (MouseButton::Right | MouseButton::Back, _) => self.act(Action::Back, el),
                 _ => {}
@@ -719,30 +1009,43 @@ impl ApplicationHandler<Msg> for App {
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         let now = self.now();
-        let guide = self.state.guide.is_some();
-        if guide {
+        let overlay = self.gfx.as_ref().is_some_and(|g| g.overlay.is_some());
+        let seen = overlay || !self.hidden;
+        if self.booting {
+            // The desktop appears a moment after signing in, on top of everything.
+            if now > BOOT {
+                self.booting = false;
+            } else if !self.main_focus && !overlay && platform::desktop_in_front() {
+                self.show();
+            }
+        }
+        if seen && now >= self.clock_due {
+            self.clock_due = now + (60 - library::unix_now() % 60) as f64 + 0.05;
             let clock = platform::clock();
             if clock != self.state.clock {
                 self.state.clock = clock;
                 self.redraw();
             }
         }
-        let overlay = self.gfx.as_ref().is_some_and(|g| g.overlay.is_some());
-        let rest = match self.state.wake(now) {
-            _ if self.hidden && !overlay => None,
-            Wake::Never => None,
-            Wake::At(t) if t > now => Some(t - now),
+        let mut next = match self.state.wake(now) {
+            _ if !seen => f64::MAX,
+            Wake::Never => f64::MAX,
+            Wake::At(t) if t > now => t,
             Wake::Now | Wake::At(_) => {
                 self.redraw();
-                None
+                f64::MAX
             }
         };
-        if self.warm && self.state.wake(now) == Wake::Never && !self.hidden {
+        if self.warm && self.state.wake(now) != Wake::Now && !self.hidden {
             self.prepare();
         }
-        // The Guide shows the time, so look at it now and then while it is open.
-        let rest = if guide && !(self.hidden && !overlay) { Some(rest.unwrap_or(5.0).min(5.0)) } else { rest };
-        el.set_control_flow(rest.map_or(ControlFlow::Wait, |s| ControlFlow::WaitUntil(Instant::now() + Duration::from_secs_f64(s))));
+        if seen {
+            next = next.min(self.clock_due);
+        }
+        if self.booting {
+            next = next.min(now + 0.4);
+        }
+        el.set_control_flow(if next == f64::MAX { ControlFlow::Wait } else { ControlFlow::WaitUntil(self.t0 + Duration::from_secs_f64(next)) });
     }
 }
 
@@ -753,6 +1056,13 @@ fn main() {
             eprintln!("{e}");
             std::process::exit(1);
         }
+        return;
+    }
+    let has = |a: &str| args.iter().any(|b| b == a);
+    let background = has("--background");
+    // The window code is not there yet, so keep calls from later copies until it is.
+    let (call, calls) = mpsc::channel();
+    if !platform::only_copy(!background, move || call.send(()).is_ok()) {
         return;
     }
     let dir = platform::data_dir();
@@ -774,18 +1084,48 @@ fn main() {
     let proxy = el.create_proxy();
     let shared = input::Shared::default();
     let live = shared.live.clone();
-    live.store(true, Ordering::Relaxed);
+    live.store(!background, Ordering::Relaxed);
     let pad = proxy.clone();
     input::start(shared, move |e| pad.send_event(Msg::Pad(e)).is_ok());
     let press = proxy.clone();
     platform::watch_hotkey(move || press.send_event(Msg::Hotkey).is_ok());
-    scan(dir.clone(), proxy.clone(), settings.download_artwork, settings.steamgriddb_key.clone());
+    let show = proxy.clone();
+    std::thread::spawn(move || while calls.recv().is_ok() && show.send_event(Msg::Show).is_ok() {});
+    scan_games(dir.clone(), proxy.clone(), settings.download_artwork, settings.steamgriddb_key.clone());
+    scan_apps(dir.clone(), proxy.clone());
+    check_tube(proxy.clone());
     art::clear_previews(&dir.join("art"));
+    let song = proxy.clone();
+    let media = media::start(dir.join("art/previews"), move |n| song.send_event(Msg::Media(n)).is_ok());
+    let (startup, wanted) = mpsc::channel::<(bool, bool)>();
+    let (home, say) = (dir.clone(), proxy.clone());
+    std::thread::spawn(move || {
+        for (background, boot) in wanted {
+            if let Err(e) = platform::start_with_windows(background, boot, &home) {
+                let _ = say.send_event(Msg::Say(format!("Windows did not accept that: {e}")));
+            }
+        }
+    });
     let mut state = State::new(layout, settings, 0.0);
+    match fs::read(dir.join("library.json")).map(|b| serde_json::from_slice(&b)) {
+        Ok(Ok(book)) => state.book = book,
+        Ok(Err(e)) => {
+            // Do not write over pins that a person could still rescue.
+            let _ = fs::rename(dir.join("library.json"), dir.join("library-damaged.json"));
+            problem = Some(format!("library.json could not be read: {e}"));
+        }
+        Err(_) => {}
+    }
+    state.first_friends(0.0);
+    // The program was moved since Windows was told where it is.
+    let s = &state.settings;
+    if (s.startup || s.boot) && std::env::current_exe().is_ok_and(|e| *e.to_string_lossy() != *s.startup_exe) {
+        state.again_startup();
+    }
     if let Some(p) = problem {
         state.say(p, 0.0);
     }
-    if args.iter().any(|a| a == "--windowed") {
+    if has("--windowed") {
         state.settings.fullscreen = false;
     }
     let mut app = App {
@@ -801,10 +1141,16 @@ fn main() {
         meter_shown: 0.0,
         hz: 60.0,
         warm: false,
-        main_focus: true,
+        main_focus: !background,
         overlay_focus: false,
         front: None,
-        hidden: false,
+        hidden: background,
+        away: background,
+        booting: has("--boot"),
+        game: None,
+        media,
+        startup,
+        clock_due: 0.0,
         pointer: None,
         pointer_in: None,
         shift: false,

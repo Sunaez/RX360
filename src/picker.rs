@@ -5,7 +5,8 @@ use crate::{
     audio::Sound,
     library::Game,
     osk::Osk,
-    state::{Action, Effect, State},
+    lists::Keys,
+    state::{Action, Effect, Ref, State},
 };
 use std::path::PathBuf;
 
@@ -17,6 +18,8 @@ pub const LIST: usize = 9;
 pub enum Kind {
     Cover,
     Wide,
+    /// Behind the details screen.
+    Hero,
 }
 
 impl Kind {
@@ -25,6 +28,15 @@ impl Kind {
         match self {
             Kind::Cover => (7, 2, 146.0, 219.0),
             Kind::Wide => (4, 3, 268.0, 125.0),
+            Kind::Hero => (3, 3, 362.0, 125.0),
+        }
+    }
+    /// The one that X goes to.
+    pub fn next(self) -> Self {
+        match self {
+            Kind::Cover => Kind::Wide,
+            Kind::Wide => Kind::Hero,
+            Kind::Hero => Kind::Cover,
         }
     }
     pub fn row_height(self) -> f64 {
@@ -101,11 +113,11 @@ impl Picker {
 }
 
 impl State {
-    pub fn open_picker(&mut self, now: f64) {
-        let Some(g) = self.games.get(self.sel) else { return };
+    pub(crate) fn open_picker(&mut self, r: Ref, kind: Kind, now: f64) {
+        let g = self.item(r);
         self.picker = Some(Picker {
             game: g.clone(),
-            kind: Kind::Cover,
+            kind,
             query: g.title.clone(),
             stage: Stage::Busy(""),
             sel: 0,
@@ -114,7 +126,6 @@ impl State {
             ticket: 0,
             back: None,
         });
-        self.play(Sound::Select);
         self.find_game();
     }
 
@@ -137,14 +148,23 @@ impl State {
     }
 
     /// The window code read this from the clipboard.
-    pub fn use_key(&mut self, text: Option<String>, now: f64) {
+    pub fn use_key(&mut self, whose: Keys, text: Option<String>, now: f64) {
         let key = text.unwrap_or_default().trim().to_string();
         if !(20..=80).contains(&key.len()) || !key.bytes().all(|b| b.is_ascii_alphanumeric()) {
             return self.say("The clipboard does not hold a key", now);
         }
-        self.settings.steamgriddb_key = key;
         self.fx.push(Effect::SaveSettings);
-        self.find_game();
+        match whose {
+            Keys::SteamGridDb => {
+                self.settings.steamgriddb_key = key;
+                self.find_game();
+            }
+            Keys::Steam => {
+                self.settings.steam_key = key;
+                (self.friends.asked, self.friends.stage) = (None, crate::friends::Stage::Busy);
+                self.look_for_friends(now);
+            }
+        }
     }
 
     /// Search for what is in the box.
@@ -181,14 +201,19 @@ impl State {
             Reply::Failed(why) => p.stage = Stage::Failed(why),
             Reply::Saved(path) => {
                 let (target, kind) = (p.game.target.clone(), p.kind);
-                for g in self.games.iter_mut().filter(|g| g.target == target) {
+                for g in self.games.iter_mut().chain(&mut self.apps).filter(|g| g.target == target) {
                     match kind {
+                        Kind::Hero => g.hero = Some(path.clone()),
                         Kind::Cover => g.cover = Some(path.clone()),
                         Kind::Wide => g.wide = Some(path.clone()),
                     }
                 }
                 self.picker = None;
-                return self.say(if kind == Kind::Cover { "Cover changed" } else { "Tile picture changed" }, now);
+                return self.say(match kind {
+                    Kind::Cover => "Cover changed",
+                    Kind::Wide => "Tile picture changed",
+                    Kind::Hero => "Background changed",
+                }, now);
             }
         }
         (p.sel, p.scroll) = (0, Tween::fixed(0.0));
@@ -252,10 +277,10 @@ impl State {
                 self.play(Sound::Select);
                 self.ask(ask.0, ask.1);
             }
-            Action::Details if need_key => self.fx.push(Effect::PasteKey),
-            // Covers or wide pictures, for the same game.
+            Action::Details if need_key => self.fx.push(Effect::PasteKey(Keys::SteamGridDb)),
+            // Another kind of picture, for the same game.
             Action::Details => {
-                p.kind = if p.kind == Kind::Cover { Kind::Wide } else { Kind::Cover };
+                p.kind = p.kind.next();
                 let kind = p.kind;
                 let again = match &p.stage {
                     Stage::Pictures(m, _) => Some(m.clone()),
@@ -300,11 +325,11 @@ mod tests {
 
     fn open(key: &str) -> State {
         let mut s = State::new(Layout::built_in(), Settings { steamgriddb_key: key.into(), ..Default::default() }, 0.0);
-        let g = |t: &str| Game { title: t.into(), target: format!("{t}.exe"), args: String::new(), cover: Some("old.jpg".into()), wide: None, last_played: 0 };
+        let g = |t: &str| Game { title: t.into(), target: format!("{t}.exe"), cover: Some("old.jpg".into()), ..Default::default() };
         s.set_games(vec![g("Halo 2"), g("Zoo")]);
-        s.input(Action::Details, 1.0);
+        s.input(Action::Search, 1.0); // My Games
         s.take_effects();
-        s.input(Action::Search, 2.0);
+        s.input(Action::Search, 2.0); // Artwork
         s
     }
     fn asked(s: &mut State) -> (u64, Ask) {
@@ -335,7 +360,7 @@ mod tests {
         let (t, a) = asked(&mut s);
         assert!(matches!(a, Ask::Save(g, p, Kind::Cover) if g.title == "Halo 2" && p.id == 8));
         s.grid_reply(t, Reply::Saved("new.png".into()), 5.0);
-        assert!(s.picker.is_none() && s.games_open);
+        assert!(s.picker.is_none() && s.shelf().is_some());
         assert_eq!(s.games[0].cover, Some("new.png".into()), "replaces what was there");
         assert_eq!(s.games[1].cover, Some("old.jpg".into()));
     }
@@ -353,7 +378,7 @@ mod tests {
         s.input(Action::Options, 3.0); // Start searches
         let (_, a) = asked(&mut s);
         assert_eq!(a, Ask::Search("Reach".into()));
-        assert!(s.query.is_empty() && s.osk.is_none());
+        assert!(s.osk.is_none());
         s.grid_reply(old, Reply::Matches(vec![found(1)]), 4.0);
         assert!(matches!(s.picker.as_ref().unwrap().stage, Stage::Busy(_)));
     }
@@ -366,10 +391,10 @@ mod tests {
         s.input(Action::Activate, 3.0);
         assert!(s.take_effects().iter().any(|e| matches!(e, Effect::Open { target, .. } if target == KEY_PAGE)));
         s.input(Action::Details, 3.0);
-        assert!(s.take_effects().contains(&Effect::PasteKey));
-        s.use_key(Some("some other text".into()), 4.0);
+        assert!(s.take_effects().contains(&Effect::PasteKey(Keys::SteamGridDb)));
+        s.use_key(Keys::SteamGridDb, Some("some other text".into()), 4.0);
         assert!(s.settings.steamgriddb_key.is_empty());
-        s.use_key(Some(format!(" {KEY}\r\n")), 5.0);
+        s.use_key(Keys::SteamGridDb, Some(format!(" {KEY}\r\n")), 5.0);
         assert_eq!(s.settings.steamgriddb_key, KEY);
         let (t, _) = asked(&mut s);
         s.grid_reply(t, Reply::BadKey, 6.0);
@@ -390,7 +415,7 @@ mod tests {
         assert!(matches!(s.picker.as_ref().unwrap().stage, Stage::Matches(_)));
         assert_eq!(s.picker.as_ref().unwrap().sel, 19);
         s.input(Action::Back, 6.0);
-        assert!(s.picker.is_none() && s.games_open);
+        assert!(s.picker.is_none() && s.shelf().is_some());
     }
 
     #[test]

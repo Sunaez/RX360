@@ -3,7 +3,8 @@
 //! Steam games are looked up by number. Other games are looked up by title, and only the same title,
 //! give or take an edition such as "Remastered", is used, because a wrong cover is worse than none.
 use crate::{
-    library::Game,
+    friends,
+    library::{Game, Info},
     picker::{Ask, Kind, Match, Pic, Reply},
 };
 use serde_json::{Value, json};
@@ -98,13 +99,32 @@ fn saved(dir: &Path, stem: &str, kind: &str) -> Option<PathBuf> {
     ["jpg", "png"].iter().map(|e| dir.join(format!("{stem}-{kind}.{e}"))).find(|p| p.is_file())
 }
 
+fn name_of(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Cover => "cover",
+        Kind::Wide => "wide",
+        Kind::Hero => "hero",
+    }
+}
+
 fn picked_prefix(stem: &str, kind: Kind) -> String {
-    format!("{stem}-picked-{}-", if kind == Kind::Cover { "cover" } else { "wide" })
+    format!("{stem}-picked-{}-", name_of(kind))
 }
 
 /// Small versions shown while choosing are only kept until the next start.
 pub fn clear_previews(dir: &Path) {
     let _ = fs::remove_dir_all(dir.join("previews"));
+}
+
+/// Artwork is saved by title, so it has to be renamed along with its game.
+pub fn rename(dir: &Path, target: &str, old: &str, new: &str) {
+    let name = |t: &str| stem(&Game { title: t.into(), target: target.into(), ..Default::default() });
+    let (old, new) = (name(old), name(new));
+    for f in fs::read_dir(dir).into_iter().flatten().flatten().filter_map(|e| e.file_name().into_string().ok()) {
+        if let Some(rest) = f.strip_prefix(&old).filter(|r| r.starts_with('-') && old != new) {
+            let _ = fs::rename(dir.join(&f), dir.join(format!("{new}{rest}")));
+        }
+    }
 }
 
 /// Fill in artwork saved earlier. Returns the games that still lack some.
@@ -117,6 +137,7 @@ pub fn use_saved(dir: &Path, games: &mut [Game]) -> Vec<Game> {
         let picked = |k| files.iter().find(|f| f.starts_with(&picked_prefix(&s, k)) && !f.ends_with(".part")).map(|f| dir.join(f));
         g.cover = picked(Kind::Cover).or(g.cover.take());
         g.wide = picked(Kind::Wide).or(g.wide.take());
+        g.hero = picked(Kind::Hero).or(g.hero.take()).or_else(|| saved(dir, &s, "hero"));
         g.cover = g.cover.take().or_else(|| saved(dir, &s, "cover"));
         g.wide = g.wide.take().or_else(|| saved(dir, &s, "wide"));
         if g.cover.is_none() || g.wide.is_none() {
@@ -144,6 +165,21 @@ enum Fail {
     Key,
 }
 
+/// How this program goes online: with Windows' own certificates and proxy settings.
+pub fn agent(seconds: u64) -> ureq::Agent {
+    let tls = ureq::tls::TlsConfig::builder()
+        .provider(ureq::tls::TlsProvider::NativeTls)
+        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+        .build();
+    ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(seconds)))
+        .timeout_connect(Some(Duration::from_secs(20)))
+        .user_agent("RX360")
+        .tls_config(tls)
+        .build()
+        .into()
+}
+
 struct Client {
     http: ureq::Agent,
     sites: Sites,
@@ -152,12 +188,7 @@ struct Client {
 
 impl Client {
     fn new(sites: Sites, key: &str) -> Self {
-        let tls = ureq::tls::TlsConfig::builder()
-            .provider(ureq::tls::TlsProvider::NativeTls)
-            .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-            .build();
-        let config = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(20))).user_agent("RX360").tls_config(tls).build();
-        Self { http: config.into(), sites, key: key.into() }
+        Self { http: agent(20), sites, key: key.into() }
     }
 
     fn get(&self, url: &str, query: &[(&str, &str)]) -> Result<Vec<u8>, Fail> {
@@ -184,13 +215,17 @@ impl Client {
 
     /// The store's own list of picture addresses. Newer games have addresses that cannot be guessed.
     fn listed(&self, ids: &[u32]) -> Result<HashMap<u32, Urls>, Fail> {
+        Ok(self.items(ids)?.iter().filter_map(|i| self.urls(i)).collect())
+    }
+
+    fn items(&self, ids: &[u32]) -> Result<Vec<Value>, Fail> {
         let ask = json!({
             "ids": ids.iter().map(|i| json!({ "appid": i })).collect::<Vec<_>>(),
             "context": { "language": "english", "country_code": "US" },
-            "data_request": { "include_assets": true },
+            "data_request": { "include_assets": true, "include_basic_info": true, "include_release": true, "include_tag_count": 15 },
         });
         let v = self.json(&format!("{}/IStoreBrowseService/GetItems/v1/", self.sites.api), &[("input_json", &ask.to_string())])?;
-        Ok(v["response"]["store_items"].as_array().into_iter().flatten().filter_map(|i| self.urls(i)).collect())
+        Ok(v["response"]["store_items"].as_array().cloned().unwrap_or_default())
     }
 
     fn urls(&self, item: &Value) -> Option<(u32, Urls)> {
@@ -198,13 +233,13 @@ impl Client {
         let format = a["asset_url_format"].as_str()?;
         let url = |k: &str| Some(format!("{}/{}", self.sites.assets, format.replace("${FILENAME}", a[k].as_str().filter(|s| !s.is_empty())?)));
         let all = |keys: &[&str]| keys.iter().filter_map(|k| url(k)).collect();
-        Some((item["appid"].as_u64()? as u32, Urls { cover: all(&["library_capsule_2x", "library_capsule"]), wide: all(&["main_capsule_2x", "main_capsule", "header"]) }))
+        Some((item["appid"].as_u64()? as u32, Urls { cover: all(&["library_capsule_2x", "library_capsule"]), wide: all(&["main_capsule_2x", "main_capsule", "header"]), hero: all(&["library_hero"]) }))
     }
 
     /// The addresses every older game uses.
     fn guessed(&self, id: u32) -> Urls {
         let at = |f: &str| format!("{}/steam/apps/{id}/{f}", self.sites.cdn);
-        Urls { cover: vec![at("library_600x900_2x.jpg"), at("library_600x900.jpg")], wide: vec![at("capsule_616x353.jpg"), at("header.jpg")] }
+        Urls { cover: vec![at("library_600x900_2x.jpg"), at("library_600x900.jpg")], wide: vec![at("capsule_616x353.jpg"), at("header.jpg")], hero: vec![at("library_hero.jpg")] }
     }
 
     fn find(&self, title: &str) -> Result<u32, Fail> {
@@ -284,9 +319,13 @@ impl Client {
     }
 
     fn pictures(&self, m: &Match, kind: Kind) -> Result<Vec<Pic>, Fail> {
-        let sizes = if kind == Kind::Cover { "600x900,342x482,660x930" } else { "920x430,460x215" };
+        let (what, sizes) = match kind {
+            Kind::Cover => ("grids", "600x900,342x482,660x930"),
+            Kind::Wide => ("grids", "920x430,460x215"),
+            Kind::Hero => ("heroes", "1920x620,3840x1240,1600x650"),
+        };
         let ask = [("dimensions", sizes), ("types", "static"), ("mimes", "image/png,image/jpeg"), ("nsfw", "false"), ("humor", "false"), ("epilepsy", "false")];
-        let v = match self.json(&format!("{}/grids/game/{}", self.sites.grid, m.id), &ask) {
+        let v = match self.json(&format!("{}/{what}/game/{}", self.sites.grid, m.id), &ask) {
             Err(Fail::Missing) => return Ok(vec![]),
             v => v?,
         };
@@ -367,8 +406,7 @@ impl Client {
         if !self.key.is_empty() {
             for (have, got, kind) in [(&g.cover, &mut found.cover, Kind::Cover), (&g.wide, &mut found.wide, Kind::Wide)] {
                 if have.is_none() && got.is_none() {
-                    let name = if kind == Kind::Cover { "cover" } else { "wide" };
-                    let r = self.best(g, kind).and_then(|p| self.save(&[p.url], &dir.join(format!("{s}-{name}.x"))));
+                    let r = self.best(g, kind).and_then(|p| self.save(&[p.url], &dir.join(format!("{s}-{}.x", name_of(kind)))));
                     trouble |= matches!(r, Err(Fail::Trouble | Fail::Key));
                     *got = r.ok();
                 }
@@ -385,6 +423,7 @@ impl Client {
 struct Urls {
     cover: Vec<String>,
     wide: Vec<String>,
+    hero: Vec<String>,
 }
 
 fn path_part(s: &str) -> String {
@@ -462,6 +501,169 @@ pub fn download(sites: Sites, key: &str, dir: &Path, games: Vec<Game>, send: imp
     });
 }
 
+/// A large picture to go behind a game's details. Returns nothing when there is none.
+pub fn hero(sites: Sites, key: &str, dir: &Path, g: &Game) -> Option<PathBuf> {
+    fs::create_dir_all(dir).ok()?;
+    let c = Client::new(sites, key);
+    let to = dir.join(format!("{}-hero.x", stem(g)));
+    if let Ok(id) = steam_id(&g.target).map_or_else(|| c.find(&g.title), Ok) {
+        let mut urls = c.listed(&[id]).ok().and_then(|mut m| m.remove(&id)).unwrap_or_default().hero;
+        urls.extend(c.guessed(id).hero);
+        if let Ok(p) = c.save(&urls, &to) {
+            return Some(p);
+        }
+    }
+    if key.is_empty() {
+        return None;
+    }
+    c.save(&[c.best(g, Kind::Hero).ok()?.url], &to).ok()
+}
+
+/// Steam's own words for kinds of games, among the many others players use.
+const GENRES: [(u64, &str); 22] = [
+    (19, "Action"),
+    (21, "Adventure"),
+    (122, "RPG"),
+    (9, "Strategy"),
+    (599, "Simulation"),
+    (699, "Racing"),
+    (701, "Sports"),
+    (597, "Casual"),
+    (1664, "Puzzle"),
+    (1774, "Shooter"),
+    (1663, "Shooter"),
+    (1625, "Platformer"),
+    (1743, "Fighting"),
+    (1667, "Horror"),
+    (1662, "Survival"),
+    (1695, "Open World"),
+    (128, "Online Multiplayer"),
+    (1716, "Roguelike"),
+    (1687, "Stealth"),
+    (1666, "Card Game"),
+    (1621, "Music"),
+    (3799, "Visual Novel"),
+];
+
+fn info_of(item: &Value) -> Info {
+    let mut genres: Vec<String> = vec![];
+    for t in item["tagids"].as_array().into_iter().flatten().filter_map(Value::as_u64) {
+        if let Some((_, n)) = GENRES.iter().find(|g| g.0 == t).filter(|g| !genres.iter().any(|h| h == g.1)) {
+            genres.push(n.to_string());
+        }
+    }
+    let b = &item["basic_info"];
+    let by: Vec<&str> = b["developers"].as_array().into_iter().flatten().filter_map(|d| d["name"].as_str()).take(2).collect();
+    let date = [&item["release"]["original_release_date"], &item["release"]["steam_release_date"]].into_iter().find_map(|d| d.as_i64().filter(|t| *t > 0));
+    Info { genres, by: by.join(", "), year: date.map(|t| 1970 + t.div_euclid(31_556_952)), about: b["short_description"].as_str().unwrap_or_default().trim().into() }
+}
+
+/// What was learned about games before, by the same names as their artwork.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct Known {
+    /// When this was asked, in Unix seconds.
+    at: u64,
+    info: Info,
+}
+
+fn known(dir: &Path) -> HashMap<String, Known> {
+    fs::read(dir.join("info.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+/// Add what is already known, such as the kind of game.
+pub fn use_info(dir: &Path, games: &mut [Game]) {
+    let mut all = known(dir);
+    for g in games {
+        g.info = all.remove(&stem(g)).filter(|k| k.info != Info::default()).map(|k| Arc::new(k.info));
+    }
+}
+
+/// Ask Steam's store about games nothing is known of, or not lately.
+pub fn learn(sites: Sites, dir: &Path, games: &[Game], send: impl Fn(Vec<(String, Arc<Info>)>) -> bool) {
+    const FRESH: u64 = 60 * 86_400;
+    let (mut all, now) = (known(dir), crate::library::unix_now());
+    let old: Vec<&Game> = games.iter().filter(|g| all.get(&stem(g)).is_none_or(|k| now > k.at + FRESH)).collect();
+    if old.is_empty() || fs::create_dir_all(dir).is_err() {
+        return;
+    }
+    let c = Client::new(sites, "");
+    let mut ids: Vec<(u32, &Game)> = vec![];
+    for g in old {
+        match steam_id(&g.target).map_or_else(|| c.find(&g.title), Ok) {
+            Ok(id) => ids.push((id, g)),
+            // Not on Steam. Remember that too, so as not to ask every time.
+            Err(Fail::Missing) => drop(all.insert(stem(g), Known { at: now, ..Default::default() })),
+            Err(_) => {}
+        }
+    }
+    for some in ids.chunks(BATCH) {
+        let Ok(items) = c.items(&some.iter().map(|i| i.0).collect::<Vec<_>>()) else { continue };
+        let mut found = vec![];
+        for (id, g) in some {
+            let info = items.iter().find(|i| i["appid"].as_u64() == Some(*id as u64)).map(info_of).unwrap_or_default();
+            if info != Info::default() {
+                found.push((g.target.clone(), Arc::new(info.clone())));
+            }
+            all.insert(stem(g), Known { at: now, info });
+        }
+        if !send(found) {
+            break;
+        }
+    }
+    if let Err(e) = crate::library::save(&dir.join("info.json"), &all) {
+        eprintln!("info.json: {e}");
+    }
+}
+
+/// Ask Steam who is online, then get their pictures. `send` returns false to stop.
+pub fn friends_online(sites: Sites, key: &str, user: Option<u64>, dir: &Path, send: impl Fn(friends::Reply) -> bool) {
+    use friends::Reply as R;
+    const DOWN: &str = "Steam cannot be reached. It is tried again every minute.";
+    let Some(user) = user else {
+        send(R::Failed("Open Steam on this PC and sign in first."));
+        return;
+    };
+    let c = Client::new(sites, "");
+    let ask = |path: &str, k: &str, v: &str| c.json(&format!("{}/ISteamUser/{path}/", c.sites.api), &[("key", key), (k, v), ("relationship", "friend")]);
+    let list = match ask("GetFriendList/v0001", "steamid", &user.to_string()) {
+        Ok(v) => v,
+        Err(e) => {
+            // Steam says 403 for a wrong key, and 401 when the list is private.
+            send(match e {
+                Fail::Missing => R::BadKey,
+                Fail::Key => R::Failed("Steam keeps your friends list private. Change that in Steam, under Profile > Privacy."),
+                Fail::Trouble => R::Failed(DOWN),
+            });
+            return;
+        }
+    };
+    let ids: Vec<&str> = list["friendslist"]["friends"].as_array().into_iter().flatten().filter_map(|f| f["steamid"].as_str()).collect();
+    let mut online = vec![];
+    for some in ids.chunks(100) {
+        match ask("GetPlayerSummaries/v0002", "steamids", &some.join(",")) {
+            Ok(v) => online.extend(friends::read(&v)),
+            Err(_) => {
+                send(R::Failed(DOWN));
+                return;
+            }
+        }
+    }
+    friends::order(&mut online);
+    if !send(R::Online { friends: online.clone(), total: ids.len() }) || fs::create_dir_all(dir).is_err() {
+        return;
+    }
+    for f in online.iter().filter(|f| !f.picture.is_empty()) {
+        let name: String = f.picture.rsplit('/').next().unwrap_or_default().chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
+        let to = dir.join(format!("{name}.x"));
+        let have = ["jpg", "png"].iter().map(|e| to.with_extension(e)).find(|p| p.is_file());
+        if let Some(p) = have.or_else(|| c.save(&[f.picture.clone()], &to).ok())
+            && !send(R::Avatar(f.id.clone(), p))
+        {
+            return;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -498,7 +700,7 @@ mod tests {
         b.into_inner()
     }
     fn game(title: &str, target: &str) -> Game {
-        Game { title: title.into(), target: target.into(), args: String::new(), cover: None, wide: None, last_played: 0 }
+        Game { title: title.into(), target: target.into(), ..Default::default() }
     }
     fn dir(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("rx360-art-{name}-{}", std::process::id()));
@@ -688,6 +890,96 @@ mod tests {
 
     /// Uses the network and a key: `STEAMGRIDDB_KEY=... cargo test real_grid -- --ignored --nocapture`.
     #[test]
+    fn learns_the_kind_of_game_once() {
+        let (sites, log) = server(|p| {
+            p.contains("GetItems").then(|| {
+                br#"{"response":{"store_items":[{"appid":620,"tagids":[1664,4182,1774,1663,19],"basic_info":{"short_description":" A puzzle. ","developers":[{"name":"Valve"}]},
+                    "release":{"steam_release_date":1303146000}}]}}"#
+                    .to_vec()
+            })
+        });
+        let d = dir("info");
+        let mut g = [game("Portal 2", "steam://rungameid/620"), game("Zzyzx", "z.exe")];
+        let ask = |g: &[Game]| {
+            let found = Mutex::new(vec![]);
+            learn(sites.clone(), &d, g, |f| {
+                found.lock().unwrap().extend(f);
+                true
+            });
+            found.into_inner().unwrap()
+        };
+        let found = ask(&g);
+        let want = Info { genres: vec!["Puzzle".into(), "Shooter".into(), "Action".into()], by: "Valve".into(), year: Some(2011), about: "A puzzle.".into() };
+        assert_eq!(found, [(g[0].target.clone(), Arc::new(want.clone()))]);
+        let n = log.lock().unwrap().len();
+        // The second game could not be looked up, which may be trouble at Steam's end. The first is known.
+        assert!(ask(&g[..1]).is_empty());
+        assert_eq!(log.lock().unwrap().len(), n, "not asked again");
+        use_info(&d, &mut g);
+        assert_eq!(g[0].info.as_deref(), Some(&want));
+        assert!(g[1].info.is_none());
+    }
+
+    #[test]
+    fn a_background_comes_from_steam_or_else_steamgriddb() {
+        let (sites, _) = server(|p| (p.contains("/620/") && p.contains("library_hero")).then(jpeg));
+        let d = dir("hero");
+        let mut g = [game("Portal 2", "steam://rungameid/620")];
+        let p = hero(sites.clone(), "", &d, &g[0]).expect("a picture");
+        use_saved(&d, &mut g);
+        assert_eq!(g[0].hero, Some(p), "found again at the next start");
+        assert_eq!(hero(sites, "", &d, &game("Nothing", "steam://rungameid/1")), None);
+    }
+
+    #[test]
+    fn a_renamed_game_keeps_its_artwork() {
+        let d = dir("rename");
+        fs::create_dir_all(&d).unwrap();
+        let (old, new) = (game("doom", "doom.exe"), game("DOOM (1993)", "doom.exe"));
+        fs::write(d.join(format!("{}7.png", picked_prefix(&stem(&old), Kind::Cover))), b"x").unwrap();
+        rename(&d, "doom.exe", "doom", "DOOM (1993)");
+        let mut g = [new];
+        use_saved(&d, &mut g);
+        assert!(g[0].cover.is_some());
+    }
+
+    #[test]
+    fn friends_are_asked_for_and_their_pictures_saved() {
+        use crate::friends::Reply as R;
+        let (sites, log) = server(|p| {
+            if p.contains("GetFriendList") {
+                return Some(br#"{"friendslist":{"friends":[{"steamid":"1"},{"steamid":"2"},{"steamid":"3"}]}}"#.to_vec());
+            }
+            if p.contains("GetPlayerSummaries") {
+                return Some(
+                    br#"{"response":{"players":[{"steamid":"1","personaname":"Zoe","personastate":1,"avatarfull":"BASE/a1.jpg"},
+                        {"steamid":"2","personaname":"Off","personastate":0},{"steamid":"3","personaname":"Amy","personastate":3,"gameextrainfo":"Portal 2"}]}}"#
+                        .to_vec(),
+                );
+            }
+            None
+        });
+        let ask = |sites: &Sites, user| {
+            let out = Mutex::new(vec![]);
+            friends_online(sites.clone(), "KEY", user, &dir("friends"), |r| {
+                out.lock().unwrap().push(r);
+                true
+            });
+            out.into_inner().unwrap()
+        };
+        let r = ask(&sites, Some(76561197960265729));
+        let R::Online { friends, total } = &r[0] else { panic!("{r:?}") };
+        assert_eq!((friends.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), *total), (vec!["Amy", "Zoe"], 3));
+        let log = log.lock().unwrap();
+        assert!(log[0].contains("key=KEY") && log[0].contains("steamid=76561197960265729"));
+        assert!(log[1].contains("steamids=1%2C2%2C3") || log[1].contains("steamids=1,2,3"), "{}", log[1]);
+        assert!(matches!(ask(&sites, None)[0], R::Failed(_)), "nobody has signed in to Steam here");
+        // A picture's address comes from Steam, so its name must not lead anywhere else on the disk.
+        let (one, _) = server(|_| Some(jpeg()));
+        assert!(matches!(ask(&one, Some(1))[..], [R::Failed(_)]), "not an answer at all");
+    }
+
+    #[test]
     #[ignore]
     fn real_grid() {
         let key = std::env::var("STEAMGRIDDB_KEY").expect("set STEAMGRIDDB_KEY");
@@ -742,5 +1034,18 @@ mod tests {
         println!("{}", d.display());
         assert!(g[..6].iter().all(|g| g.cover.is_some() && g.wide.is_some()));
         assert!(g[6].cover.is_none() && g[6].wide.is_none());
+        learn(Sites::default(), &d, &g, |_| true);
+        use_info(&d, &mut g);
+        for g in &g[..6] {
+            let h = hero(Sites::default(), "", &d, g).map(|p| image::image_dimensions(p).unwrap());
+            println!("{}: {:?}, {h:?}", g.title, g.info);
+            assert!(h.is_some() && g.info.as_ref().is_some_and(|i| !i.genres.is_empty() && !i.about.is_empty()));
+        }
+        // Steam's answer to a key that is not one.
+        friends_online(Sites::default(), &"0".repeat(32), Some(76561197960435530), &d, |r| {
+            println!("{r:?}");
+            assert!(matches!(r, friends::Reply::BadKey));
+            true
+        });
     }
 }

@@ -1,0 +1,97 @@
+# Builds and tests RX360 on every change. When a version tag such as v0.7.0 is pushed, it also puts the
+# program and its installer on the Releases page, with the notes of that version from CHANGELOG.md.
+name: Build
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths-ignore: ["download/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Check that the tag is the version in Cargo.toml
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml || { echo "::error::Cargo.toml has another version than the tag $GITHUB_REF_NAME"; exit 1; }
+      - name: Tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq gcc-mingw-w64-x86-64 libasound2-dev libudev-dev msitools wixl
+          rustup target add x86_64-pc-windows-gnu
+      - name: Test
+        run: cargo test --locked
+      - name: Program
+        run: cargo build --locked --release --target x86_64-pc-windows-gnu
+      - name: Installer
+        run: |
+          mkdir dist next
+          cp target/x86_64-pc-windows-gnu/release/rx360.exe dist/
+          installer/build.sh dist/rx360.exe dist/RX360.msi
+          (cd dist && sha256sum rx360.exe RX360.msi > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          # The same as a later version, only to test updating
+          installer/build.sh dist/rx360.exe next/next.msi 99.0.0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: RX360
+          path: dist/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: next
+          path: next/
+          retention-days: 1
+
+  windows:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: RX360
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: next
+          path: next
+      - name: Install, start, change, update and uninstall on Windows
+        shell: pwsh
+        run: installer/check.ps1 -Msi dist/RX360.msi -Next next/next.msi
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build, windows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: RX360
+          path: dist
+      - name: Release
+        run: |
+          # The part of the change log about this version
+          awk -v v="## ${GITHUB_REF_NAME#v}" 'index($0, "## ") == 1 { on = $0 == v || index($0, v " ") == 1; next } on' CHANGELOG.md > notes.md
+          [ -s notes.md ] || echo "See CHANGELOG.md." > notes.md
+          # It is there already if it was made on the website
+          gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --verify-tag --title "RX360 ${GITHUB_REF_NAME#v}" --notes-file notes.md
+          gh release upload "$GITHUB_REF_NAME" --clobber dist/RX360.msi dist/rx360.exe dist/SHA256SUMS.txt

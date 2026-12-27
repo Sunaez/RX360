@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The installer of RX360, built by build.sh. It is for one user, asks for no administrator rights and
+  runs no program: Windows only copies the files below and makes the shortcuts.
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="RX360" Language="1033" Version="$(var.Version)" Manufacturer="RX360 (github.com/Sunaez/RX360)" UpgradeCode="6E0B8C52-3C0F-4E0D-9A63-5D1E7B2F3600">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" Description="RX360 $(var.Version)" Comments="Open source: https://github.com/Sunaez/RX360" />
+    <Media Id="1" Cabinet="rx360.cab" EmbedCab="yes" />
+    <!-- A newer version takes the place of the older one, and shortcuts stay as they were chosen. -->
+    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of RX360 is already installed." />
+
+    <Icon Id="rx360.ico" SourceFile="$(var.Root)/assets/rx360.ico" />
+    <Property Id="ARPPRODUCTICON" Value="rx360.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/Sunaez/RX360" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/Sunaez/RX360/issues" />
+    <Property Id="ARPURLUPDATEINFO" Value="https://github.com/Sunaez/RX360/releases" />
+    <Property Id="ARPCOMMENTS" Value="A launcher in the style of the Xbox 360 dashboard" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="ProgramsDir" Name="Programs">
+          <Directory Id="INSTALLFOLDER" Name="RX360">
+            <Component Id="Program" Guid="0C8D7E3A-5B1E-4C3B-8E55-2A9D36F0A101" Win64="yes">
+              <File Id="rx360.exe" Name="rx360.exe" Source="$(var.Exe)" KeyPath="yes" />
+              <File Id="Notices" Name="THIRD-PARTY.md" Source="$(var.Root)/THIRD-PARTY.md" />
+              <RemoveFolder Id="RemoveInstallFolder" On="uninstall" />
+              <!-- Never written by this installer (see build.sh). RX360 makes this entry when Start With Windows
+                   is turned on, and it is listed here so that it goes when RX360 goes. -->
+              <RegistryValue Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Run" Name="RX360" Type="string" Value="RX360" />
+            </Component>
+          </Directory>
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Component Id="StartMenuShortcut" Guid="0C8D7E3A-5B1E-4C3B-8E55-2A9D36F0A102" Win64="yes">
+          <Shortcut Id="StartMenuLink" Name="RX360" Target="[INSTALLFOLDER]rx360.exe" WorkingDirectory="INSTALLFOLDER" Description="Games and apps in the style of the Xbox 360" Icon="rx360.ico" />
+        </Component>
+      </Directory>
+      <Directory Id="DesktopFolder">
+        <Component Id="DesktopShortcut" Guid="0C8D7E3A-5B1E-4C3B-8E55-2A9D36F0A103" Win64="yes">
+          <Shortcut Id="DesktopLink" Name="RX360" Target="[INSTALLFOLDER]rx360.exe" WorkingDirectory="INSTALLFOLDER" Description="Games and apps in the style of the Xbox 360" Icon="rx360.ico" />
+        </Component>
+      </Directory>
+    </Directory>
+
+    <Feature Id="Main" Title="RX360" Level="1" Absent="disallow">
+      <ComponentRef Id="Program" />
+    </Feature>
+    <Feature Id="StartMenu" Title="Start menu shortcut" Level="1">
+      <ComponentRef Id="StartMenuShortcut" />
+    </Feature>
+    <Feature Id="Desktop" Title="Desktop shortcut" Level="1000">
+      <ComponentRef Id="DesktopShortcut" />
+    </Feature>
+
+    <!-- The boxes show what is chosen: by default, by the version before, or in what is installed. -->
+    <CustomAction Id="TickStartMenu" Property="STARTMENU" Value="1" />
+    <CustomAction Id="TickDesktop" Property="DESKTOP" Value="1" />
+
+    <UIRef Id="Setup" />
+  </Product>
+</Wix>

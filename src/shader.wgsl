@@ -39,6 +39,32 @@ fn box_distance(p: vec2f, r: vec4f, radius: f32) -> f32 {
     return length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0) - radius;
 }
 
+/// How much of a pattern covers this point. `p` is in design units, of which `unit` is the size in pixels.
+fn pattern(which: f32, p: vec2f, middle: vec2f, unit: f32) -> f32 {
+    // How far outside the shape the point is.
+    var d = 0.0;
+    if (which < 1.5) { // dots
+        d = length(fract(p / 26.0) * 26.0 - 13.0) - 2.6;
+    } else if (which < 2.5) { // stripes
+        d = abs(fract((p.x + p.y) / 60.0) * 60.0 - 30.0) * 0.7071 - 10.0;
+    } else if (which < 3.5) { // squares
+        let q = abs(fract(p / 58.0) * 58.0 - 29.0);
+        d = 1.0 - (29.0 - max(q.x, q.y)) * 1.0;
+    } else if (which < 4.5) { // rings
+        d = abs(fract(length(p - middle) / 44.0) * 44.0 - 22.0) - 1.3;
+    } else if (which < 5.5) { // waves
+        d = abs(fract((p.y + sin(p.x / 62.0) * 13.0) / 36.0) * 36.0 - 18.0) - 1.3;
+    } else { // hexagons
+        let s = vec2f(1.0, 1.7320508);
+        let h = p / 46.0;
+        let a = fract(h / s) * s - s * 0.5;
+        let b = fract((h - s * 0.5) / s) * s - s * 0.5;
+        let c = abs(select(b, a, dot(a, a) < dot(b, b)));
+        d = 1.0 - (0.5 - max(c.x, dot(c, s * 0.5))) * 46.0;
+    }
+    return clamp(0.5 - d * unit, 0.0, 1.0);
+}
+
 @fragment fn fs(o: Out) -> @location(0) vec4f {
     let uv = clamp((o.p - o.rect.xy) / o.rect.zw, vec2f(0.0), vec2f(1.0));
     // Sampled before any early exit, as WGSL requires.
@@ -47,7 +73,14 @@ fn box_distance(p: vec2f, r: vec4f, radius: f32) -> f32 {
     let d = o.params.xy;
     var c = mix(o.c0, o.c1, dot(uv, d) / (d.x + d.y));
     var cover = 0.0;
-    if (o.params.w > 4.5) {
+    if (o.params.w > 6.5) {
+        c = mix(o.c0, o.c1, uv.y);
+        let unit = o.params.y;
+        cover = pattern(d.x, o.p / unit, (o.rect.xy + o.rect.zw * vec2f(0.76, 0.82)) / unit, unit);
+    } else if (o.params.w > 5.5) {
+        let out = box_distance(o.p, o.rect, o.params.z);
+        cover = clamp(0.5 - out, 0.0, 1.0) * clamp(0.5 + out + d.x, 0.0, 1.0);
+    } else if (o.params.w > 4.5) {
         cover = smoothstep(0.0, d.x, -box_distance(o.p, o.rect, o.params.z));
     } else if (o.params.w > 1.5) {
         let blur = o.params.z;

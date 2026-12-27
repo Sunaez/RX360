@@ -4,13 +4,16 @@ use crate::{
     anim::Ease,
     brands::brand,
     guide::{Control, MUSIC, OPENING, PAGES, ROWS as GUIDE_ROWS},
+    lang::tr,
     library::Game,
+    looks::{Buttons, Corners, Names, Pattern, Selected},
     osk::Osk,
     pad::Battery,
     picker::{Kind as Art, LIST, Stage},
     screens,
     shelf::Which,
     state::*,
+    t,
 };
 
 pub type Rgba = [f32; 4];
@@ -31,6 +34,10 @@ pub enum Kind {
     Rim,
     /// Like a fill, with an edge that is soft for as far as the first number of `dir`.
     Light,
+    /// Only the outer edge, as thick as the first number of `dir`.
+    Ring,
+    /// One of `Pattern`, by its number in `dir`, from one colour at the top to another at the bottom.
+    Pattern,
 }
 
 /// `path` is a file, `icon:name` or `logo:name` for a built-in one, or `side:size:text` for text turned to read downwards. The size is in design units.
@@ -77,8 +84,30 @@ pub struct Text {
     pub clip: [f64; 4],
 }
 
+/// How everything is written.
+#[derive(Clone, Copy)]
+pub struct Style {
+    /// Compared to the usual size.
+    larger: f64,
+    contrast: bool,
+    buttons: Buttons,
+}
+
+impl Default for Style {
+    fn default() -> Self {
+        Self { larger: 1.0, contrast: false, buttons: Buttons::Xbox }
+    }
+}
+
+fn layers(s: &State) -> [Layer; 3] {
+    let s = &s.settings;
+    let style = Style { larger: s.text_size.clamp(100, 130) as f64 / 100.0, contrast: s.high_contrast, buttons: s.buttons };
+    std::array::from_fn(|_| Layer { style, ..Default::default() })
+}
+
 #[derive(Default)]
 pub struct Layer {
+    pub style: Style,
     pub quads: Vec<Quad>,
     pub texts: Vec<Text>,
     /// How many of the first quads make up the background that glass shows.
@@ -106,6 +135,12 @@ impl Group {
     }
     pub(crate) fn moved(&self, dx: f64, dy: f64) -> Self {
         Self { x: self.x + dx * self.s, y: self.y + dy * self.s, ..*self }
+    }
+    /// Only what is inside this rectangle, too.
+    pub(crate) fn within(&self, r: [f64; 4]) -> Self {
+        let ([x, y, w, h], [a, b, c, d]) = (self.rect(r), self.clip);
+        let (l, t) = (x.max(a), y.max(b));
+        Self { clip: [l, t, ((x + w).min(a + c) - l).max(0.0), ((y + h).min(b + d) - t).max(0.0)], ..*self }
     }
     /// Scale around a point given in the group's own coordinates.
     pub(crate) fn zoomed(&self, s: f64, cx: f64, cy: f64) -> Self {
@@ -151,10 +186,34 @@ impl Layer {
     pub(crate) fn shadow(&mut self, g: &Group, r: [f64; 4], blur: f64, a: f32) {
         self.push(g, r, [0.0, 0.0, 0.0, a], [0.0, 0.0, 0.0, a], [0.0, 1.0], blur, Kind::Shadow, None);
     }
+    /// A frame just inside `r`.
+    pub(crate) fn ring(&mut self, g: &Group, r: [f64; 4], c: Rgba, radius: f64, thick: f64) {
+        self.push(g, r, c, c, [(thick * g.s) as f32, 1.0], radius, Kind::Ring, None);
+    }
+    /// Shades that go from one corner to the other, with round corners.
+    pub(crate) fn slab(&mut self, g: &Group, r: [f64; 4], a: Rgba, b: Rgba, radius: f64) {
+        self.push(g, r, a, b, [1.0, 1.0], radius, Kind::Fill, None);
+    }
+    /// One of the launcher's own texts, in the language that is chosen.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn text(&mut self, g: &Group, s: &str, size: f64, weight: u16, colour: Rgba, x: f64, y: f64, align: Align, width: f64, lines: usize) {
+        if !s.is_empty() && g.a > 0.0 {
+            self.raw(g, &tr(s), size, weight, colour, x, y, align, width, lines);
+        }
+    }
+    /// A name, or a text that is in the right language already.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn raw(&mut self, g: &Group, s: &str, size: f64, weight: u16, mut colour: Rgba, x: f64, y: f64, align: Align, width: f64, lines: usize) {
         if s.is_empty() || g.a <= 0.0 {
             return;
+        }
+        let k = self.style.larger;
+        // Larger letters stay in the middle of the line they are on, and fewer lines fit.
+        let (y, lines) = (y - size * (k - 1.0) * 0.665, ((lines as f64 / k) as usize).max(1));
+        let size = size * k;
+        if self.style.contrast {
+            let v = if colour[0] + colour[1] + colour[2] > 1.5 { 1.0 } else { 0.0 };
+            colour = [v, v, v, if colour[3] >= 0.6 { 1.0 } else { 0.75 }];
         }
         let [x, y, ..] = g.rect([x, y, 0.0, 0.0]);
         self.texts.push(Text { s: s.into(), size, weight, colour: g.fade(colour), x, y, align, width, lines, scale: g.s, clip: g.clip });
@@ -190,13 +249,59 @@ pub(crate) fn item_colours(s: &State, g: &Game, app: bool) -> (Rgba, Rgba) {
     }
 }
 
+/// The colour of tiles and of whatever is selected.
+pub(crate) fn accent(s: &State) -> [u8; 3] {
+    if s.settings.high_contrast { [0, 60, 158] } else { s.settings.accent }
+}
+
+/// The frame around what is selected when everything has to stand out.
+const YELLOW: Rgba = [1.0, 0.85, 0.0, 1.0];
+
+/// Whether shapes have the straight edges that thin lines along them need.
+pub(crate) fn straight(s: &State) -> bool {
+    !glassy(s) && s.settings.corners == Corners::Square && !s.settings.high_contrast
+}
+
+/// How round the corners of tiles are.
+fn roundness(s: &State) -> f64 {
+    if s.settings.high_contrast { 0.0 } else if glassy(s) { ROUND } else { s.settings.corners.radius() }
+}
+
+/// Whether what is selected grows, and whether it has a frame.
+fn stands_out(s: &State) -> (f64, bool) {
+    match s.settings.selected {
+        Selected::Grow => (1.0, s.settings.high_contrast),
+        Selected::Frame => (0.0, true),
+        Selected::Both => (1.0, true),
+    }
+}
+
+/// The frame around something that is selected.
+pub(crate) fn frame(l: &mut Layer, s: &State, g: &Group, [x, y, w, h]: [f64; 4], radius: f64, focus: f64) {
+    if focus > 0.0 && stands_out(s).1 {
+        let (t, c) = if s.settings.high_contrast { (6.0, YELLOW) } else { (4.0, WHITE) };
+        l.ring(&Group { a: g.a * focus, ..*g }, [x - t, y - t, w + 2.0 * t, h + 2.0 * t], c, if radius > 0.0 { radius + t } else { 0.0 }, t);
+    }
+}
+
+/// How much something grows while it is selected.
+pub(crate) fn grown(s: &State, focus: f64) -> f64 {
+    1.0 + 0.07 * focus * stands_out(s).0
+}
+
 fn brand_colours(s: &State, c: [u8; 3]) -> (Rgba, Rgba) {
-    let c = if s.settings.brand_colours { c } else { s.settings.accent };
+    let c = if s.settings.brand_colours { c } else { accent(s) };
     (rgb(c, 22), rgb(c, -26))
 }
 
 /// The tile style the user chose, applied to a pair of colours.
 pub(crate) fn styled(s: &State, (a, b): (Rgba, Rgba)) -> (Rgba, Rgba) {
+    let k = s.settings.opacity.clamp(30, 100) as f32 / 100.0;
+    let (a, b) = solid(s, (a, b));
+    ([a[0], a[1], a[2], a[3] * k], [b[0], b[1], b[2], b[3] * k])
+}
+
+fn solid(s: &State, (a, b): (Rgba, Rgba)) -> (Rgba, Rgba) {
     match s.settings.tile_style {
         TileStyle::Gradient => (a, b),
         TileStyle::Flat => {
@@ -209,7 +314,7 @@ pub(crate) fn styled(s: &State, (a, b): (Rgba, Rgba)) -> (Rgba, Rgba) {
 
 /// The user's picture, or a person on the tile colour.
 pub(crate) fn gamer(l: &mut Layer, s: &State, g: &Group, r: [f64; 4], picture: Option<String>) {
-    l.grad(g, r, rgb(s.settings.accent, 28), rgb(s.settings.accent, -16), [1.0, 1.0]);
+    l.grad(g, r, rgb(accent(s), 28), rgb(accent(s), -16), [1.0, 1.0]);
     let [x, y, k, _] = r;
     match picture {
         Some(p) => l.image(g, r, p),
@@ -218,7 +323,7 @@ pub(crate) fn gamer(l: &mut Layer, s: &State, g: &Group, r: [f64; 4], picture: O
 }
 
 pub(crate) fn glassy(s: &State) -> bool {
-    s.settings.tile_style == TileStyle::Glass
+    s.settings.tile_style == TileStyle::Glass && !s.settings.high_contrast
 }
 
 /// Pieces of glass stand a little apart, so that each has a rim of its own.
@@ -227,18 +332,25 @@ const ROUND: f64 = 20.0;
 
 /// A tile without anything on it.
 fn slab(l: &mut Layer, s: &State, g: &Group, r: [f64; 4], colours: (Rgba, Rgba), focus: f64) {
+    if s.settings.high_contrast {
+        l.fill(g, r, [0.0, 0.0, 0.0, 1.0]);
+        return l.ring(g, r, WHITE, 0.0, 2.0);
+    }
     let (a, b) = styled(s, colours);
-    if glassy(s) { l.glass(g, r, a, b, ROUND, focus) } else { l.grad(g, r, a, b, [1.0, 1.0]) }
+    if glassy(s) { l.glass(g, r, a, b, ROUND, focus) } else { l.slab(g, r, a, b, roundness(s)) }
 }
 
 /// The background of a button or a row in a list, in the tile style the user chose.
 pub(crate) fn panel(l: &mut Layer, s: &State, g: &Group, r: [f64; 4], on: bool, dark: f32) {
-    let c = rgb(s.settings.accent, 0);
-    if glassy(s) {
+    let c = rgb(accent(s), 0);
+    if s.settings.high_contrast {
+        l.fill(g, r, if on { c } else { [0.0, 0.0, 0.0, 1.0] });
+        l.ring(g, r, if on { YELLOW } else { WHITE }, 0.0, if on { 4.0 } else { 1.5 });
+    } else if glassy(s) {
         let c = if on { [c[0], c[1], c[2], 0.62] } else { [0.0, 0.0, 0.0, dark * 0.62] };
         l.glass(g, r, c, c, (r[3] / 2.0).min(14.0), if on { 1.0 } else { 0.0 });
     } else {
-        l.fill(g, r, if on { c } else { [0.0, 0.0, 0.0, dark] });
+        l.round(g, r, if on { c } else { [0.0, 0.0, 0.0, dark] }, (r[3] / 2.0).min(roundness(s) * 0.7));
     }
 }
 
@@ -266,27 +378,53 @@ pub(crate) fn tile(l: &mut Layer, s: &State, pics: Pictures, t: &Tile, g: &Group
     if !s.shown(t) {
         return;
     }
-    let glass = glassy(s);
+    let apart = s.settings.gap.min(8) as f64 + if glassy(s) { APART } else { 0.0 };
     let [x, y, w, h] = t.rect;
-    let r = if glass { [x + APART, y + APART, w - 2.0 * APART, h - 2.0 * APART] } else { t.rect };
+    let r = [x + apart, y + apart, w - 2.0 * apart, h - 2.0 * apart];
     let [x, y, w, h] = r;
-    let z = 1.0 + 0.07 * focus;
-    let g = &g.zoomed(z, x + w / 2.0, y + h / 2.0);
+    let g = &g.zoomed(grown(s, focus), x + w / 2.0, y + h / 2.0);
+    tile_face(l, s, pics, t, g, r, focus);
+    let target = match (s.swapped(t), s.tile_item(t), &t.action) {
+        (Some(w), ..) => Some(w.target.as_str()),
+        (_, Some(r), _) => Some(s.item(r).target.as_str()),
+        (_, _, TileAction::Youtube) => Some(YOUTUBE),
+        _ => None,
+    };
+    if target.is_some_and(|t| s.open_as(t).is_some()) {
+        running(l, g, x + 9.0, y + 9.0);
+    }
+    frame(l, s, g, r, roundness(s), focus);
+}
+
+/// Says that something is open.
+pub(crate) fn running(l: &mut Layer, g: &Group, x: f64, y: f64) {
+    let word = tr("Running");
+    let w = 30.0 + word.chars().count() as f64 * 7.4 * l.style.larger;
+    l.round(g, [x, y, w, 22.0], [0.0, 0.0, 0.0, 0.72], 11.0);
+    l.round(g, [x + 8.0, y + 7.0, 8.0, 8.0], [0.45, 0.86, 0.32, 1.0], 4.0);
+    l.raw(g, &word, 13.0, 600, WHITE, x + 21.0, y + 2.0, Align::Left, w - 20.0, 1);
+}
+
+fn tile_face(l: &mut Layer, s: &State, pics: Pictures, t: &Tile, g: &Group, r: [f64; 4], focus: f64) {
+    let [x, y, w, h] = r;
+    let glass = glassy(s);
+    let radius = roundness(s);
     if glass {
         l.shadow(g, [x + 1.0, y + 5.0, w - 2.0, h], 14.0, 0.20 + 0.22 * focus as f32);
-    } else if focus > 0.0 {
+    } else if focus > 0.0 && stands_out(s).0 > 0.0 {
         l.shadow(g, [x + 6.0, y + 6.0, w, h], 18.0, 0.42 * focus as f32);
     }
-    let accent = || (rgb(s.settings.accent, 28), rgb(s.settings.accent, -16));
+    let own = || (rgb(accent(s), 28), rgb(accent(s), -16));
     if let TileAction::Friend(n) = t.action {
         let f = &s.friends.online[n];
-        slab(l, s, g, r, accent(), focus);
+        slab(l, s, g, r, own(), focus);
         let k = h - 24.0;
         l.fill(g, [x + 12.0, y + 12.0, k, k], [0.0, 0.0, 0.0, 0.25]);
         l.image(g, [x + 12.0, y + 12.0, k, k], f.avatar.as_ref().map_or("icon:person".into(), |p| file(p)));
         let (tx, tw) = (x + k + 26.0, w - k - 38.0);
-        l.text(g, &f.name, 20.0, 600, WHITE, tx, y + 22.0, Align::Left, tw, 1);
-        l.text(g, f.game.as_deref().unwrap_or(f.status), 16.0, 400, grey(1.0, 0.85), tx, y + 50.0, Align::Left, tw, 2);
+        l.raw(g, &f.name, 20.0, 600, WHITE, tx, y + 22.0, Align::Left, tw, 1);
+        let doing = f.game.clone().unwrap_or_else(|| tr(f.status).into_owned());
+        l.raw(g, &doing, 16.0, 400, grey(1.0, 0.85), tx, y + 50.0, Align::Left, tw, 2);
         return;
     }
 
@@ -310,28 +448,42 @@ pub(crate) fn tile(l: &mut Layer, s: &State, pics: Pictures, t: &Tile, g: &Group
         (Some((r, i)), _) if recent || swap.is_some() => item_colours(s, i, r.app),
         (None, Some(_)) => (rgb([66, 74, 82], 0), rgb([38, 43, 48], 0)),
         (None, None) if recent => (grey(0.36, 1.0), grey(0.24, 1.0)),
-        _ => t.logo.as_deref().and_then(brand).map_or_else(accent, |b| brand_colours(s, b.colour)),
+        _ => t.logo.as_deref().and_then(brand).map_or_else(own, |b| brand_colours(s, b.colour)),
     };
     slab(l, s, g, r, colours, focus);
     let label = match (swap, item) {
-        (Some(w), i) => i.map_or(w.label.as_str(), |i| i.1.title.as_str()),
-        (None, Some((_, i))) if recent && t.label.is_empty() => i.title.as_str(),
-        _ => &t.label,
+        (Some(w), i) => i.map_or(w.label.as_str(), |i| i.1.title.as_str()).into(),
+        (None, Some((_, i))) if recent && t.label.is_empty() => i.title.as_str().into(),
+        _ if t.label.is_empty() => "".into(),
+        _ => tr(&t.label),
     };
+    let label: &str = &label;
+    // The name may only be there while the tile is selected, or not at all.
+    let named = match s.settings.names {
+        Names::Always => 1.0,
+        Names::Selected => focus,
+        Names::Never => 0.0,
+    };
+    let n = &Group { a: g.a * named, ..*g };
     if let Some(p) = picture {
         if glass {
             l.photo(g, r, p, ROUND);
-            if !label.is_empty() {
-                l.round(g, [x + 7.0, y + h - 37.0, w - 14.0, 30.0], [0.0, 0.0, 0.0, 0.58], 15.0);
-                l.rim(g, [x + 7.0, y + h - 37.0, w - 14.0, 30.0], 15.0, 0.0);
-                l.text(g, label, 17.0, 400, WHITE, x + 21.0, y + h - 34.0, Align::Left, w - 42.0, 1);
+            if !label.is_empty() && named > 0.0 {
+                l.round(n, [x + 7.0, y + h - 37.0, w - 14.0, 30.0], [0.0, 0.0, 0.0, 0.58], 15.0);
+                l.rim(n, [x + 7.0, y + h - 37.0, w - 14.0, 30.0], 15.0, 0.0);
+                l.raw(n, label, 17.0, 400, WHITE, x + 21.0, y + h - 34.0, Align::Left, w - 42.0, 1);
             }
             return l.rim(g, r, ROUND, focus);
         }
-        l.image(g, r, p);
-        if !label.is_empty() {
-            l.fill(g, [x, y + h - 30.0, w, 30.0], [0.0, 0.0, 0.0, 0.79]);
-            l.text(g, label, 17.0, 400, WHITE, x + 8.0, y + h - 27.0, Align::Left, w - 16.0, 1);
+        l.photo(g, r, p, radius);
+        if !label.is_empty() && named > 0.0 {
+            let strip = [x, y + h - 30.0, w, 30.0];
+            // The same round corners as the tile, but only at the bottom.
+            l.round(&n.within(strip), [x, y + h - 30.0 - radius, w, 30.0 + radius], [0.0, 0.0, 0.0, if s.settings.high_contrast { 1.0 } else { 0.79 }], radius);
+            l.raw(n, label, 17.0, 400, WHITE, x + 8.0 + radius / 3.0, y + h - 27.0, Align::Left, w - 16.0 - radius / 1.5, 1);
+        }
+        if s.settings.high_contrast {
+            l.ring(g, r, WHITE, 0.0, 2.0);
         }
         return;
     }
@@ -346,7 +498,7 @@ pub(crate) fn tile(l: &mut Layer, s: &State, pics: Pictures, t: &Tile, g: &Group
     if let Some(v) = s.tile_value(&t.action) {
         l.text(g, v, 14.0, 600, grey(1.0, 0.85), x + 13.0, y + 9.0, Align::Right, w - 26.0, 1);
     }
-    l.text(g, label, 18.0, 400, WHITE, x + 13.0, y + h - 35.0, Align::Left, w - 22.0, 1);
+    l.raw(n, label, 18.0, 400, WHITE, x + 13.0, y + h - 35.0, Align::Left, w - 22.0, 1);
 }
 
 fn tab(l: &mut Layer, top: &mut Layer, s: &State, pics: Pictures, i: usize, g: &Group, now: f64) {
@@ -370,11 +522,56 @@ fn tab(l: &mut Layer, top: &mut Layer, s: &State, pics: Pictures, i: usize, g: &
     }
 }
 
+/// About how wide a letter is, compared to the size of the text.
+fn wide(c: char) -> f64 {
+    match c {
+        ' ' | 'i' | 'j' | 'l' | 'I' | '.' | ',' | '\'' => 0.27,
+        'f' | 'r' | 't' => 0.38,
+        'm' | 'w' | 'M' | 'W' => 0.90,
+        c if c.is_uppercase() => 0.64,
+        _ => 0.56,
+    }
+}
+
 pub(crate) fn button(l: &mut Layer, g: &Group, x: f64, name: &str, colour: Rgba, label: &str) -> f64 {
-    l.round(g, [x, 675.0, 18.0, 18.0], colour, 9.0);
-    l.text(g, name, 12.0, 600, WHITE, x, 676.0, Align::Centre, 18.0, 1);
-    l.text(g, label, 15.0, 400, WHITE, x + 24.0, 674.0, Align::Left, 200.0, 1);
-    x + 24.0 + label.len() as f64 * 8.0 + 22.0
+    let spot = [x, 675.0, 18.0, 18.0];
+    let write = |l: &mut Layer, name: &str, c: Rgba| {
+        l.round(g, spot, c, 9.0);
+        // The size of the circle does not change.
+        let [tx, ty, ..] = g.rect([x, 676.0, 0.0, 0.0]);
+        let size = if name.len() > 1 { 9.0 } else { 12.0 };
+        l.texts.push(Text { s: name.into(), size, weight: 600, colour: g.fade(WHITE), x: tx, y: ty + (12.0 - size) * 0.665 * g.s, align: Align::Centre, width: 18.0, lines: 1, scale: g.s, clip: g.clip });
+    };
+    // What the button in the same place is called on other controllers.
+    match (l.style.buttons, name) {
+        (Buttons::Playstation, "A" | "B" | "X" | "Y") => {
+            let (icon, c) = match name {
+                "A" => ("cross", [0.55, 0.70, 0.95, 1.0]),
+                "B" => ("circle", [0.96, 0.45, 0.45, 1.0]),
+                "X" => ("square", [0.90, 0.58, 0.82, 1.0]),
+                _ => ("triangle", [0.36, 0.83, 0.70, 1.0]),
+            };
+            l.round(g, spot, [0.10, 0.11, 0.13, 1.0], 9.0);
+            l.tinted(g, [x + 2.0, 677.0, 14.0, 14.0], format!("icon:{icon}"), c);
+        }
+        (Buttons::Playstation, "RT") => write(l, "R2", grey(0.35, 1.0)),
+        (Buttons::Nintendo, _) => {
+            let name = match name {
+                "A" => "B",
+                "B" => "A",
+                "X" => "Y",
+                "Y" => "X",
+                "RT" => "ZR",
+                n => n,
+            };
+            write(l, name, grey(0.32, 1.0));
+        }
+        _ => write(l, name, colour),
+    }
+    let label = tr(label);
+    let w = label.chars().map(wide).sum::<f64>() * 15.0 * l.style.larger;
+    l.raw(g, &label, 15.0, 400, WHITE, x + 24.0, 674.0, Align::Left, w + 40.0, 1);
+    x + 24.0 + w + 22.0
 }
 
 pub(crate) const A: Rgba = [0.42, 0.70, 0.27, 1.0];
@@ -402,7 +599,7 @@ fn picker(l: &mut Layer, top: &mut Layer, s: &State, g: &Group, now: f64) {
     l.round(g, [520.0, 48.0, 680.0, 48.0], [0.0, 0.0, 0.0, 0.55], 4.0);
     l.image(g, [532.0, 60.0, 24.0, 24.0], "icon:search".into());
     let caret = if s.typing() { "|" } else { "" };
-    l.text(g, &format!("{}{caret}", p.query), 20.0, 400, WHITE, 568.0, 58.0, Align::Left, 620.0, 1);
+    l.raw(g, &format!("{}{caret}", p.query), 20.0, 400, WHITE, 568.0, 58.0, Align::Left, 620.0, 1);
 
     let line = |l: &mut Layer, n: usize, t: &str| l.text(g, t, 22.0, if n == 0 { 400 } else { 300 }, WHITE, PICK_X, 220.0 + n as f64 * 40.0, Align::Left, 1110.0, 1);
     let mut a = None;
@@ -426,15 +623,15 @@ fn picker(l: &mut Layer, top: &mut Layer, s: &State, g: &Group, now: f64) {
             for (i, it) in m.iter().enumerate().skip(up as usize).take(LIST + 1) {
                 let y = PICK_Y + (i as f64 - up) * PICK_ROW;
                 if i == p.sel {
-                    l.fill(&clip, [PICK_X, y, 1118.0, PICK_ROW - 4.0], rgb(s.settings.accent, 0));
+                    l.fill(&clip, [PICK_X, y, 1118.0, PICK_ROW - 4.0], rgb(accent(s), 0));
                 }
-                l.text(&clip, &it.name, 21.0, 400, WHITE, PICK_X + 16.0, y + 9.0, Align::Left, 1080.0, 1);
+                l.raw(&clip, &it.name, 21.0, 400, WHITE, PICK_X + 16.0, y + 9.0, Align::Left, 1080.0, 1);
             }
         }
         Stage::Pictures(m, v) => {
             a = Some("Use this");
-            l.text(g, &m.name, 19.0, 300, WHITE, PICK_X, 126.0, Align::Left, 800.0, 1);
-            l.text(g, &format!("{} of {}", p.sel + 1, v.len()), 19.0, 300, WHITE, 899.0, 126.0, Align::Right, 300.0, 1);
+            l.raw(g, &m.name, 19.0, 300, WHITE, PICK_X, 126.0, Align::Left, 800.0, 1);
+            l.raw(g, &t!("{} of {}", p.sel + 1, v.len()), 19.0, 300, WHITE, 899.0, 126.0, Align::Right, 300.0, 1);
             let (cols, rows, w, h) = p.kind.grid();
             let up = p.scroll.at(now);
             // Room above for the frame around the choice.
@@ -445,7 +642,7 @@ fn picker(l: &mut Layer, top: &mut Layer, s: &State, g: &Group, now: f64) {
                 let l = if i == p.sel {
                     top.shadow(&clip, [r[0] + 4.0, r[1] + 4.0, w, h], 16.0, 0.5);
                     top.fill(&clip, [r[0] - 6.0, r[1] - 6.0, w + 12.0, h + 12.0], WHITE);
-                    top.fill(&clip, [r[0] - 3.0, r[1] - 3.0, w + 6.0, h + 6.0], rgb(s.settings.accent, 0));
+                    top.fill(&clip, [r[0] - 3.0, r[1] - 3.0, w + 6.0, h + 6.0], rgb(accent(s), 0));
                     &mut *top
                 } else {
                     &mut *l
@@ -476,11 +673,11 @@ pub fn upcoming(s: &State, pics: Pictures) -> Vec<[Layer; 3]> {
     let g = Group { x: 0.0, y: CONTENT_Y, s: 1.0, a: 1.0, clip: HUGE };
     (0..s.layout.tabs.len())
         .map(|i| {
-            let mut l = Layer::default();
+            let [mut l, a, b] = layers(s);
             for t in &s.layout.tabs[i].tiles {
                 tile(&mut l, s, pics, t, &g, 0.0);
             }
-            [l, Layer::default(), Layer::default()]
+            [l, a, b]
         })
         .chain([next_screens(s)])
         .collect()
@@ -488,18 +685,18 @@ pub fn upcoming(s: &State, pics: Pictures) -> Vec<[Layer; 3]> {
 
 fn next_screens(s: &State) -> [Layer; 3] {
     let g = Group { x: 0.0, y: 0.0, s: 1.0, a: 1.0, clip: HUGE };
-    let (mut l, mut top, mut over) = (Layer::default(), Layer::default(), Layer::default());
+    let [mut l, mut top, mut over] = layers(s);
     screens::shelf(&mut l, &mut top, s, &s.a_shelf(Which::Games, 0.0), &g, 0.0);
     for (i, r) in s.rows_everywhere().iter().enumerate() {
-        over.text(&g, &r.label, 20.0, 600, WHITE, 438.0, 211.0 + (i % 7) as f64 * GUIDE_ROW, Align::Left, 270.0, 1);
-        over.text(&g, &r.value, 20.0, 400, WHITE, 745.0, 211.0, Align::Right, 160.0, 1);
+        over.raw(&g, &r.label, 20.0, 600, WHITE, 438.0, 211.0 + (i % 7) as f64 * GUIDE_ROW, Align::Left, 270.0, 1);
+        over.raw(&g, &r.value, 20.0, 400, WHITE, 745.0, 211.0, Align::Right, 160.0, 1);
         over.soon.push(ImageRef { path: r.icon.clone(), w: 22, h: 22 });
     }
-    over.text(&g, "Guide 0123456789: APM%", 21.0, 600, WHITE, 790.0, 164.0, Align::Left, 400.0, 1);
-    over.text(&g, "Guide", 23.0, 300, WHITE, 354.0, 163.0, Align::Left, 220.0, 1);
+    over.raw(&g, "Guide 0123456789: APM%", 21.0, 600, WHITE, 790.0, 164.0, Align::Left, 400.0, 1);
+    over.text(&g, "Guide", 23.0, 300, WHITE, 354.0, 163.0, Align::Left, 110.0, 1);
     for p in 0..PAGES {
-        over.text(&g, s.guide_title(p), 23.0, 600, WHITE, 354.0, 163.0, Align::Left, 220.0, 1);
-        over.soon.push(ImageRef { path: format!("side:20:{}", s.guide_title(p)), w: GUIDE_SIDE as u32, h: GUIDE_H as u32 });
+        over.text(&g, s.guide_title(p), 23.0, 600, WHITE, 378.0, 163.0, Align::Left, 222.0, 1);
+        over.soon.push(ImageRef { path: side(s, p), w: GUIDE_SIDE as u32, h: GUIDE_H as u32 });
     }
     for i in ["previous", "next", "pause", "resume", "minus", "plus", "mute", "sound"] {
         over.soon.push(ImageRef { path: format!("icon:{i}"), w: 20, h: 20 });
@@ -507,11 +704,25 @@ fn next_screens(s: &State) -> [Layer; 3] {
     [l, top, over]
 }
 
+/// The picture with the name of a section of the Guide on its side.
+fn side(s: &State, page: usize) -> String {
+    format!("side:{}:{}", s.settings.text_size as usize / 5, tr(s.guide_title(page)))
+}
+
 /// Three layers: dashboard, raised tiles, then messages on top.
 pub fn build(s: &State, pics: Pictures, now: f64) -> [Layer; 3] {
-    let mut out = [Layer::default(), Layer::default(), Layer::default()];
+    let mut out = layers(s);
     let [base, top, over] = &mut out;
     let full = Group { x: 0.0, y: 0.0, s: 1.0, a: 1.0, clip: HUGE };
+    // Behind the launch screen nothing has to be drawn. The game needs the graphics card now.
+    if s.live.starting.as_ref().is_some_and(|x| x.leaving.is_none() && now >= x.opened + crate::play::STARTING_IN) {
+        screens::starting(base, s, pics, now);
+        if s.guide.as_ref().is_some_and(|g| !g.over_game) {
+            guide(over, s, pics("gamer"), now);
+        }
+        toast(over, s, now);
+        return out;
+    }
 
     // The background reaches past the 16:9 area to fill any window shape.
     let behind = s.backdrop(pics("background"));
@@ -526,6 +737,10 @@ pub fn build(s: &State, pics: Pictures, now: f64) -> [Layer; 3] {
         base.fill(&full, s.window, [0.0, 0.0, 0.0, s.settings.background_dim as f32 / 100.0]);
     } else if glassy(s) {
         lights(base, s, &full, b);
+    }
+    if s.settings.pattern != Pattern::None && !s.settings.high_contrast {
+        let which = Pattern::ALL.iter().position(|p| *p == s.settings.pattern).unwrap_or(0) as f32;
+        base.push(&full, s.window, grey(1.0, 0.05), grey(1.0, 0.13), [which, 1.0], 0.0, Kind::Pattern, None);
     }
     base.backdrop = base.quads.len();
 
@@ -547,12 +762,14 @@ pub fn build(s: &State, pics: Pictures, now: f64) -> [Layer; 3] {
                 base.fill(&hold, [x - 14.0, 146.0, w + 28.0, 3.0], WHITE);
             }
             base.text(g, &t.title, 27.0, 300, grey(1.0, alpha), x - 40.0, 110.0, Align::Centre, w + 80.0, 1);
+            if s.settings.high_contrast && i == s.tab {
+                base.fill(g, [x - 14.0, 146.0, w + 28.0, 4.0], YELLOW);
+            }
         }
-        base.text(g, &s.gamertag(), 19.0, 400, grey(1.0, 0.94), 784.0, 48.0, Align::Right, 360.0, 1);
+        base.raw(g, &s.gamertag(), 19.0, 400, grey(1.0, 0.94), 784.0, 48.0, Align::Right, 360.0, 1);
         gamer(base, s, g, [1153.0, 46.0, 31.0, 31.0], pics("gamer"));
-        if s.settings.show_clock {
-            base.text(g, &s.clock, 19.0, 400, grey(1.0, 0.8), 224.0, 48.0, Align::Left, 200.0, 1);
-        }
+        let time = [if s.settings.show_clock { s.clock.as_str() } else { "" }, s.date.as_str()];
+        base.raw(g, time.join("   ").trim(), 19.0, 400, grey(1.0, 0.8), 224.0, 48.0, Align::Left, 540.0, 1);
 
         let content = g.moved(0.0, CONTENT_Y);
         // At most two tabs can be in view, whichever way the slide is going.
@@ -610,13 +827,14 @@ pub fn build(s: &State, pics: Pictures, now: f64) -> [Layer; 3] {
     if s.question.is_some() {
         screens::question(over, s, now);
     }
+    screens::starting(over, s, pics, now);
     if s.guide.as_ref().is_some_and(|g| !g.over_game) {
         guide(over, s, pics("gamer"), now);
     }
     toast(over, s, now);
     if let Some(m) = &s.meter {
         over.fill(&full, [8.0, 8.0, 620.0, 26.0], [0.0, 0.0, 0.0, 0.75]);
-        over.text(&full, m, 14.0, 400, WHITE, 16.0, 11.0, Align::Left, 604.0, 1);
+        over.raw(&full, m, 14.0, 400, WHITE, 16.0, 11.0, Align::Left, 604.0, 1);
     }
     out
 }
@@ -624,7 +842,7 @@ pub fn build(s: &State, pics: Pictures, now: f64) -> [Layer; 3] {
 /// Large soft lights over a plain background. Glass needs something to bend.
 fn lights(l: &mut Layer, s: &State, g: &Group, c: Rgba) {
     let towards = |to: Rgba, k: f32, a: f32| [c[0] + (to[0] - c[0]) * k, c[1] + (to[1] - c[1]) * k, c[2] + (to[2] - c[2]) * k, a];
-    let accent = rgb(s.settings.accent, 40);
+    let accent = rgb(accent(s), 40);
     // Middle, radius, how soft the edge is, and the colour.
     for (x, y, r, soft, c) in [
         (190.0, 600.0, 330.0, 150.0, towards(accent, 0.85, 0.55)),
@@ -641,7 +859,7 @@ fn lights(l: &mut Layer, s: &State, g: &Group, c: Rgba) {
 
 /// The Guide alone, for its own see-through window over a game.
 pub fn build_overlay(s: &State, pics: Pictures, now: f64) -> [Layer; 3] {
-    let mut out = [Layer::default(), Layer::default(), Layer::default()];
+    let mut out = layers(s);
     guide(&mut out[0], s, pics("gamer"), now);
     toast(&mut out[2], s, now);
     out
@@ -663,7 +881,7 @@ fn keyboard(l: &mut Layer, s: &State, o: &Osk, now: f64) {
         let lit = on == Some((r, c));
         let held = matches!(k, crate::osk::Key::Caps if o.caps) || matches!(k, crate::osk::Key::Symbols if o.symbols);
         if lit || held {
-            l.fill(g, [x, y, w, h], if lit { rgb(s.settings.accent, 0) } else { hex(0xBBC6CC) });
+            l.fill(g, [x, y, w, h], if lit { rgb(accent(s), 0) } else { hex(0xBBC6CC) });
         }
         l.fill(g, [x + w - 1.0, y, 1.0, h], hex(0xBBC3C6));
         l.fill(g, [x, y + h - 1.0, w, 1.0], hex(0xBBC3C6));
@@ -713,60 +931,122 @@ fn minutes(t: f64) -> String {
     if t >= 3600 { format!("{}:{:02}:{:02}", t / 3600, t / 60 % 60, t % 60) } else { format!("{}:{:02}", t / 60, t % 60) }
 }
 
+/// The colours of the Guide.
+struct Shades {
+    page: Rgba,
+    line: Rgba,
+    ink: Rgba,
+    soft: Rgba,
+    /// The empty part of a bar, and a button.
+    bar: Rgba,
+    knob: Rgba,
+    held: Rgba,
+    /// The strips, and what is written on them: just before the open one, just after it, and the others.
+    strips: [(Rgba, Rgba); 3],
+    edge: Rgba,
+}
+
+fn shades(s: &State) -> Shades {
+    let two = |a, b| (hex(a), hex(b));
+    if s.settings.high_contrast {
+        let (black, white) = (hex(0), WHITE);
+        return Shades { page: black, line: grey(1.0, 0.6), ink: white, soft: white, bar: grey(0.45, 1.0), knob: grey(0.25, 1.0), held: grey(0.5, 1.0), strips: [(black, white); 3], edge: white };
+    }
+    if s.settings.dark_guide {
+        return Shades {
+            page: hex(0x1E2326),
+            line: hex(0x353C40),
+            ink: hex(0xE9EDEE),
+            soft: hex(0xA3AEB3),
+            bar: hex(0x495257),
+            knob: hex(0x3A4247),
+            held: hex(0x6A757B),
+            strips: [two(0x2C3337, 0xDDE2E4), two(0x0F1214, 0xDDE2E4), two(0x23292C, 0xA3AEB3)],
+            edge: hex(0x3A4247),
+        };
+    }
+    Shades {
+        page: hex(0xE5EAEB),
+        line: hex(0xC0C8CA),
+        ink: hex(0x333638),
+        soft: hex(0x6A7378),
+        bar: hex(0xB3BEC4),
+        knob: hex(0xCBD3D7),
+        held: hex(0x8A9499),
+        strips: [two(0xE8EEEE, 0x3C4144), two(0x47545D, 0xDDE2E4), two(0xBBC6CC, 0x4A555D)],
+        edge: hex(0xA9B3B8),
+    }
+}
+
+/// A few rows of the Guide, to show what it looks like.
+pub(crate) fn sample(l: &mut Layer, s: &State, g: &Group, [x, y, w, _]: [f64; 4]) {
+    let c = shades(s);
+    let names = ["Home", "My Pins", "My Games", "My Apps", "Friends", "Settings"];
+    l.shadow(g, [x + 6.0, y + 6.0, w, names.len() as f64 * GUIDE_ROW], 18.0, 0.4);
+    for (i, n) in names.iter().enumerate() {
+        let (y, on) = (y + i as f64 * GUIDE_ROW, i == 1);
+        l.fill(g, [x, y, w, GUIDE_ROW], if on { rgb(accent(s), 0) } else { c.page });
+        l.fill(g, [x, y + GUIDE_ROW - 1.0, w, 1.0], c.line);
+        l.text(g, n, 20.0, 600, if on { WHITE } else { c.ink }, x + 18.0, y + 7.0, Align::Left, w - 36.0, 1);
+    }
+}
+
 fn player(l: &mut Layer, s: &State, g: &Group, at: Control, now: f64) {
     let (x, w) = guide_column(MUSIC, MUSIC);
-    let (ink, soft) = (hex(0x333638), hex(0x6A7378));
+    let c = shades(s);
+    let (ink, soft) = (c.ink, c.soft);
     let p = &s.player;
     let art = [x + w / 2.0 - 52.0, GUIDE_Y + 10.0, 104.0, 104.0];
     l.shadow(g, [art[0] + 3.0, art[1] + 3.0, art[2], art[3]], 10.0, 0.35);
-    l.grad(g, art, rgb(s.settings.accent, 28), rgb(s.settings.accent, -16), [1.0, 1.0]);
+    l.grad(g, art, rgb(accent(s), 28), rgb(accent(s), -16), [1.0, 1.0]);
     match p.song.as_ref().and_then(|s| s.cover.as_ref()) {
         Some(c) => l.image(g, art, file(c)),
         None => l.image(g, [art[0] + 30.0, art[1] + 30.0, 44.0, 44.0], "icon:note".into()),
     }
+    let nothing = tr("Nothing is playing");
     let (title, by) = match &p.song {
         Some(s) => (s.title.as_str(), [s.artist.as_str(), s.app.as_str()].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("  |  ")),
-        None => ("Nothing is playing", "Start some music, and it shows up here".into()),
+        None => (&*nothing, tr("Start some music, and it shows up here").into_owned()),
     };
-    l.text(g, title, 20.0, 600, ink, x + 20.0, GUIDE_Y + 118.0, Align::Centre, w - 40.0, 1);
-    l.text(g, &by, 15.0, 400, soft, x + 20.0, GUIDE_Y + 143.0, Align::Centre, w - 40.0, 1);
+    l.raw(g, title, 20.0, 600, ink, x + 20.0, GUIDE_Y + 118.0, Align::Centre, w - 40.0, 1);
+    l.raw(g, &by, 15.0, 400, soft, x + 20.0, GUIDE_Y + 143.0, Align::Centre, w - 40.0, 1);
 
     // How far the song is.
     let (t, len) = (p.position(now), p.song.as_ref().map_or(0.0, |s| s.length));
     let bar = [x + 112.0, 381.0, 266.0, 7.0];
-    l.round(g, bar, hex(0xB3BEC4), 3.5);
+    l.round(g, bar, c.bar, 3.5);
     if len > 0.0 {
-        l.round(g, [bar[0], bar[1], (bar[2] * t / len).max(7.0), bar[3]], rgb(s.settings.accent, 0), 3.5);
+        l.round(g, [bar[0], bar[1], (bar[2] * t / len).max(7.0), bar[3]], rgb(accent(s), 0), 3.5);
     }
     if p.song.is_some() {
-        l.text(g, &minutes(t), 14.0, 600, soft, x + 58.0, 374.0, Align::Right, 46.0, 1);
-        l.text(g, &if len > 0.0 { minutes(len) } else { "--:--".into() }, 14.0, 600, soft, x + 386.0, 374.0, Align::Left, 46.0, 1);
+        l.raw(g, &minutes(t), 14.0, 600, soft, x + 58.0, 374.0, Align::Right, 46.0, 1);
+        l.raw(g, &if len > 0.0 { minutes(len) } else { "--:--".into() }, 14.0, 600, soft, x + 386.0, 374.0, Align::Left, 46.0, 1);
     }
 
-    l.fill(g, [x + 16.0, 453.0, w - 32.0, 1.0], hex(0xC0C8CA));
+    l.fill(g, [x + 16.0, 453.0, w - 32.0, 1.0], c.line);
     let (level, muted) = p.volume.unwrap_or((0.0, false));
     let bar = [x + 64.0, 480.0, 298.0, 7.0];
-    l.round(g, bar, hex(0xB3BEC4), 3.5);
+    l.round(g, bar, c.bar, 3.5);
     if level > 0.0 {
-        l.round(g, [bar[0], bar[1], (bar[2] * level as f64).max(7.0), bar[3]], if muted { hex(0x8A9499) } else { rgb(s.settings.accent, 0) }, 3.5);
+        l.round(g, [bar[0], bar[1], (bar[2] * level as f64).max(7.0), bar[3]], if muted { c.held } else { rgb(accent(s), 0) }, 3.5);
     }
     if p.volume.is_some() {
-        let text = if muted { "Muted".into() } else { format!("Volume {:.0}%", level * 100.0) };
-        l.text(g, &text, 14.0, 600, soft, bar[0], 458.0, Align::Centre, bar[2], 1);
+        let text = if muted { t!("Muted") } else { t!("Volume {}%", (level * 100.0).round()) };
+        l.raw(g, &text, 14.0, 600, soft, bar[0], 458.0, Align::Centre, bar[2], 1);
     }
 
     let playing = p.song.as_ref().is_some_and(|s| s.playing);
-    for c in CONTROLS {
-        let r = control_rect(c);
-        let (on, held) = (c == at, c == Control::Mute && muted);
+    for b in CONTROLS {
+        let r = control_rect(b);
+        let (on, held) = (b == at, b == Control::Mute && muted);
         let k = r[2];
         let back = match (on, held) {
-            (true, _) => rgb(s.settings.accent, 0),
-            (_, true) => hex(0x8A9499),
-            _ => hex(0xCBD3D7),
+            (true, _) => rgb(accent(s), 0),
+            (_, true) => c.held,
+            _ => c.knob,
         };
         l.round(g, r, back, k / 2.0);
-        let icon = match c {
+        let icon = match b {
             Control::Previous => "previous",
             Control::Next => "next",
             Control::Play if playing => "pause",
@@ -798,10 +1078,11 @@ fn guide(l: &mut Layer, s: &State, picture: Option<String>, now: f64) {
     let g = &full.zoomed(0.72 + 0.28 * Ease::CubicOut.at(t / OPENING), 640.0, 360.0).moved(0.0, -10.0 * Ease::CubicIn.at(gone / 0.190));
 
     let light = hex(0xE8EAEB);
-    l.text(g, "Guide", 23.0, 300, light, 305.0, 163.0, Align::Left, 70.0, 1);
-    l.text(g, if gd.friends { "Friends" } else { s.guide_title(gd.page) }, 23.0, 600, light, 378.0, 163.0, Align::Left, 220.0, 1);
+    l.text(g, "Guide", 23.0, 300, light, 305.0, 163.0, Align::Left, 110.0, 1);
+    let x = 305.0 + (tr("Guide").chars().map(wide).sum::<f64>() * 23.0 + 9.0) * l.style.larger;
+    l.text(g, if gd.friends { "Friends" } else { s.guide_title(gd.page) }, 23.0, 600, light, x, 163.0, Align::Left, 600.0 - x, 1);
     gamer(l, s, g, [616.0, 146.0, 48.0, 48.0], picture);
-    l.text(g, &s.clock, 21.0, 600, light, 790.0, 164.0, Align::Left, 180.0, 1);
+    l.raw(g, &s.clock, 21.0, 600, light, 790.0, 164.0, Align::Left, 180.0, 1);
 
     if let Some(Battery::Level(n)) = s.pads.iter().flatten().flatten().next() {
         // A small battery with up to three bars.
@@ -817,20 +1098,21 @@ fn guide(l: &mut Layer, s: &State, picture: Option<String>, now: f64) {
     let body = g.moved(x, 0.0);
     let body = &Group { a: g.a * (1.0 - 0.28 * Ease::SineIn.at(gone / 0.115)) * (1.0 - 0.08 * (x / 26.0).abs()), ..body };
 
+    let c = shades(s);
     for p in 0..PAGES {
         let (x, w) = guide_column(p, gd.page);
         let r = [x, GUIDE_Y, w, GUIDE_H];
         // The nearest strip on each side stands out from those further away.
         let (back, ink) = match p as isize - gd.page as isize {
-            0 => (0xE5EAEB, 0),
-            -1 => (0xE8EEEE, 0x3C4144),
-            1 => (0x47545D, 0xDDE2E4),
-            _ => (0xBBC6CC, 0x4A555D),
+            0 => (c.page, c.ink),
+            -1 => c.strips[0],
+            1 => c.strips[1],
+            _ => c.strips[2],
         };
-        l.fill(body, r, hex(back));
+        l.fill(body, r, back);
         if p != gd.page {
-            l.fill(body, [x + w - 1.0, GUIDE_Y, 1.0, GUIDE_H], hex(0xA9B3B8));
-            l.tinted(body, r, format!("side:20:{}", s.guide_title(p)), hex(ink));
+            l.fill(body, [x + w - 1.0, GUIDE_Y, 1.0, GUIDE_H], c.edge);
+            l.tinted(body, r, side(s, p), ink);
         }
     }
 
@@ -843,14 +1125,14 @@ fn guide(l: &mut Layer, s: &State, picture: Option<String>, now: f64) {
         let y = GUIDE_Y + (i - gd.top) as f64 * GUIDE_ROW;
         let on = i == gd.row();
         if on {
-            l.fill(body, [x, y, w, GUIDE_ROW], rgb(s.settings.accent, 0));
+            l.fill(body, [x, y, w, GUIDE_ROW], rgb(accent(s), 0));
         }
-        l.fill(body, [x, y + GUIDE_ROW - 1.0, w, 1.0], hex(0xC0C8CA));
-        let ink = if on { WHITE } else { hex(0x333638) };
+        l.fill(body, [x, y + GUIDE_ROW - 1.0, w, 1.0], c.line);
+        let ink = if on { WHITE } else { c.ink };
         let g = &body.moved(if on { gd.nudge.at(now) } else { 0.0 }, 0.0);
-        let room = if r.value.is_empty() { 420.0 } else { 270.0 };
-        l.text(g, &r.label, 20.0, 600, ink, x + 18.0, y + 7.0, Align::Left, room, 1);
-        l.text(g, &r.value, 20.0, 400, ink, x + 285.0, y + 7.0, Align::Right, 160.0, 1);
+        let room = if r.value.is_empty() { 420.0 } else { 240.0 };
+        l.raw(g, &r.label, 20.0, 600, ink, x + 18.0, y + 7.0, Align::Left, room, 1);
+        l.raw(g, &r.value, 20.0, 400, ink, x + 265.0, y + 7.0, Align::Right, 180.0, 1);
         if r.icon.starts_with("icon:") {
             l.tinted(g, [x + 455.0, y + 10.0, 22.0, 22.0], r.icon.clone(), ink);
         } else {
@@ -864,7 +1146,7 @@ fn guide(l: &mut Layer, s: &State, picture: Option<String>, now: f64) {
     }
     let foot = &body.moved(0.0, 537.0 - 675.0);
     let x = button(l, foot, 305.0, "A", A, "Select");
-    let back = if gd.friends { "Back" } else if gd.over_game && s.game_in_front { "Back to game" } else { "Close" };
+    let back = if gd.friends { "Back" } else if gd.over_game && s.in_front().is_some_and(|o| !o.app) { "Back to game" } else { "Close" };
     button(l, foot, x, "B", B, back);
 }
 
@@ -873,9 +1155,12 @@ fn toast(over: &mut Layer, s: &State, now: f64) {
     if let Some((msg, t)) = &s.toast {
         let a = ((now - t) / FADE).min((t + TOAST - now) / FADE).clamp(0.0, 1.0);
         let g = &Group { a, ..full };
-        over.shadow(g, [430.0, 592.0, 420.0, 46.0], 16.0, 0.4);
-        over.round(g, [430.0, 590.0, 420.0, 46.0], [0.10, 0.11, 0.11, 0.96], 23.0);
-        over.text(g, msg, 18.0, 400, WHITE, 446.0, 601.0, Align::Centre, 388.0, 1);
+        // As wide as what it says.
+        let w = (msg.chars().map(wide).sum::<f64>() * 18.0 * over.style.larger + 60.0).clamp(420.0, 1000.0);
+        let x = 640.0 - w / 2.0;
+        over.shadow(g, [x, 592.0, w, 46.0], 16.0, 0.4);
+        over.round(g, [x, 590.0, w, 46.0], [0.10, 0.11, 0.11, 0.96], 23.0);
+        over.raw(g, msg, 18.0, 400, WHITE, x + 16.0, 601.0, Align::Centre, w - 32.0, 1);
     }
 }
 
@@ -901,6 +1186,9 @@ pub fn hit(s: &State, x: f64, y: f64, now: f64) -> Option<Hit> {
         }
         let row = ((y - GUIDE_Y) / GUIDE_ROW) as usize;
         return Some(row + g.top).filter(|&i| row < GUIDE_ROWS && i < s.guide_rows().len()).map(Hit::GuideRow);
+    }
+    if s.live.starting.is_some() {
+        return None;
     }
     if s.question.is_some() {
         return screens::question_hit(s, x, y);
@@ -977,7 +1265,7 @@ mod tests {
             }
             let drawn = build(&s, &|_| None, 9.0);
             for p in (0..PAGES).filter(|&p| p != open) {
-                let name = format!("side:20:{}", s.guide_title(p));
+                let name = side(&s, p);
                 assert!(drawn.iter().flat_map(|l| &l.quads).any(|q| q.image.as_ref().is_some_and(|i| i.path == name)), "{name} is named");
             }
         }
@@ -1021,8 +1309,110 @@ mod tests {
         s.click(Hit::MenuRow(0), 5.0);
         s.click(Hit::Cover(3), 6.0);
         assert!(s.take_effects().iter().any(|e| matches!(e, Effect::Open { target, .. } if target.ends_with("/3"))));
+        assert_eq!(hit(&s, 400.0, 330.0, 6.5), None, "nothing to click on the launch screen");
+        s.live.starting = None;
         s.input(Action::Details, 7.0);
         assert_eq!(hit(&s, 400.0, 330.0, 8.0), Some(Hit::Row(0)));
         assert_eq!(hit(&s, 400.0, 370.0, 8.0), Some(Hit::Row(1)));
+    }
+
+    /// Goes through the whole launcher in German, looking for English that is left.
+    #[test]
+    fn everything_on_the_screen_is_translated() {
+        use crate::{lang, settings::Page, state::tests::app};
+        lang::choose("de", std::path::Path::new("none"));
+        lang::MISSING.with_borrow_mut(|m| m.clear());
+        let mut s = state(10);
+        s.set_apps(vec![app("Paint", 5)]);
+        s.monitors = ["1", "2"].map(|n| (n.into(), n.into())).into();
+        let draw = |s: &State, t: f64| drop(if s.guide.as_ref().is_some_and(|g| g.over_game) { build_overlay(s, &|_| None, t) } else { build(s, &|_| None, t) });
+        let mut t = 10.0;
+        for tab in 0..s.layout.tabs.len() {
+            s.go_tab(tab, t);
+            for i in 0..s.layout.tabs[tab].tiles.len() {
+                t += 1.0;
+                s.set_focus(i, t);
+                draw(&s, t + 0.5);
+                // The details of a tile, and all that can be done there.
+                s.input(Action::Details, t + 0.6);
+                draw(&s, t + 0.9);
+                s.screens.clear();
+            }
+        }
+        for p in Page::ALL {
+            for (n, &item) in p.items().iter().enumerate() {
+                t += 30.0;
+                let mut s = state(10);
+                s.monitors = ["1", "2"].map(|n| (n.into(), n.into())).into();
+                s.settings.language = "de".into();
+                s.found_sounds = crate::audio::SoundSet::ELSEWHERE.into();
+                s.open_page(p, t);
+                (0..n).for_each(|_| s.input(Action::Down, t));
+                for _ in 0..if s.show_item(item).steps { 40 } else { 1 } {
+                    t += 1.0;
+                    draw(&s, t);
+                    s.input(Action::Activate, t);
+                    draw(&s, t + 0.5);
+                    if s.screens.len() != 1 || s.entry.is_some() || s.question.is_some() {
+                        break;
+                    }
+                }
+            }
+        }
+        // The Guide, over the dashboard and over a game.
+        for over in [false, true] {
+            let mut s = state(10);
+            s.settings.launch_screen = false;
+            s.live.open = vec![crate::play::Open { title: "G001".into(), target: Some("steam://rungameid/1".into()), windows: vec![1], ..Default::default() }];
+            s.guide_press(over, t);
+            for p in 0..PAGES {
+                s.guide_page(p, t);
+                draw(&s, t + 1.0);
+            }
+        }
+        // Lists with their menus, details of games and apps, profiles, friends and questions.
+        for which in [Which::Games, Which::Apps, Which::Pins] {
+            let mut s = state(10);
+            s.set_apps(vec![app("Paint", 5)]);
+            for _ in 0..2 {
+                s.open_shelf(which, t);
+                draw(&s, t + 1.0);
+                for n in 0..3 {
+                    s.click(Hit::Drop(n), t + 1.0);
+                    draw(&s, t + 2.0);
+                    s.input(Action::Back, t + 2.0);
+                }
+                s.input(Action::Activate, t + 3.0);
+                draw(&s, t + 3.5);
+                draw(&s, t + 20.0);
+                s.live.starting = None;
+                s.input(Action::Details, t + 21.0);
+                draw(&s, t + 22.0);
+                s.screens.clear();
+                s.set_games(vec![]);
+                s.set_apps(vec![]);
+            }
+        }
+        let mut s = state(3);
+        s.open_people(t);
+        draw(&s, t + 1.0);
+        s.open_friends(t);
+        draw(&s, t + 2.0);
+        s.settings.steam_key = "0".repeat(32);
+        s.friends_reply(crate::friends::Reply::Online { friends: vec![crate::friends::Friend { name: "F0".into(), status: "Online", ..Default::default() }], total: 5 }, t);
+        draw(&s, t + 3.0);
+        s.screens.clear();
+        s.ask_startup(t);
+        draw(&s, t + 5.0);
+
+        let left = lang::MISSING.with_borrow(|m| m.clone());
+        lang::choose("en", std::path::Path::new("none"));
+        // Names, and what is the same in every language.
+        const SAME: &[&str] = &[
+            "", "20:45", "8:45 PM", "8-bit", "&#?", "Aa", "RX360", "PC", "Steam", "Windows", "Android", "Ubuntu", "KDE Ocean", "Steam Deck", "Xbox", "PlayStation", "Nintendo", "Discord", "Twitch", "Plex", "Spotify", "YouTube", "YouTube Music",
+            "Netflix", "Prime Video", "Disney+", "Crunchyroll", "Apple Music", "Bandcamp", "SoundCloud", "Tidal", "Microsoft Store", "VacuumTube",
+        ];
+        let left: Vec<_> = left.iter().filter(|t| !SAME.contains(&t.as_str()) && t.chars().count() > 1 && !t.starts_with('#')).collect();
+        assert!(left.is_empty(), "{left:#?}");
     }
 }

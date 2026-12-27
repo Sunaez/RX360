@@ -22,6 +22,11 @@ pub fn has_icon(name: &str) -> bool {
 fn icon_paths(name: &str) -> &'static str {
     match name {
         "pad" => r#"<path d="M7 8h10a4 4 0 0 1 4 4.5l-.5 4a2.2 2.2 0 0 1-4 .8L15 15H9l-1.500 2.300a2.200 2.200 0 0 1-4-.8l-.5-4A4 4 0 0 1 7 8z"/><path d="M8.500 10v3M7 11.500h3M15.500 10.800v.1M17 12.400v.1"/>"#,
+        "cross" => r#"<path d="M5 5l14 14M19 5L5 19"/>"#,
+        "circle" => r#"<circle cx="12" cy="12" r="8"/>"#,
+        "square" => r#"<path d="M5 5h14v14H5z"/>"#,
+        "triangle" => r#"<path d="M12 4l9 15H3z"/>"#,
+        "close" => r#"<circle cx="12" cy="12" r="9"/><path d="M8.500 8.500l7 7M15.500 8.500l-7 7"/>"#,
         "clock" => r#"<circle cx="12" cy="12" r="9"/><path d="M12 7v5h4"/>"#,
         "disc" => r#"<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.500"/><path d="M7 12a5 5 0 0 1 5-5"/>"#,
         "people" => r#"<circle cx="9" cy="8" r="3.500"/><path d="M2.500 20c0-4 2.500-6.500 6.500-6.500s6.500 2.500 6.500 6.500M15 4.800a3.500 3.500 0 0 1 0 6.400M17.500 13.800c2.500.8 4 3 4 6.200"/>"#,

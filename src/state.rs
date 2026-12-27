@@ -7,11 +7,15 @@ use crate::{
     guide::{Control, Guide, MediaKey, Player},
     library::{Book, Game, Source, Swap, unix_now},
     lists::{Answer, Entry, Keys, Question},
+    looks::{ACCENTS, Buttons, Corners, DateStyle, Look, Motion, Names, Pattern, Selected, Sites},
     osk::Osk,
     pad::{Battery, Pads},
+    people::People,
     picker::{Ask, Picker},
+    play::Play,
     settings::Page,
     shelf::{Screen, Show, Which},
+    t,
     tube::Tube,
 };
 use serde::{Deserialize, Serialize};
@@ -66,6 +70,8 @@ pub enum TileAction {
     MyApps,
     MyPins,
     Friends,
+    /// Who is using the dashboard.
+    Profiles,
     Youtube,
     Browser,
     Personalise,
@@ -169,6 +175,16 @@ pub enum TileStyle {
     Glass,
 }
 
+/// Where the window was, in the pixels of the whole desktop.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Place {
+    pub x: i32,
+    pub y: i32,
+    pub w: u32,
+    pub h: u32,
+    pub maximised: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -177,7 +193,14 @@ pub struct Settings {
     pub sound_set: SoundSet,
     /// In percent.
     pub sound_volume: u8,
+    /// A folder in `sounds`, when the sounds are the user's own.
+    pub sound_pack: String,
     pub minimise_on_launch: bool,
+    /// Fill the screen with the game while it starts.
+    pub launch_screen: bool,
+    /// Come back when a game or app that was started from here ends.
+    pub come_back: bool,
+    pub sites: Sites,
     /// Look online for artwork that is not on this PC.
     pub download_artwork: bool,
     pub sort_games: Sort,
@@ -202,15 +225,38 @@ pub struct Settings {
     pub tube_skip: String,
     pub accent: [u8; 3],
     pub gamertag: String,
-    /// One of `THEMES`, or "picture", or "game". Empty: the user's picture if there is one.
+    /// One of `THEMES`, or "own", "picture" or "game". Empty: the user's picture if there is one.
     pub background: String,
+    pub own_background: [u8; 3],
+    pub pattern: Pattern,
     /// How much darker a picture in the background is made, in percent.
     pub background_dim: u8,
     pub tile_style: TileStyle,
+    pub corners: Corners,
+    /// Of the tiles, in percent.
+    pub opacity: u8,
+    /// Extra room around the tiles.
+    pub gap: u8,
+    pub selected: Selected,
+    pub names: Names,
     /// Brand tiles in their own colour rather than the tile colour.
     pub brand_colours: bool,
+    pub dark_guide: bool,
+    pub buttons: Buttons,
+    /// The section to start in, by its key.
+    pub start_section: String,
     pub show_clock: bool,
     pub clock_24: bool,
+    pub date: DateStyle,
+    /// One of `lang::LANGUAGES`, or a file in `languages`. Empty: the language of Windows.
+    pub language: String,
+    /// In percent.
+    pub text_size: u8,
+    pub high_contrast: bool,
+    pub motion: Motion,
+    /// The name of the screen to be on. Empty: the main one.
+    pub screen: String,
+    pub place: Option<Place>,
 }
 
 impl Default for Settings {
@@ -220,7 +266,11 @@ impl Default for Settings {
             sounds: true,
             sound_set: SoundSet::Rx360,
             sound_volume: 100,
+            sound_pack: String::new(),
             minimise_on_launch: true,
+            launch_screen: true,
+            come_back: true,
+            sites: Sites::Window,
             download_artwork: true,
             sort_games: Sort::Title,
             sort_apps: Sort::Title,
@@ -238,39 +288,41 @@ impl Default for Settings {
             accent: ACCENTS[0].1,
             gamertag: String::new(),
             background: String::new(),
+            own_background: [34, 72, 112],
+            pattern: Pattern::None,
             background_dim: 20,
             tile_style: TileStyle::Gradient,
+            corners: Corners::Square,
+            opacity: 100,
+            gap: 0,
+            selected: Selected::Grow,
+            names: Names::Always,
             brand_colours: true,
+            dark_guide: false,
+            buttons: Buttons::Xbox,
+            start_section: String::new(),
             show_clock: true,
             clock_24: false,
+            date: DateStyle::Short,
+            language: String::new(),
+            text_size: 100,
+            high_contrast: false,
+            motion: Motion::Full,
+            screen: String::new(),
+            place: None,
         }
     }
 }
 
-pub const ACCENTS: [(&str, [u8; 3]); 10] = [
-    ("Green", [2, 141, 2]),
-    ("Blue", [0, 114, 198]),
-    ("Teal", [0, 128, 128]),
-    ("Purple", [104, 33, 122]),
-    ("Pink", [200, 40, 120]),
-    ("Red", [178, 29, 34]),
-    ("Orange", [210, 95, 10]),
-    ("Gold", [176, 132, 16]),
-    ("Graphite", [70, 76, 80]),
-    ("Black", [24, 26, 28]),
-];
-
-/// Background colours from the top, a little below the middle, and the bottom.
-pub const THEMES: [(&str, [[u8; 3]; 3]); 8] = [
-    ("Silver", [[60, 65, 67], [102, 107, 109], [199, 201, 200]]),
-    ("Midnight", [[10, 12, 16], [22, 26, 34], [48, 56, 70]]),
-    ("Ocean", [[6, 28, 54], [14, 62, 104], [84, 146, 186]]),
-    ("Forest", [[10, 34, 20], [24, 70, 42], [118, 160, 112]]),
-    ("Ember", [[42, 10, 12], [104, 28, 24], [206, 112, 62]]),
-    ("Violet", [[28, 14, 48], [70, 36, 104], [160, 120, 190]]),
-    ("Dusk", [[24, 28, 52], [92, 60, 98], [226, 150, 120]]),
-    ("Black", [[0, 0, 0], [8, 8, 8], [22, 22, 22]]),
-];
+/// What is being opened, which decides whether and how it is followed.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum What {
+    Game,
+    App,
+    Site,
+    /// A page of Steam, a folder: nothing to come back from.
+    Link,
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
@@ -279,9 +331,10 @@ pub enum Effect {
     Sounds,
     /// Play all of them.
     Listen,
-    SoundFolder,
-    /// The clock is to be written another way.
-    Clock,
+    /// Open one of the folders for things of the user's own, with a note in it.
+    Folder(Own),
+    /// The clock, the date, the language, the size of letters or the pace has changed.
+    Style,
     /// Go back to the picture of the user's Steam account.
     SteamPicture,
     /// Find the gamer pictures of these Steam games, and the user's own folders.
@@ -289,7 +342,24 @@ pub enum Effect {
     /// Fetch gamer pictures from these addresses.
     GamerPictures(Vec<String>),
     UseGamer(PathBuf),
-    Open { target: String, args: String, game: bool },
+    Open { target: String, args: String, what: What },
+    /// Bring a window to the front, and perhaps get out of its way.
+    Enter { window: isize, hide: bool },
+    Hide,
+    /// Ask these windows to close, as the button in their corner does.
+    Close(Vec<isize>),
+    /// End the programs of these windows, whatever they were doing.
+    End(Vec<isize>),
+    /// Keep the look under a name.
+    SaveLook(Box<Look>),
+    /// Someone else is going to use the dashboard.
+    Switch(String),
+    AddPerson(String),
+    RemovePerson(String),
+    SavePeople,
+    /// Go to the screen that is set, and look which screens there are.
+    Screen,
+    Screens,
     SaveSettings,
     SaveBook,
     Fullscreen(bool),
@@ -320,10 +390,16 @@ pub enum Effect {
     GuideShown { over_game: bool },
     GuideGone { back_to_game: bool },
     ShowLauncher,
-    /// Bring the running game to the front.
-    Resume,
     Media(MediaKey),
     Exit,
+}
+
+/// Folders for things of the user's own.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Own {
+    Sounds,
+    Themes,
+    Languages,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -419,23 +495,32 @@ pub struct State {
     /// The Steam account of whoever uses this PC.
     pub profile: Option<Profile>,
     pub gamer: crate::gamer::Gamer,
-    /// The title of the game that was used last, if its window is still open.
-    pub running: Option<String>,
-    /// Whether that is what the Guide was opened over.
-    pub game_in_front: bool,
+    /// What is open, and what is being opened or closed.
+    pub live: Play,
+    pub people: People,
+    /// The screens of this PC: the name Windows has for each, and one for people.
+    pub monitors: Vec<(String, String)>,
+    /// The user's own languages, themes and folders of sounds.
+    pub languages: Vec<String>,
+    pub looks: Vec<Look>,
+    pub sound_packs: Vec<String>,
+    /// Sounds that other programs have put on this PC.
+    pub found_sounds: Vec<SoundSet>,
     /// The F3 frame rate display.
     pub meter: Option<String>,
     pub(crate) last_guide: f64,
     /// These two are kept up to date by the window code. The second is everything the window
     /// shows, in design coordinates; it is larger than 1280x720 unless the window is 16:9.
     pub clock: String,
+    pub date: String,
     pub window: [f64; 4],
     pub(crate) fx: Vec<Effect>,
 }
 
 impl State {
     pub fn new(layout: Layout, settings: Settings, now: f64) -> Self {
-        let tab = layout.tabs.iter().position(|t| t.key == "home").unwrap_or(0);
+        let section = |k: &str| layout.tabs.iter().position(|t| t.key == k);
+        let tab = section(&settings.start_section).or_else(|| section("home")).unwrap_or(0);
         let focus: Vec<usize> = layout.tabs.iter().map(default_focus).collect();
         let anchor = anchor_of(&layout.tabs[tab].tiles[focus[tab]]);
         let mut s = Self {
@@ -473,11 +558,17 @@ impl State {
             player: Player::default(),
             profile: None,
             gamer: Default::default(),
-            running: None,
-            game_in_front: false,
+            live: Play::default(),
+            people: People::default(),
+            monitors: vec![],
+            languages: vec![],
+            looks: vec![],
+            sound_packs: vec![],
+            found_sounds: vec![],
             meter: None,
             last_guide: -1.0,
             clock: String::new(),
+            date: String::new(),
             window: [0.0, 0.0, 1280.0, 720.0],
             fx: vec![],
         };
@@ -508,7 +599,7 @@ impl State {
     }
 
     pub fn say(&mut self, msg: impl Into<String>, now: f64) {
-        self.toast = Some((msg.into(), now));
+        self.toast = Some((crate::lang::maybe(&msg.into()), now));
     }
 
     pub fn item(&self, r: Ref) -> &Game {
@@ -526,6 +617,7 @@ impl State {
 
     pub fn set_games(&mut self, mut games: Vec<Game>) {
         crate::library::sort(&mut games);
+        games.iter_mut().for_each(|g| g.played = g.last_played);
         self.with_opened(&mut games);
         self.games = games;
         self.scanning = false;
@@ -550,6 +642,7 @@ impl State {
         }
         apps.extend(web);
         crate::library::sort(&mut apps);
+        apps.iter_mut().for_each(|g| g.played = g.last_played);
         self.with_opened(&mut apps);
         self.apps = apps;
         self.scanning_apps = false;
@@ -557,9 +650,39 @@ impl State {
     }
 
     fn with_opened(&self, v: &mut [Game]) {
+        // What Steam knows is about the PC, so it only counts for whoever had it first.
+        let first = self.people.current.is_empty();
         for g in v {
-            g.last_played = g.last_played.max(self.book.opened.get(&g.target).copied().unwrap_or(0));
+            let cleared = self.book.cleared.get(&g.target).copied().unwrap_or(0);
+            let steam = if first && g.played > cleared { g.played } else { 0 };
+            g.last_played = steam.max(self.book.opened.get(&g.target).copied().unwrap_or(0));
         }
+    }
+
+    /// Work out again when everything was opened last.
+    pub(crate) fn history_changed(&mut self) {
+        let (mut games, mut apps) = (std::mem::take(&mut self.games), std::mem::take(&mut self.apps));
+        self.with_opened(&mut games);
+        self.with_opened(&mut apps);
+        (self.games, self.apps) = (games, apps);
+        self.refresh();
+    }
+
+    /// Take something out of what was opened recently, until it is opened again.
+    pub(crate) fn forget(&mut self, target: &str) {
+        self.book.opened.remove(target);
+        self.book.cleared.insert(target.into(), unix_now());
+        self.fx.push(Effect::SaveBook);
+        self.history_changed();
+    }
+
+    pub(crate) fn forget_all(&mut self) {
+        let t = unix_now();
+        let old: Vec<String> = self.games.iter().chain(&self.apps).filter(|g| g.last_played > 0).map(|g| g.target.clone()).collect();
+        self.book.opened.clear();
+        self.book.cleared.extend(old.into_iter().map(|g| (g, t)));
+        self.fx.push(Effect::SaveBook);
+        self.history_changed();
     }
 
     /// Bring everything that is worked out from the lists up to date.
@@ -567,7 +690,8 @@ impl State {
         let games = (0..self.games.len()).map(|i| Ref { app: false, i });
         // Apps never opened are not worth a tile on Home; games are, as a suggestion.
         let apps = (0..self.apps.len()).map(|i| Ref { app: true, i }).filter(|r| self.apps[r.i].last_played > 0);
-        let mut v: Vec<Ref> = games.chain(apps).filter(|&r| !self.is_hidden(self.item(r))).collect();
+        let cleared = |g: &Game| g.last_played == 0 && self.book.cleared.contains_key(&g.target);
+        let mut v: Vec<Ref> = games.chain(apps).filter(|&r| !self.is_hidden(self.item(r)) && !cleared(self.item(r))).collect();
         v.sort_by_key(|&r| std::cmp::Reverse(self.item(r).last_played));
         self.recent = v;
         // It would still be drawn while it fades, with places that no longer mean the same.
@@ -609,10 +733,10 @@ impl State {
         if let Some(old) = self.pads.replace(pads) {
             for (i, (a, b)) in old.into_iter().zip(pads).enumerate() {
                 match (a, b) {
-                    (None, Some(_)) => self.say(format!("Controller {} connected", i + 1), now),
-                    (Some(_), None) => self.say(format!("Controller {} disconnected", i + 1), now),
+                    (None, Some(_)) => self.say(t!("Controller {} connected", i + 1), now),
+                    (Some(_), None) => self.say(t!("Controller {} disconnected", i + 1), now),
                     (Some(a), Some(b)) if a != b && matches!(b, Battery::Level(0 | 1)) => {
-                        self.say(format!("Controller {} battery is low", i + 1), now)
+                        self.say(t!("Controller {} battery is low", i + 1), now)
                     }
                     _ => {}
                 }
@@ -798,6 +922,7 @@ impl State {
     pub(crate) fn remember(&mut self, target: &str) {
         let t = unix_now();
         self.book.opened.insert(target.into(), t);
+        self.book.cleared.remove(target);
         for g in self.games.iter_mut().chain(&mut self.apps).filter(|g| g.target == target) {
             g.last_played = t;
         }
@@ -808,20 +933,13 @@ impl State {
         self.screens = screens;
     }
 
-    pub(crate) fn launch(&mut self, r: Ref, now: f64) {
-        let g = self.item(r).clone();
-        if g.target == YOUTUBE {
-            return self.youtube(now);
-        }
-        self.remember(&g.target);
-        self.fx.push(Effect::Open { target: g.target, args: g.args, game: !r.app });
-        self.say(format!("Starting {}", g.title), now);
-    }
-
     pub fn input(&mut self, a: Action, now: f64) {
         self.tick(now);
         if self.guide.is_some() {
             return self.guide_input(a, now);
+        }
+        if self.live.starting.is_some() {
+            return self.starting_input(a, now);
         }
         if self.question.is_some() {
             return self.question_input(a, now);
@@ -909,7 +1027,7 @@ impl State {
         if let Some(w) = self.swapped(t).cloned() {
             return match self.find(&w.target) {
                 Some(r) => self.launch(r, now),
-                None => self.fx.push(Effect::Open { target: w.target, args: w.args, game: false }),
+                None => self.fx.push(Effect::Open { target: w.target, args: w.args, what: What::Link }),
             };
         }
         match (&t.action, self.tile_item(t)) {
@@ -936,7 +1054,7 @@ impl State {
 
     pub(crate) fn run(&mut self, action: TileAction, now: f64) {
         match action {
-            TileAction::Open(target) => self.fx.push(Effect::Open { target, args: String::new(), game: false }),
+            TileAction::Open(target) => self.fx.push(Effect::Open { target, args: String::new(), what: What::Link }),
             TileAction::MyGames => self.open_shelf(Which::Games, now),
             TileAction::MyApps => self.open_shelf(Which::Apps, now),
             TileAction::MyPins => self.open_shelf(Which::Pins, now),
@@ -945,6 +1063,7 @@ impl State {
             TileAction::RecentApp(n) => self.launch_recent(self.recent_of(true, n), now),
             TileAction::Friends => self.open_friends(now),
             TileAction::Friend(n) => self.chat(n),
+            TileAction::Profiles => self.open_people(now),
             TileAction::Youtube => self.youtube(now),
             TileAction::Browser => self.fx.push(Effect::Browser),
             TileAction::Personalise => self.open_page(Page::Personalise, now),
@@ -965,7 +1084,7 @@ impl State {
             TileAction::Accent => {
                 let i = self.accent_index().map_or(0, |i| (i + 1) % ACCENTS.len());
                 self.settings.accent = ACCENTS[i].1;
-                self.say(format!("Tile colour: {}", ACCENTS[i].0), now);
+                self.say(t!("Tile colour: {}", crate::lang::tr(ACCENTS[i].0)), now);
                 self.fx.push(Effect::SaveSettings);
             }
             TileAction::Sounds => self.flip(|s| &mut s.sounds, "Sounds on", "Sounds off", now),
@@ -1010,8 +1129,8 @@ impl State {
     /// Windows was told to start another copy of this program. Nothing about that changes unless the user says so.
     pub fn ask_startup(&mut self, now: f64) {
         self.question = Some(Question {
-            title: "Start this copy with Windows?".into(),
-            text: "You had RX360 start with Windows, but this copy is new or was moved. If you say yes, it is listed under Startup apps in Task Manager.".into(),
+            title: t!("Start this copy with Windows?"),
+            text: t!("You had RX360 start with Windows, but this copy is new or was moved. If you say yes, it is listed under Startup apps in Task Manager."),
             answers: vec![("Yes, start this copy", Answer::StartHere(true)), ("No, do not start with Windows", Answer::StartHere(false)), ("Ask me next time", Answer::Nothing)],
             sel: 2,
             opened: now,
@@ -1032,6 +1151,9 @@ impl State {
 
     /// What turning the mouse wheel does here.
     pub fn wheel(&self, up: bool) -> Option<Action> {
+        if self.live.starting.is_some() && self.guide.is_none() {
+            return None;
+        }
         let covers = matches!(self.screens.last(), Some(Screen::Shelf(s)) if s.menu.is_none() && !s.grid) && self.picker.is_none();
         let any = self.guide.is_some() || self.question.is_some() || self.picker.is_some() || !self.screens.is_empty();
         if !any || self.typing() {
@@ -1073,6 +1195,7 @@ impl State {
     pub fn tick(&mut self, now: f64) {
         self.guide_tick(now);
         self.friends_tick(now);
+        self.play_tick(now);
         self.scales.retain(|_, t| !(t.done(now) && t.to == 1.0));
         self.shelf_tick(now);
         if self.screens_anim.done(now) && self.leaving.is_some() {
@@ -1103,7 +1226,7 @@ impl State {
             Some(_) => return Wake::Now,
             None => None,
         };
-        let next = [toast, self.friends_due(), self.player_due(now)].into_iter().flatten().fold(f64::MAX, f64::min);
+        let next = [toast, self.friends_due(), self.player_due(now), self.starting_wake(now)].into_iter().flatten().fold(f64::MAX, f64::min);
         if next == f64::MAX { Wake::Never } else { Wake::At(next) }
     }
 }
@@ -1173,7 +1296,9 @@ pub(crate) mod tests {
     pub(crate) fn app(title: &str, opened: u64) -> Game {
         Game { title: title.into(), target: format!("{title}.exe"), last_played: opened, source: Source::Desktop, ..Default::default() }
     }
+    /// What was opened. The launch screen is gone afterwards, as if a while had passed.
     pub(crate) fn opened(s: &mut State) -> Vec<String> {
+        s.live.starting = None;
         s.take_effects().into_iter().filter_map(|e| if let Effect::Open { target, .. } = e { Some(target) } else { None }).collect()
     }
     fn id(s: &State) -> &str {

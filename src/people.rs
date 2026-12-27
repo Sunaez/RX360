@@ -1,0 +1,307 @@
+//! Several people on one PC, each with pins, history and a look of their own. The first of them has
+//! what was there all along; the others get folders of their own beside it.
+use crate::{
+    anim::Tween,
+    audio::Sound,
+    library::Book,
+    lists::{Answer, EntryFor, List, Question},
+    looks::ACCENTS,
+    shelf::Screen,
+    state::{Action, Effect, Settings, State},
+    t,
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Person {
+    /// The name of their folder. Empty for the first one.
+    pub id: String,
+    pub name: String,
+    #[serde(skip)]
+    pub picture: Option<PathBuf>,
+}
+
+/// `profiles.json`
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct People {
+    pub current: String,
+    /// Ask who it is when the dashboard starts.
+    pub ask: bool,
+    pub list: Vec<Person>,
+}
+
+impl Default for People {
+    fn default() -> Self {
+        Self { current: String::new(), ask: false, list: vec![Person::default()] }
+    }
+}
+
+/// Side by side, and rows of them on screen.
+pub const CARDS: (usize, usize) = (6, 2);
+/// The last place is for adding one.
+pub const MOST: usize = CARDS.0 * CARDS.1 - 1;
+
+/// Where the things of one person are.
+pub fn home(dir: &Path, id: &str) -> PathBuf {
+    if id.is_empty() { dir.into() } else { dir.join("profiles").join(id) }
+}
+
+fn read<T: serde::de::DeserializeOwned>(p: &Path) -> Option<T> {
+    serde_json::from_slice(&fs::read(p).ok()?).ok()
+}
+
+pub fn load(dir: &Path) -> People {
+    let mut p: People = read(&dir.join("profiles.json")).unwrap_or_default();
+    // The names of folders, so nothing that leads somewhere else.
+    let safe = |id: &str| id.len() < 12 && id.bytes().all(|b| b.is_ascii_digit());
+    p.list.retain(|x| x.id.is_empty() || safe(&x.id) && home(dir, &x.id).is_dir());
+    let mut seen = std::collections::HashSet::new();
+    p.list.retain(|x| seen.insert(x.id.clone()));
+    if !p.list.iter().any(|x| x.id.is_empty()) {
+        p.list.insert(0, Person::default());
+    }
+    p.list.truncate(MOST);
+    if !p.list.iter().any(|x| x.id == p.current) {
+        p.current.clear();
+    }
+    p
+}
+
+/// What belongs to the PC rather than to a person.
+fn shared(from: &Settings, to: Settings) -> Settings {
+    let f = from.clone();
+    Settings {
+        fullscreen: f.fullscreen,
+        download_artwork: f.download_artwork,
+        steamgriddb_key: f.steamgriddb_key,
+        steam_key: f.steam_key,
+        startup: f.startup,
+        boot: f.boot,
+        startup_exe: f.startup_exe,
+        startup_listed: f.startup_listed,
+        tube_skip: f.tube_skip,
+        screen: f.screen,
+        place: f.place,
+        ..to
+    }
+}
+
+/// Nothing if this is the first start.
+pub fn settings(dir: &Path, id: &str) -> Option<Settings> {
+    let first: Option<Settings> = read(&dir.join("settings.json"));
+    if id.is_empty() {
+        return first;
+    }
+    Some(shared(&first.unwrap_or_default(), read(&home(dir, id).join("settings.json")).unwrap_or_default()))
+}
+
+pub fn save_settings(dir: &Path, id: &str, s: &Settings) -> Result<(), String> {
+    if !id.is_empty() {
+        crate::library::save(&home(dir, id).join("settings.json"), s)?;
+        let first: Settings = read(&dir.join("settings.json")).unwrap_or_default();
+        return crate::library::save(&dir.join("settings.json"), &shared(s, first));
+    }
+    crate::library::save(&dir.join("settings.json"), s)
+}
+
+pub fn book(dir: &Path, id: &str) -> Result<Book, String> {
+    let home = home(dir, id);
+    match fs::read(home.join("library.json")).map(|b| serde_json::from_slice(&b)) {
+        Ok(Ok(book)) => Ok(book),
+        Ok(Err(e)) => {
+            // Do not write over pins that a person could still rescue.
+            let _ = fs::rename(home.join("library.json"), home.join("library-damaged.json"));
+            Err(format!("library.json could not be read: {e}"))
+        }
+        Err(_) => Ok(Book::default()),
+    }
+}
+
+/// Make a folder for someone new. They start with the look of the launcher, but in the language and
+/// with the size of letters that are in use now.
+pub fn add(dir: &Path, people: &mut People, name: &str, now: &Settings) -> Result<String, String> {
+    let taken = |n: &usize| people.list.iter().any(|p| p.id == n.to_string()) || home(dir, &n.to_string()).exists();
+    let n = (2..).find(|n| !taken(n)).unwrap_or(2);
+    let id = n.to_string();
+    fs::create_dir_all(home(dir, &id).join("tiles")).map_err(|e| e.to_string())?;
+    let s = Settings {
+        gamertag: name.into(),
+        accent: ACCENTS[(n - 1) * 5 % ACCENTS.len()].1,
+        background: "silver".into(),
+        language: now.language.clone(),
+        text_size: now.text_size,
+        high_contrast: now.high_contrast,
+        motion: now.motion,
+        clock_24: now.clock_24,
+        buttons: now.buttons,
+        ..Default::default()
+    };
+    crate::library::save(&home(dir, &id).join("settings.json"), &s)?;
+    people.list.push(Person { id: id.clone(), name: name.into(), picture: None });
+    Ok(id)
+}
+
+/// Take someone off the list. Their folder is kept, out of the way.
+pub fn remove(dir: &Path, people: &mut People, id: &str) -> Result<(), String> {
+    if id.is_empty() {
+        return Err("the first profile stays".into());
+    }
+    let away = dir.join("profiles").join("removed");
+    fs::create_dir_all(&away).map_err(|e| e.to_string())?;
+    let name = people.list.iter().find(|p| p.id == id).map_or("", |p| &p.name);
+    let name = crate::looks::file_name(name);
+    let to = (0..).map(|n| away.join(if n == 0 { name.clone() } else { format!("{name} {n}") })).find(|p| !p.exists()).unwrap();
+    fs::rename(home(dir, id), to).map_err(|e| e.to_string())?;
+    people.list.retain(|p| p.id != id);
+    if people.current == id {
+        people.current.clear();
+    }
+    Ok(())
+}
+
+impl State {
+    pub(crate) fn open_people(&mut self, now: f64) {
+        let sel = self.people.list.iter().position(|p| p.id == self.people.current).unwrap_or(0);
+        self.push_screen(Screen::People(List { sel, scroll: Tween::fixed(0.0), opened: now }), now);
+    }
+
+    pub fn person_name(&self, i: usize) -> String {
+        let p = &self.people.list[i];
+        match p {
+            _ if p.id == self.people.current => self.gamertag(),
+            _ if !p.name.is_empty() => p.name.clone(),
+            _ => crate::platform::user_name(),
+        }
+    }
+
+    /// The name on the list follows the one in the settings.
+    pub fn note_name(&mut self) {
+        let name = self.gamertag();
+        let id = self.people.current.clone();
+        if let Some(p) = self.people.list.iter_mut().find(|p| p.id == id && p.name != name) {
+            p.name = name;
+            if self.people.list.len() > 1 {
+                self.fx.push(Effect::SavePeople);
+            }
+        }
+    }
+
+    pub(crate) fn people_input(&mut self, a: Action, sel: usize, now: f64) {
+        match (a, self.people.list.get(sel).cloned()) {
+            (Action::Activate, None) => {
+                self.play(Sound::Select);
+                self.open_entry(EntryFor::Person, String::new(), now);
+            }
+            (Action::Activate, Some(p)) => {
+                self.play(Sound::Select);
+                if p.id == self.people.current {
+                    self.leave_screens(now);
+                } else {
+                    self.fx.push(Effect::Switch(p.id));
+                }
+            }
+            (Action::Details, Some(p)) if !p.id.is_empty() => {
+                self.play(Sound::Select);
+                self.question = Some(Question {
+                    title: t!("Remove {}?", self.person_name(sel)),
+                    text: t!("Their pins, history and theme go to the folder profiles\\removed in the data folder. Games are not touched."),
+                    answers: vec![("Remove", Answer::RemovePerson(p.id)), ("Keep it", Answer::Nothing)],
+                    sel: 1,
+                    opened: now,
+                });
+            }
+            (Action::Details, Some(_)) => self.say("The first profile cannot be removed", now),
+            _ => {}
+        }
+    }
+
+    /// Someone is no longer on the list.
+    pub fn people_changed(&mut self) {
+        let last = self.people.list.len();
+        if let Some(Screen::People(l)) = self.screens.last_mut() {
+            l.sel = l.sel.min(last);
+        }
+    }
+
+    /// The dashboard as someone else has it.
+    pub fn become_person(&mut self, id: String, settings: Settings, book: Book, now: f64) {
+        self.leave_screens(now);
+        self.leaving = None;
+        (self.settings, self.book, self.people.current) = (settings, book, id);
+        self.kept.clear();
+        self.shows.clear();
+        self.history_changed();
+        self.note_name();
+        self.say(t!("Hello, {}", self.gamertag()), now);
+        let key = if self.settings.start_section.is_empty() { "home" } else { &self.settings.start_section };
+        if let Some(i) = self.layout.tabs.iter().position(|t| t.key == key) {
+            self.go_tab(i, now);
+        }
+        self.entrance.start = now;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::tests::{games, state};
+
+    #[test]
+    fn everyone_has_their_own_and_nothing_is_lost() {
+        let dir = std::env::temp_dir().join(format!("rx360-people-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        assert!(settings(&dir, "").is_none(), "a first start");
+        let mut first = Settings { gamertag: "Ann".into(), boot: true, steam_key: "k".into(), text_size: 120, ..Default::default() };
+        save_settings(&dir, "", &first).unwrap();
+        let before = fs::read(dir.join("settings.json")).unwrap();
+
+        let mut p = load(&dir);
+        assert_eq!((p.list.len(), p.current.as_str()), (1, ""));
+        let id = add(&dir, &mut p, "Ben: 2", &first).unwrap();
+        let mut s = settings(&dir, &id).unwrap();
+        assert_eq!((s.gamertag.as_str(), s.boot, s.steam_key.as_str(), s.text_size), ("Ben: 2", true, "k", 120));
+        assert_ne!(s.accent, first.accent);
+        assert_eq!(fs::read(dir.join("settings.json")).unwrap(), before, "adding someone changes nothing for the first");
+        // What is about the PC changes for everyone, and the rest does not.
+        (s.fullscreen, s.accent) = (false, [1, 2, 3]);
+        save_settings(&dir, &id, &s).unwrap();
+        first.fullscreen = false;
+        assert_eq!(settings(&dir, ""), Some(first));
+        assert_eq!(settings(&dir, &id), Some(s));
+
+        p.current = id.clone();
+        crate::library::save(&dir.join("profiles.json"), &p).unwrap();
+        assert_eq!(load(&dir).current, id);
+        remove(&dir, &mut p, &id).unwrap();
+        assert!(p.current.is_empty() && dir.join("profiles/removed/Ben 2/settings.json").is_file());
+        assert!(remove(&dir, &mut p, "").is_err());
+        fs::write(dir.join("profiles.json"), r#"{"current":"..","list":[{"id":"..","name":"x"},{"id":"9","name":"gone"}]}"#).unwrap();
+        assert_eq!(load(&dir), People::default(), "a folder is only ever one in profiles");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn someone_else_starts_with_a_history_of_their_own() {
+        let mut s = state();
+        s.set_games(games(4));
+        s.people.list.push(Person { id: "2".into(), name: "Ben".into(), picture: None });
+        assert_eq!(s.item(s.recent[0]).title, "G003");
+        s.open_people(1.0);
+        s.input(Action::Right, 1.0);
+        s.input(Action::Activate, 2.0);
+        assert!(s.take_effects().contains(&Effect::Switch("2".into())));
+        let mut book = Book::default();
+        book.opened.insert("steam://rungameid/1".into(), 5);
+        s.become_person("2".into(), Settings { gamertag: "Ben".into(), ..Default::default() }, book, 3.0);
+        assert!(s.screens.is_empty());
+        assert_eq!((s.item(s.recent[0]).title.as_str(), s.games[3].last_played), ("G001", 0));
+        s.become_person(String::new(), Settings::default(), Book::default(), 4.0);
+        assert_eq!((s.item(s.recent[0]).title.as_str(), s.games[3].last_played), ("G003", 3));
+    }
+}

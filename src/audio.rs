@@ -1,5 +1,7 @@
-//! Interface sounds. Every one is made here from tones and noise when the launcher starts, some in
-//! the style of a console, so nothing has to be copied from one. The user can add files of their own.
+//! Interface sounds. Some sets are made here from tones and noise, a few in the style of a console, so
+//! nothing has to be copied from one. Others are official ones: those with a free licence come with the
+//! launcher, and those of Steam and Windows are played from where they are on this PC. The user can
+//! add files of their own.
 use kira::{
     AudioManager, AudioManagerSettings, Frame,
     sound::static_sound::{StaticSoundData, StaticSoundSettings},
@@ -7,6 +9,7 @@ use kira::{
 use serde::{Deserialize, Serialize};
 use std::{
     f32::consts::TAU,
+    io::Cursor,
     path::{Path, PathBuf},
     sync::mpsc,
     time::Duration,
@@ -51,12 +54,33 @@ pub enum SoundSet {
     Switch,
     Gamecube,
     EightBit,
+    SteamDeck,
+    Windows,
+    Android,
+    Ubuntu,
+    Kde,
     Own,
 }
 
 impl SoundSet {
-    pub const ALL: [SoundSet; 8] =
-        [SoundSet::Rx360, SoundSet::Xbox360, SoundSet::Wii, SoundSet::Playstation, SoundSet::Switch, SoundSet::Gamecube, SoundSet::EightBit, SoundSet::Own];
+    pub const ALL: [SoundSet; 13] = [
+        SoundSet::Rx360,
+        SoundSet::Xbox360,
+        SoundSet::SteamDeck,
+        SoundSet::Windows,
+        SoundSet::Android,
+        SoundSet::Ubuntu,
+        SoundSet::Kde,
+        SoundSet::Wii,
+        SoundSet::Playstation,
+        SoundSet::Switch,
+        SoundSet::Gamecube,
+        SoundSet::EightBit,
+        SoundSet::Own,
+    ];
+
+    /// These belong to other programs, so they are only there if those are.
+    pub const ELSEWHERE: [SoundSet; 2] = [SoundSet::SteamDeck, SoundSet::Windows];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -67,6 +91,11 @@ impl SoundSet {
             SoundSet::Switch => "Switch style",
             SoundSet::Gamecube => "GameCube style",
             SoundSet::EightBit => "8-bit",
+            SoundSet::SteamDeck => "Steam Deck",
+            SoundSet::Windows => "Windows",
+            SoundSet::Android => "Android",
+            SoundSet::Ubuntu => "Ubuntu",
+            SoundSet::Kde => "KDE Ocean",
             SoundSet::Own => "My own",
         }
     }
@@ -80,14 +109,57 @@ impl SoundSet {
             SoundSet::Switch => "Crisp snaps and short plucked notes.",
             SoundSet::Gamecube => "Playful notes that hop up and down.",
             SoundSet::EightBit => "Beeps from before there were consoles with menus.",
+            SoundSet::SteamDeck => "Valve's own sounds for the Steam Deck and Big Picture, played from the Steam folder on this PC.",
+            SoundSet::Windows => "Microsoft's own sounds for apps on Windows and Xbox, played from the Windows folder on this PC.",
+            SoundSet::Android => "Google's own taps and clicks from Android.",
+            SoundSet::Ubuntu => "The official sounds of the Ubuntu desktop, by Mads Rosendahl.",
+            SoundSet::Kde => "The official sounds of the KDE Plasma desktop, by Guilherme Marçal Silva.",
             SoundSet::Own => "The files in your sounds folder. Whatever is missing there sounds like RX360.",
         }
     }
 }
 
+/// The files of sets that are on this PC already.
+fn elsewhere(set: SoundSet, s: Sound) -> Option<&'static str> {
+    Some(match (set, s) {
+        (SoundSet::SteamDeck, Sound::Focus) => "deck_ui_navigation.wav",
+        (SoundSet::SteamDeck, Sound::Tab) => "deck_ui_tab_transition_01.wav",
+        (SoundSet::SteamDeck, Sound::Select) => "deck_ui_default_activation.wav",
+        (SoundSet::SteamDeck, Sound::Back) => "deck_ui_hide_modal.wav",
+        (SoundSet::SteamDeck, Sound::Start) => "steam_os_startup.wav",
+        (SoundSet::SteamDeck, Sound::GuideOpen) => "deck_ui_side_menu_fly_in.wav",
+        (SoundSet::SteamDeck, Sound::GuideClose) => "deck_ui_side_menu_fly_out.wav",
+        (SoundSet::Windows, Sound::Focus) => "Focus0_48000Hz.raw",
+        (SoundSet::Windows, Sound::Tab) => "MoveNext_48000Hz.raw",
+        (SoundSet::Windows, Sound::Select) => "Invoke_48000Hz.raw",
+        (SoundSet::Windows, Sound::Back) => "GoBack_48000Hz.raw",
+        (SoundSet::Windows, Sound::GuideOpen) => "Show_48000Hz.raw",
+        (SoundSet::Windows, Sound::GuideClose) => "Hide_48000Hz.raw",
+        _ => return None,
+    })
+}
+
+/// Whether the main sounds of a set are in this folder.
+pub fn is_there(set: SoundSet, dir: &Path) -> bool {
+    [Sound::Focus, Sound::Select, Sound::Back].iter().all(|&s| elsewhere(set, s).is_some_and(|f| dir.join(f).is_file()))
+}
+
+/// The sets that may be passed on, as their makers published them. See `THIRD-PARTY.md`.
+fn bundled(set: SoundSet, s: Sound) -> Option<&'static [u8]> {
+    macro_rules! set {
+        ($dir:literal, $($v:ident = $f:literal),*) => { match s { $(Sound::$v => include_bytes!(concat!("../assets/sounds/", $dir, "/", $f, ".ogg")) as &[u8],)* #[allow(unreachable_patterns)] _ => return None } };
+    }
+    Some(match set {
+        SoundSet::Android => set!("android", Focus = "move", Tab = "section", Select = "select", Back = "back", GuideOpen = "guide-open", GuideClose = "guide-close"),
+        SoundSet::Ubuntu => set!("ubuntu", Focus = "move", Tab = "section", Select = "select", Back = "back", Start = "start", GuideOpen = "guide-open", GuideClose = "guide-close"),
+        SoundSet::Kde => set!("kde", Focus = "move", Tab = "section", Select = "select", Back = "back", Start = "start", GuideOpen = "guide-open", GuideClose = "guide-close"),
+        _ => return None,
+    })
+}
+
 pub enum Order {
     Play(Sound),
-    /// Which sounds to play from now on, how loud from 0 to 1, and the folder with the user's own.
+    /// Which sounds to play from now on, how loud from 0 to 1, and the folder they are in.
     Use(SoundSet, f32, PathBuf),
     /// All of them, one after another.
     Listen,
@@ -295,22 +367,66 @@ fn make(set: SoundSet, s: Sound) -> Mix {
     }
 }
 
+/// How loud a set is made. Those from elsewhere differ a lot from each other and from those made here.
+const LOUDEST: f32 = 0.30;
+
+fn louder(sound: StaticSoundData, gain: f32) -> StaticSoundData {
+    let frames = sound.frames.iter().map(|f| Frame::new(f.left * gain, f.right * gain)).collect();
+    StaticSoundData { frames, ..sound }
+}
+
 /// The user's file for a sound, if there is one that can be played.
-fn own_file(dir: &Path, s: Sound, gain: f32) -> Option<StaticSoundData> {
-    let path = ["wav", "mp3", "ogg"].iter().map(|e| dir.join(format!("{}.{e}", s.file()))).find(|p| p.is_file())?;
+fn own_file(dir: &Path, s: Sound) -> Option<StaticSoundData> {
+    let path = ["wav", "mp3", "ogg", "oga"].iter().map(|e| dir.join(format!("{}.{e}", s.file()))).find(|p| p.is_file())?;
+    read(&path)
+}
+
+fn read(path: &Path) -> Option<StaticSoundData> {
     // Whole songs are not for this: they would fill the memory.
     if path.metadata().ok()?.len() > 6 << 20 {
         return None;
     }
-    let sound = StaticSoundData::from_file(path).ok()?;
-    let frames = sound.frames.iter().map(|f| Frame::new(f.left * gain, f.right * gain)).collect();
-    Some(StaticSoundData { frames, ..sound })
+    if path.extension().is_some_and(|e| e == "raw") {
+        return raw(&std::fs::read(path).ok()?);
+    }
+    StaticSoundData::from_file(path).ok()
+}
+
+/// Windows keeps these as bare samples: 16 bits, 48000 a second, one channel.
+fn raw(b: &[u8]) -> Option<StaticSoundData> {
+    let v: Vec<f32> = b.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0).collect();
+    if v.len() < 100 {
+        return None;
+    }
+    // If the two channels of a stereo one are the same, every sample is there twice.
+    let twice = v.chunks_exact(2).filter(|c| c[0] == c[1]).count() * 2 > v.len() * 9 / 10 && v.iter().any(|s| *s != 0.0);
+    let frames = v.iter().step_by(if twice { 2 } else { 1 }).map(|s| Frame::from_mono(*s)).collect();
+    Some(StaticSoundData { sample_rate: RATE, frames, settings: StaticSoundSettings::new(), slice: None })
 }
 
 fn all(set: SoundSet, volume: f32, dir: &Path) -> Vec<StaticSoundData> {
     let gain = volume.clamp(0.0, 1.0).powf(1.5);
-    let one = |&s: &Sound| (set == SoundSet::Own).then(|| own_file(dir, s, gain)).flatten().unwrap_or_else(|| make(set, s).done(gain));
-    Sound::ALL.iter().map(one).collect()
+    let found: Vec<Option<StaticSoundData>> = Sound::ALL
+        .iter()
+        .map(|&s| match set {
+            SoundSet::Own => own_file(dir, s),
+            _ => elsewhere(set, s).and_then(|f| read(&dir.join(f))).or_else(|| StaticSoundData::from_cursor(Cursor::new(bundled(set, s)?)).ok()),
+        })
+        .collect();
+    // Sets from elsewhere are brought to the loudness of the rest, keeping what is quieter within them.
+    let peak = found.iter().flatten().flat_map(|d| d.frames.iter()).fold(0.0f32, |p, f| p.max(f.left.abs()).max(f.right.abs()));
+    let even = if set == SoundSet::Own || peak < 0.001 { 1.0 } else { LOUDEST / peak };
+    let one = |(&s, d): (&Sound, Option<StaticSoundData>)| d.map_or_else(|| make(set, s).done(gain), |d| louder(d, gain * even));
+    Sound::ALL.iter().zip(found).map(one).collect()
+}
+
+/// The folders of sounds the user has made or downloaded, by name.
+pub fn packs(dir: &Path) -> Vec<String> {
+    let has = |d: &Path| Sound::ALL.iter().any(|s| ["wav", "mp3", "ogg", "oga"].iter().any(|e| d.join(format!("{}.{e}", s.file())).is_file()));
+    let mut v: Vec<String> =
+        std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| has(p)).filter_map(|p| Some(p.file_name()?.to_string_lossy().into_owned())).collect();
+    v.sort();
+    v
 }
 
 /// Explains the folder to whoever opens it.
@@ -328,7 +444,7 @@ pub fn explain(dir: &Path) -> std::io::Result<()> {
     .map(|(s, what)| format!("  {:12} {what}\r\n", s.file()))
     .collect();
     let text = format!(
-        "Sounds of your own for RX360\r\n\r\nPut WAV, MP3 or OGG files here, up to 6 MB each, with these names\r\n(for example select.wav):\r\n\r\n{names}\r\nThen choose Settings > Sounds > Style > My own. Any that are missing\r\nsound like RX360. After changing a file, choose the style again.\r\n"
+        "Sounds of your own for RX360\r\n\r\nPut WAV, MP3 or OGG files here, up to 6 MB each, with these names\r\n(for example select.wav):\r\n\r\n{names}\r\nThen choose Settings > Sounds > Style > My own. Any that are missing\r\nsound like RX360. After changing a file, choose the style again.\r\n\r\nTo have several sets, give each a folder of its own in here, with files of\r\nthe same names in it. Each folder shows up as a style under its name.\r\n"
     );
     std::fs::create_dir_all(dir)?;
     std::fs::write(dir.join("How to add sounds.txt"), text)
@@ -376,6 +492,42 @@ mod tests {
     use super::*;
 
     #[test]
+    fn official_sounds_play_and_are_about_as_loud_as_the_rest() {
+        for (set, start) in [(SoundSet::Android, false), (SoundSet::Ubuntu, true), (SoundSet::Kde, true)] {
+            for s in Sound::ALL {
+                assert_eq!(bundled(set, s).is_some(), start || s != Sound::Start, "{set:?} {s:?}");
+            }
+            let v = all(set, 1.0, Path::new("none"));
+            let peak = |d: &StaticSoundData| d.frames.iter().fold(0.0f32, |p, f| p.max(f.left.abs()).max(f.right.abs()));
+            for (s, d) in Sound::ALL.iter().zip(&v) {
+                assert!(peak(d) > 0.004 && peak(d) <= LOUDEST + 0.45, "{set:?} {s:?} {}", peak(d));
+                assert!(*s == Sound::Start || d.duration() < Duration::from_millis(1000), "{set:?} {s:?} takes {:?}", d.duration());
+            }
+            assert!(v.iter().any(|d| (peak(d) - LOUDEST).abs() < 0.001) || !start);
+        }
+    }
+
+    #[test]
+    fn plays_what_other_programs_have_on_this_pc() {
+        let dir = std::env::temp_dir().join(format!("rx360-raw-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(!is_there(SoundSet::Windows, &dir));
+        let samples: Vec<u8> = (0..4800i32).flat_map(|i| (((i * 700) % 20000 - 10000) as i16).to_le_bytes()).collect();
+        for s in Sound::ALL {
+            if let Some(f) = elsewhere(SoundSet::Windows, s) {
+                std::fs::write(dir.join(f), &samples).unwrap();
+            }
+        }
+        assert!(is_there(SoundSet::Windows, &dir) && !is_there(SoundSet::SteamDeck, &dir));
+        let v = all(SoundSet::Windows, 1.0, &dir);
+        assert_eq!((v.len(), v[1].duration()), (7, Duration::from_millis(100)));
+        // The same with both channels alike is as long, not twice as long.
+        let both: Vec<u8> = samples.chunks(2).flat_map(|c| [c, c].concat()).collect();
+        assert_eq!(raw(&both).unwrap().frames.len(), 4800);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn every_sound_can_be_heard_and_none_is_too_loud() {
         for set in SoundSet::ALL {
             let mut seen: Vec<Vec<f32>> = vec![];
@@ -403,9 +555,14 @@ mod tests {
         wav.extend([0u8, 0x40].repeat(100));
         std::fs::write(dir.join("select.wav"), wav).unwrap();
         std::fs::write(dir.join("back.wav"), "not a sound").unwrap();
-        let own = own_file(&dir, Sound::Select, 1.0).unwrap();
+        let own = own_file(&dir, Sound::Select).unwrap();
         assert_eq!((own.frames.len(), (own.frames[50].left * 100.0).round()), (100, 50.0));
-        assert!(own_file(&dir, Sound::Back, 1.0).is_none() && own_file(&dir, Sound::Focus, 1.0).is_none());
+        assert!(own_file(&dir, Sound::Back).is_none() && own_file(&dir, Sound::Focus).is_none());
+        assert!(packs(&dir).is_empty());
+        std::fs::create_dir_all(dir.join("Arcade")).unwrap();
+        std::fs::create_dir_all(dir.join("Empty")).unwrap();
+        std::fs::copy(dir.join("select.wav"), dir.join("Arcade/move.wav")).unwrap();
+        assert_eq!(packs(&dir), ["Arcade"]);
         assert_eq!(all(SoundSet::Own, 1.0, &dir).len(), Sound::ALL.len(), "the rest is filled in");
         std::fs::remove_dir_all(dir).unwrap();
     }

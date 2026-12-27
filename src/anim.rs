@@ -9,9 +9,20 @@ pub enum Ease {
     QuartInOut,
 }
 
+thread_local! {
+    /// How many times faster than usual everything moves.
+    static PACE: std::cell::Cell<f64> = const { std::cell::Cell::new(1.0) };
+}
+
+/// Move faster from now on, on this thread. Infinity means that nothing slides at all.
+pub fn set_pace(p: f64) {
+    PACE.set(p);
+}
+
 impl Ease {
     pub fn at(self, t: f64) -> f64 {
-        let t = t.clamp(0.0, 1.0);
+        // At the very start, even without movement, everything is where it was.
+        let t = if t <= 0.0 { 0.0 } else { (t * PACE.get()).min(1.0) };
         match self {
             Ease::CubicOut => 1.0 - (1.0 - t).powi(3),
             Ease::SineOut => (t * std::f64::consts::FRAC_PI_2).sin(),
@@ -75,6 +86,16 @@ mod tests {
             }
         }
         assert!((Ease::QuartInOut.at(0.5) - 0.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn without_movement_everything_is_there_at_once() {
+        set_pace(f64::INFINITY);
+        let t = Tween::new(0.0, 1.0, 5.0, 0.4, Ease::QuartInOut);
+        assert_eq!((t.at(5.0), t.at(5.001), t.at(9.0)), (0.0, 1.0, 1.0));
+        set_pace(2.0);
+        assert_eq!(t.at(5.2), 1.0);
+        set_pace(1.0);
     }
 
     #[test]

@@ -3,9 +3,11 @@ use crate::{
     anim::{Ease, Tween},
     audio::Sound,
     friends::Stage,
+    play::Open,
     settings::{Item, Page},
     shelf::keep_in_view,
     state::{Action, Effect, Ref, State, TileAction},
+    t,
 };
 use std::path::PathBuf;
 
@@ -77,6 +79,8 @@ pub enum Cmd {
     Home,
     /// Back to the running game, wherever its window went.
     Resume,
+    /// Close a game or app that is open.
+    Close(Open),
     Launch(Ref),
     Friends,
     Friend(usize),
@@ -88,6 +92,7 @@ pub enum Cmd {
     Tile(TileAction),
 }
 
+/// Its texts are in the language that is chosen already.
 pub struct Row {
     pub label: String,
     pub value: String,
@@ -135,7 +140,7 @@ impl State {
     }
 
     fn friend_rows(&self) -> Vec<Row> {
-        let row = |label: &str, cmd| Row { label: label.into(), value: String::new(), icon: "icon:people".into(), cmd };
+        let row = |label: &str, cmd| Row { label: crate::lang::tr(label).into_owned(), value: String::new(), icon: "icon:people".into(), cmd };
         let f = &self.friends;
         if f.online.is_empty() {
             return vec![match f.stage {
@@ -147,7 +152,7 @@ impl State {
         }
         let one = |(i, f): (usize, &crate::friends::Friend)| Row {
             label: f.name.clone(),
-            value: f.game.clone().unwrap_or_else(|| f.status.into()),
+            value: f.game.clone().unwrap_or_else(|| crate::lang::tr(f.status).into_owned()),
             icon: f.avatar.as_ref().map_or("icon:person".into(), |p| p.to_string_lossy().into_owned()),
             cmd: Cmd::Friend(i),
         };
@@ -155,16 +160,21 @@ impl State {
     }
 
     fn rows_of(&self, page: usize, over_game: bool) -> Vec<Row> {
-        let row = |label: &str, value: String, icon: &str, cmd| Row { label: label.into(), value, icon: format!("icon:{icon}"), cmd };
+        let row = |label: &str, value: String, icon: &str, cmd| Row { label: crate::lang::tr(label).into_owned(), value, icon: format!("icon:{icon}"), cmd };
         let tile = |label: &str, icon, a| row(label, String::new(), icon, Cmd::Tile(a));
         let open = |label: &str, icon, uri: &str| tile(label, icon, TileAction::Open(uri.into()));
-        let set = |label: &str, icon, a: TileAction| row(label, self.tile_value(&a).unwrap_or_default().into(), icon, Cmd::Tile(a));
-        let item = |r: Ref| row(&self.item(r).title, String::new(), if r.app { "grid" } else { "disc" }, Cmd::Launch(r));
+        let set = |label: &str, icon, a: TileAction| row(label, crate::lang::tr(self.tile_value(&a).unwrap_or_default()).into_owned(), icon, Cmd::Tile(a));
+        let item = |r: Ref| Row {
+            label: self.item(r).title.clone(),
+            value: if self.open_as(&self.item(r).target).is_some() { t!("Running") } else { String::new() },
+            icon: if r.app { "icon:grid" } else { "icon:disc" }.into(),
+            cmd: Cmd::Launch(r),
+        };
         let games = row("My Games", self.games.len().to_string(), "pad", Cmd::Tile(TileAction::MyGames));
         let pins = row("My Pins", self.book.pins.len().to_string(), "pin", Cmd::Tile(TileAction::MyPins));
         let friends = || {
             let n = self.friends.online.len();
-            row("Friends", if self.friends.stage == Stage::Ready { format!("{n} online") } else { String::new() }, "people", Cmd::Friends)
+            row("Friends", if self.friends.stage == Stage::Ready { t!("{} online", n) } else { String::new() }, "people", Cmd::Friends)
         };
         match page {
             0 => {
@@ -174,6 +184,7 @@ impl State {
                 v
             }
             1 => vec![
+                tile("Switch Profile", "swap", TileAction::Profiles),
                 open("My Profile", "person", "steam://url/SteamIDMyProfile"),
                 friends(),
                 open("Active Downloads", "down", "steam://open/downloads"),
@@ -182,8 +193,15 @@ impl State {
             ],
             HOME => {
                 let mut v = vec![row("Home", String::new(), "screen", Cmd::Home)];
-                if over_game || self.running.is_some() {
-                    v.push(row("Return to Game", self.running.clone().unwrap_or_default(), "resume", Cmd::Resume));
+                let front = self.in_front().filter(|o| over_game && o.app);
+                match (self.open_game(), front) {
+                    (Some(g), _) => v.extend([row("Return to Game", g.title.clone(), "resume", Cmd::Resume), row("Close Game", g.title.clone(), "close", Cmd::Close(g.clone()))]),
+                    (None, Some(a)) => v.push(row("Return to App", a.title.clone(), "resume", Cmd::Resume)),
+                    (None, None) if over_game => v.push(row("Return to Game", String::new(), "resume", Cmd::Resume)),
+                    _ => {}
+                }
+                if let Some(a) = self.open_app() {
+                    v.push(row("Close App", a.title.clone(), "close", Cmd::Close(a.clone())));
                 }
                 v.push(friends());
                 // Pinned things first, then whatever was open lately.
@@ -200,12 +218,12 @@ impl State {
             // The player is drawn instead.
             MUSIC => vec![],
             _ => {
-                let sounds = self.settings.sound_set.name();
+                let sounds = self.sound_name();
                 let mut v = vec![
                     tile("Personalise", "brush", TileAction::Personalise),
                     tile("Profile", "person", TileAction::Settings(Page::Profile)),
                     set("Sounds", "sound", TileAction::Sounds),
-                    row("Sound Style", sounds.into(), "note", Cmd::SoundSet),
+                    row("Sound Style", sounds, "note", Cmd::SoundSet),
                 ];
                 // Changing this would pull the launcher in front of the game.
                 if !over_game {
@@ -365,12 +383,19 @@ impl State {
         self.play(Sound::Select);
         match cmd {
             Cmd::Nothing => {}
-            Cmd::Resume if self.running.is_some() => {
+            Cmd::Resume => match self.open_game().cloned() {
+                Some(g) => {
+                    self.close_guide(false, now);
+                    self.enter(g, now);
+                }
+                // Its window was not found, so go back to what was in front.
+                None => self.close_guide(true, now),
+            },
+            Cmd::Close(o) => {
                 self.close_guide(false, now);
-                self.fx.push(Effect::Resume);
+                self.fx.push(Effect::ShowLauncher);
+                self.ask_close(o, now);
             }
-            // Its window was not found, so go back to what was in front.
-            Cmd::Resume => self.close_guide(true, now),
             Cmd::Friends => {
                 let g = self.guide.as_mut().unwrap();
                 (g.friends, g.friend, g.top) = (true, 0, 0);
@@ -397,7 +422,7 @@ impl State {
             }
             Cmd::Tile(a) => {
                 use TileAction as T;
-                if matches!(a, T::MyGames | T::MyApps | T::MyPins | T::Friends | T::Personalise | T::Settings(_)) {
+                if matches!(a, T::MyGames | T::MyApps | T::MyPins | T::Friends | T::Profiles | T::Personalise | T::Settings(_)) {
                     self.leave_screens(now);
                     self.fx.push(Effect::ShowLauncher);
                 }
@@ -520,16 +545,36 @@ mod tests {
     fn return_to_game_finds_the_game_even_from_the_dashboard() {
         let mut s = open(false);
         assert!(!s.guide_rows().iter().any(|r| r.label == "Return to Game"));
-        s.running = Some("Portal 2".into());
+        let game = Open { title: "Portal 2".into(), windows: vec![5], ..Default::default() };
+        s.live.open = vec![Open { title: "Paint".into(), app: true, windows: vec![4], ..Default::default() }, game.clone()];
         select(&mut s, "Return to Game", 6.0);
         s.tick(7.0);
         let fx = s.take_effects();
-        assert!(fx.contains(&Effect::Resume) && fx.contains(&Effect::GuideGone { back_to_game: false }));
+        assert!(fx.contains(&Effect::Enter { window: 5, hide: true }) && fx.contains(&Effect::GuideGone { back_to_game: false }));
         // Its window is unknown: whatever was in front comes back.
         let mut s = open(true);
         select(&mut s, "Return to Game", 6.0);
         s.tick(7.0);
         assert!(s.take_effects().contains(&Effect::GuideGone { back_to_game: true }));
+    }
+
+    #[test]
+    fn what_is_open_can_be_closed_from_the_guide() {
+        let mut s = open(true);
+        s.live.open = vec![Open { title: "Netflix".into(), app: true, windows: vec![4], ..Default::default() }, Open { title: "Portal 2".into(), windows: vec![5], ..Default::default() }];
+        let names = |s: &State| s.guide_rows().iter().map(|r| format!("{} {}", r.label, r.value).trim().to_string()).take(4).collect::<Vec<_>>();
+        assert_eq!(names(&s), ["Home", "Return to Game Portal 2", "Close Game Portal 2", "Friends"], "an app that was not opened from here is left alone");
+        s.live.front = Some(4);
+        assert_eq!(names(&s)[3], "Close App Netflix");
+        select(&mut s, "Close App", 6.0);
+        s.tick(7.0);
+        assert!(s.take_effects().contains(&Effect::Close(vec![4])));
+        let mut s = open(true);
+        s.live.open = vec![Open { title: "Portal 2".into(), windows: vec![5], ..Default::default() }];
+        select(&mut s, "Close Game", 6.0);
+        s.tick(7.0);
+        let fx = s.take_effects();
+        assert!(s.question.is_some() && fx.contains(&Effect::ShowLauncher) && !fx.contains(&Effect::Close(vec![5])), "a game is asked about first");
     }
 
     #[test]
@@ -568,7 +613,8 @@ mod tests {
                     .map(|i| crate::library::Game { title: format!("G{i}"), target: format!("x{i}"), last_played: i, ..Default::default() })
                     .collect(),
             );
-            s.running = Some("G1".into());
+            s.live.open = vec![Open { title: "G1".into(), windows: vec![1], ..Default::default() }, Open { title: "A".into(), app: true, windows: vec![2], ..Default::default() }];
+            s.live.front = Some(2);
             for p in (0..PAGES).filter(|&p| p != MUSIC) {
                 s.guide_page(p, 6.0);
                 let rows = s.guide_rows();

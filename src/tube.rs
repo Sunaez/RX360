@@ -3,7 +3,8 @@
 //! opens VacuumTube's own page, and never downloads or runs an installer itself.
 use crate::{
     lists::{Answer, Question},
-    state::{Effect, State, YOUTUBE},
+    state::{Effect, State, What, YOUTUBE},
+    t,
 };
 use std::path::PathBuf;
 
@@ -43,8 +44,7 @@ impl State {
     /// The YouTube tile was pressed.
     pub(crate) fn youtube(&mut self, now: f64) {
         if !CAN_INSTALL && self.tube.installed.is_none() {
-            self.remember(YOUTUBE);
-            return self.fx.push(Effect::Open { target: "https://www.youtube.com".into(), args: String::new(), game: false });
+            return self.youtube_site(now);
         }
         // It may have been installed since the last time.
         let Some((_, have)) = &self.tube.installed else {
@@ -56,8 +56,8 @@ impl State {
         match self.tube.update().filter(|n| *n != self.settings.tube_skip) {
             Some(n) => {
                 self.question = Some(Question {
-                    title: "Update YouTube?".into(),
-                    text: format!("VacuumTube {n} is available. You have {have}. Its download page can be opened in your browser."),
+                    title: t!("Update YouTube?"),
+                    text: t!("VacuumTube {} is available. You have {}. Its download page can be opened in your browser.", n, have),
                     answers: vec![("Open without updating", Answer::OpenYoutube), ("Open the download page", Answer::TubePage), ("Skip this version", Answer::SkipUpdate)],
                     sel: 0,
                     opened: now,
@@ -71,13 +71,19 @@ impl State {
         let Some((exe, _)) = self.tube.installed.clone() else { return };
         self.remember(YOUTUBE);
         let args = if self.settings.fullscreen { "--fullscreen" } else { "" };
-        self.fx.push(Effect::Open { target: exe.to_string_lossy().into_owned(), args: args.into(), game: true });
-        self.say("Starting YouTube", now);
+        self.fx.push(Effect::Open { target: exe.to_string_lossy().into_owned(), args: args.into(), what: What::App });
+        self.begin("YouTube", YOUTUBE, true, now);
+    }
+
+    pub(crate) fn youtube_site(&mut self, now: f64) {
+        self.remember(YOUTUBE);
+        self.fx.push(Effect::Open { target: "https://www.youtube.com".into(), args: String::new(), what: What::Site });
+        self.begin("YouTube", YOUTUBE, true, now);
     }
 
     /// VacuumTube's own page, in the browser, which makes its own checks of what is downloaded.
     pub(crate) fn youtube_page(&mut self, now: f64) {
-        self.fx.push(Effect::Open { target: format!("{RELEASES}/latest"), args: String::new(), game: false });
+        self.fx.push(Effect::Open { target: format!("{RELEASES}/latest"), args: String::new(), what: What::Link });
         self.say("Press YouTube again after installing", now);
     }
 
@@ -93,8 +99,8 @@ impl State {
                     return self.open_youtube(now);
                 }
                 self.question = Some(Question {
-                    title: "Get YouTube?".into(),
-                    text: "YouTube here needs VacuumTube, a free program by shy1132. RX360 does not install it for you: its download page on GitHub opens in your browser.".into(),
+                    title: t!("Get YouTube?"),
+                    text: t!("YouTube here needs VacuumTube, a free program by shy1132. RX360 does not install it for you: its download page on GitHub opens in your browser."),
                     answers: vec![("Open the download page", Answer::TubePage), ("Use the YouTube website", Answer::TubeSite), ("Not now", Answer::Nothing)],
                     sel: 0,
                     opened: now,
@@ -195,7 +201,10 @@ mod tests {
         s.tube_event(have("2.1.0"), 1.0);
         s.tube_event(Event::Latest("2.1.1".into()), 1.0);
         s.take_effects();
-        let opens = |s: &mut State| s.take_effects().iter().any(|e| matches!(e, Effect::Open { target, .. } if target.ends_with("VacuumTube.exe")));
+        let opens = |s: &mut State| {
+            s.live.starting = None;
+            s.take_effects().iter().any(|e| matches!(e, Effect::Open { target, .. } if target.ends_with("VacuumTube.exe")))
+        };
         s.youtube(2.0);
         assert!(s.question.is_some() && !opens(&mut s));
         s.input(crate::state::Action::Activate, 3.0);

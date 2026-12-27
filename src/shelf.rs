@@ -6,7 +6,8 @@ use crate::{
     lists::{EntryFor, List, Purpose},
     picker::Kind,
     settings::Page,
-    state::{Action, Effect, Hit, Ref, Sort, State, View, YOUTUBE},
+    state::{Action, Effect, Hit, Ref, Sort, State, View, What, YOUTUBE},
+    t,
 };
 use std::{cmp::Reverse, collections::HashMap};
 
@@ -86,6 +87,11 @@ pub struct Details {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Do {
     Launch,
+    /// Close it, or open it once more, while it is open.
+    Close,
+    Again,
+    /// Take it out of what was opened recently.
+    Forget,
     Pin,
     Artwork,
     Open(&'static str),
@@ -106,6 +112,8 @@ pub enum Screen {
     Settings(Page, List),
     /// All the folders of gamer pictures, or one of them.
     Gamer(Option<usize>, List),
+    /// Who is using the dashboard.
+    People(List),
 }
 
 /// How far along a list to start so that a row stays in view.
@@ -345,7 +353,7 @@ impl State {
 
     pub fn drop_label(&self, w: Which, d: Drop) -> (&'static str, String) {
         match d {
-            Drop::Add => ("", if w == Which::Games { "Add a game" } else { "Add an app" }.into()),
+            Drop::Add => ("", if w == Which::Games { t!("Add a game") } else { t!("Add an app") }),
             _ => {
                 let rows = self.menu_rows(w, d);
                 (if d == Drop::Sort { "Sort by" } else if d == Drop::Show { "Show me" } else { "View" }, rows.into_iter().find(|r| r.2).map_or(String::new(), |r| r.0))
@@ -357,11 +365,11 @@ impl State {
     pub fn menu_rows(&self, w: Which, d: Drop) -> Vec<(String, String, bool)> {
         if d == Drop::Sort {
             let now = self.sort_of(w);
-            return sorts(w).iter().map(|&(n, s)| (n.into(), String::new(), s == now)).collect();
+            return sorts(w).iter().map(|&(n, s)| (crate::lang::tr(n).into_owned(), String::new(), s == now)).collect();
         }
         if d == Drop::View {
             let now = self.layout_of(w);
-            return VIEWS.iter().map(|&(n, v)| (n.into(), String::new(), v == now)).collect();
+            return VIEWS.iter().map(|&(n, v)| (crate::lang::tr(n).into_owned(), String::new(), v == now)).collect();
         }
         let (now, all) = (self.show_of(w), self.all_of(w));
         self.show_choices(w, &all).into_iter().map(|(n, s)| (n, all.iter().filter(|&&r| self.matches(r, &s)).count().to_string(), s == now)).collect()
@@ -369,7 +377,7 @@ impl State {
 
     fn show_choices(&self, w: Which, all: &[Ref]) -> Vec<(String, Show)> {
         let any = |s: &Show| all.iter().any(|&r| self.matches(r, s));
-        let row = |n: &str, s: Show| (n.to_string(), s);
+        let row = |n: &str, s: Show| (crate::lang::tr(n).into_owned(), s);
         let mut v = match w {
             Which::Games => vec![row("All games", Show::All), row("Steam", Show::From(Source::Steam)), row("Added by me", Show::From(Source::Own)), row("My pins", Show::Pinned)],
             Which::Apps => vec![
@@ -536,24 +544,31 @@ impl State {
     pub fn details_rows(&self, d: &Details) -> Vec<(String, &'static str, Do)> {
         let Some(r) = self.find(&d.target) else { return vec![] };
         let g = self.item(r);
-        let row = |n: &str, i, a| (n.to_string(), i, a);
-        let what = if r.app { "App" } else { "Game" };
-        let mut v = vec![row(if r.app { "Open" } else { "Play Now" }, "resume", Do::Launch)];
+        let row = |n: &str, i, a| (crate::lang::tr(n).into_owned(), i, a);
+        let either = |app: &'static str, game: &'static str| if r.app { app } else { game };
+        let mut v = vec![row(either("Open", "Play Now"), "resume", Do::Launch)];
         if g.target == YOUTUBE {
             if self.tube.installed.is_none() && crate::tube::CAN_INSTALL {
                 v[0] = row("Get VacuumTube", "down", Do::Launch);
             } else if let Some(n) = self.tube.update() {
-                v.push(row(&format!("Get version {n}"), "refresh", Do::Update));
+                v.push(row(&t!("Get version {}", n), "refresh", Do::Update));
+            }
+        }
+        if self.open_as(&g.target).is_some_and(|o| !o.windows.is_empty()) {
+            v[0] = row(either("Switch to It", "Resume"), "resume", Do::Launch);
+            v.insert(1, row(either("Close App", "Close Game"), "close", Do::Close));
+            if r.app {
+                v.insert(2, row("Open a New Window", "plus", Do::Again));
             }
         }
         let pinned = self.book.pins.contains(&g.target);
-        v.push(row(&format!("{} {what}", if pinned { "Unpin" } else { "Pin" }), "pin", Do::Pin));
+        v.push(row(if pinned { either("Unpin App", "Unpin Game") } else { either("Pin App", "Pin Game") }, "pin", Do::Pin));
         if d.tile.is_some() {
             v.push(row("Use Another App Here", "swap", Do::Swap));
         }
         if let Some((t, w)) = d.tile.as_ref().and_then(|t| Some((t, self.book.tiles.get(t)?))) {
             let first = self.layout.tabs.iter().flat_map(|x| &x.tiles).find(|x| x.id == *t).map_or(&w.label, |x| &x.label);
-            v.push(row(&format!("Put {first} Back"), "refresh", Do::SwapBack));
+            v.push(row(&t!("Put {} Back", crate::lang::tr(first)), "refresh", Do::SwapBack));
         }
         v.push(row("Change Artwork", "brush", Do::Artwork));
         if g.source == Source::Steam {
@@ -567,7 +582,10 @@ impl State {
         if g.place.is_some() {
             v.push(row("Show in Folder", "folder", Do::ShowFile));
         }
-        v.push(row(&format!("{} {what}", if self.is_hidden(g) { "Unhide" } else { "Hide" }), "hide", Do::Hide));
+        if g.last_played > 0 {
+            v.push(row("Remove from Recent", "clock", Do::Forget));
+        }
+        v.push(row(if self.is_hidden(g) { either("Unhide App", "Unhide Game") } else { either("Hide App", "Hide Game") }, "hide", Do::Hide));
         if g.source == Source::Own {
             v.push(row("Remove", "bin", Do::Remove));
         }
@@ -598,22 +616,36 @@ impl State {
                 let g = self.item(r).clone();
                 match rows.swap_remove(sel.min(last)).2 {
                     Do::Launch => self.launch(r, now),
+                    Do::Again => self.start(r, now),
+                    Do::Close => {
+                        if let Some(o) = self.open_as(&target).cloned() {
+                            self.ask_close(o, now);
+                        }
+                    }
+                    Do::Forget => {
+                        self.forget(&target);
+                        self.say(t!("{} is no longer under recent", g.title), now);
+                    }
                     Do::Update => self.youtube_page(now),
                     Do::Pin => {
                         let on = toggle(&mut self.book.pins, &target);
-                        self.say(format!("{} {}", g.title, if on { "is in My Pins" } else { "is no longer pinned" }), now);
+                        self.say(if on { t!("{} is in My Pins", g.title) } else { t!("{} is no longer pinned", g.title) }, now);
                         self.book_changed();
                     }
                     Do::Hide => {
                         let on = toggle(&mut self.book.hidden, &target);
-                        let where_ = if r.app { "My Apps" } else { "My Games" };
-                        self.say(if on { format!("Hidden. Find it under Show me > Hidden in {where_}") } else { format!("Back in {where_}") }, now);
+                        self.say(match (on, r.app) {
+                            (true, true) => "Hidden. Find it under Show me > Hidden in My Apps",
+                            (true, false) => "Hidden. Find it under Show me > Hidden in My Games",
+                            (false, true) => "Back in My Apps",
+                            (false, false) => "Back in My Games",
+                        }, now);
                         self.book_changed();
                     }
                     Do::Artwork => self.open_picker(r, Kind::Cover, now),
                     Do::Open(url) => {
                         let id = target.rsplit('/').next().unwrap_or_default();
-                        self.fx.push(Effect::Open { target: format!("{url}{id}"), args: String::new(), game: false });
+                        self.fx.push(Effect::Open { target: format!("{url}{id}"), args: String::new(), what: What::Link });
                     }
                     Do::Rename => self.open_entry(EntryFor::Rename { app: r.app, target }, g.title, now),
                     Do::ShowFile => self.fx.extend(g.place.map(Effect::ShowFile)),
@@ -685,7 +717,7 @@ impl State {
                 now < s.opened + 0.2 || !s.scroll.done(now) || s.scales.values().any(|t| !t.done(now)) || s.menu.as_ref().is_some_and(|m| now < m.opened + 0.2)
             }
             Screen::Details(d) => now < d.opened + 0.3,
-            Screen::Chooser(_, l) | Screen::Friends(l) | Screen::Settings(_, l) | Screen::Gamer(_, l) => now < l.opened + 0.2 || !l.scroll.done(now),
+            Screen::Chooser(_, l) | Screen::Friends(l) | Screen::Settings(_, l) | Screen::Gamer(_, l) | Screen::People(l) => now < l.opened + 0.2 || !l.scroll.done(now),
         })
     }
 }

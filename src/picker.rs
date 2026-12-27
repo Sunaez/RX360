@@ -6,7 +6,7 @@ use crate::{
     library::Game,
     osk::Osk,
     lists::Keys,
-    state::{Action, Effect, Ref, State},
+    state::{Action, Effect, Ref, State, What},
 };
 use std::path::PathBuf;
 
@@ -261,7 +261,7 @@ impl State {
                 let ask = match &p.stage {
                     Stage::NeedKey { .. } => {
                         self.play(Sound::Select);
-                        return self.fx.push(Effect::Open { target: KEY_PAGE.into(), args: String::new(), game: false });
+                        return self.fx.push(Effect::Open { target: KEY_PAGE.into(), args: String::new(), what: What::Link });
                     }
                     Stage::Matches(m) => {
                         let Some(it) = m.get(sel).cloned() else { return };

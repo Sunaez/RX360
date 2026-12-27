@@ -233,8 +233,22 @@ pub fn run(args: &[String]) -> Res<()> {
                 }
                 continue;
             }
+            // The first game of the library is open, and an app.
             "running" => {
-                s.running = Some("Ember Coast".into());
+                let open = |g: &Game, app| crate::play::Open { title: g.title.clone(), target: Some(g.target.clone()), app, windows: vec![1 + app as isize], ..Default::default() };
+                let apps = s.apps.iter().filter(|a| a.title == "Spotify").map(|a| open(a, true));
+                s.live.open = s.games.iter().take(1).map(|g| open(g, false)).chain(apps).collect();
+                continue;
+            }
+            "screens" => {
+                s.monitors = ["Screen 1, 2560 x 1440", "Screen 2, 1920 x 1080"].iter().enumerate().map(|(i, n)| (i.to_string(), n.to_string())).collect();
+                continue;
+            }
+            "others" => {
+                for (i, n) in ["Mara", "Tobi"].iter().enumerate() {
+                    let picture = arg(6).map(|d| format!("{d}/cover{i}.png").into());
+                    s.people.list.push(crate::people::Person { id: (i + 1).to_string(), name: n.to_string(), picture });
+                }
                 continue;
             }
             "song" => {
@@ -265,6 +279,9 @@ pub fn run(args: &[String]) -> Res<()> {
                 let mut all = serde_json::to_value(&s.settings)?;
                 all[k] = serde_json::from_str(v)?;
                 s.settings = serde_json::from_value(all)?;
+                crate::lang::choose(&s.settings.language, std::path::Path::new("."));
+                let at = crate::lang::Local { year: 2026, month: 12, day: 26, weekday: 6, hour: 20, minute: 45 };
+                (s.clock, s.date) = (crate::lang::clock(at, s.settings.clock_24), crate::lang::date(at, s.settings.date, 1));
                 continue;
             }
             // The artwork picker, with pictures from the folder in the last argument.

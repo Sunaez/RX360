@@ -4,15 +4,20 @@ use crate::{
     friends::Stage,
     gamer::Cell,
     library::Game,
+    lang::tr,
     lists::{EntryFor, FRIENDS, List, Purpose, ROWS},
+    looks::{self, ACCENTS, Motion, THEMES},
+    people::{CARDS, MOST},
+    play::{HINT, STARTING_IN, STARTING_OUT},
     settings::{Item, Page},
     scene::*,
     shelf::{COLUMNS, Details, Drop, GRID_H, MENU_ROWS, STRIP_X, Screen, Shelf, Which, source_name},
-    state::{Hit, State, THEMES},
+    state::{Hit, State},
+    t,
 };
 
 /// Left edge and width of the buttons above the covers, and how far in what is chosen starts.
-const DROPS: [(f64, f64, f64); 4] = [(STRIP_X, 268.0, 82.0), (STRIP_X + 278.0, 304.0, 94.0), (STRIP_X + 592.0, 138.0, 60.0), (STRIP_X + 740.0, 158.0, 36.0)];
+const DROPS: [(f64, f64, f64); 4] = [(STRIP_X, 268.0, 82.0), (STRIP_X + 278.0, 304.0, 94.0), (STRIP_X + 592.0, 168.0, 60.0), (STRIP_X + 770.0, 200.0, 36.0)];
 /// An open menu is at least this wide.
 const MENU_W: f64 = 180.0;
 const DROP_Y: f64 = 112.0;
@@ -44,6 +49,7 @@ pub fn draw([l, top, over]: [&mut Layer; 3], s: &State, screen: &Screen, pics: P
         Screen::Chooser(p, v) => chooser(l, s, p, v, &rise(g, v.opened, now), now),
         Screen::Friends(v) => friends(l, s, v, &rise(g, v.opened, now), now),
         Screen::Gamer(at, v) => pictures(l, s, *at, v, &rise(g, v.opened, now), now),
+        Screen::People(v) => people(l, s, v, pics, &rise(g, v.opened, now)),
         Screen::Settings(p, v) => settings(l, s, *p, v, pics, &rise(g, v.opened, now), now),
     }
 }
@@ -59,7 +65,7 @@ fn file(p: &std::path::Path) -> String {
 }
 
 fn accent(s: &State) -> Rgba {
-    rgb(s.settings.accent, 0)
+    rgb(crate::scene::accent(s), 0)
 }
 
 pub fn shelf(l: &mut Layer, top: &mut Layer, s: &State, v: &Shelf, g: &Group, now: f64) {
@@ -73,16 +79,18 @@ pub fn shelf(l: &mut Layer, top: &mut Layer, s: &State, v: &Shelf, g: &Group, no
         let (x, w, into) = DROPS[i];
         let on = v.bar == Some(i);
         panel(l, s, g, [x, DROP_Y, w, DROP_H], on, 0.36);
-        if on && !glassy(s) {
+        if on && straight(s) {
             l.fill(g, [x, DROP_Y + DROP_H - 2.0, w, 2.0], WHITE);
         }
         let (name, value) = s.drop_label(v.which, *d);
         if *d == Drop::Add {
             l.image(g, [x + 10.0, DROP_Y + 8.0, 18.0, 18.0], "icon:plus".into());
-            l.text(g, &value, 17.0, 600, WHITE, x + 36.0, DROP_Y + 5.0, Align::Left, w - 44.0, 1);
+            l.raw(g, &value, 17.0, 600, WHITE, x + 36.0, DROP_Y + 5.0, Align::Left, w - 44.0, 1);
         } else {
-            l.text(g, name, 17.0, 400, grey(1.0, 0.72), x + 12.0, DROP_Y + 5.0, Align::Left, 80.0, 1);
-            l.text(g, &value, 17.0, 600, WHITE, x + into, DROP_Y + 5.0, Align::Left, w - into - 32.0, 1);
+            // Longer words take room from what is chosen.
+            let into = into.max(20.0 + tr(name).chars().count() as f64 * 8.2 * s.settings.text_size as f64 / 100.0).min(w * 0.55);
+            l.text(g, name, 17.0, 400, grey(1.0, 0.72), x + 12.0, DROP_Y + 5.0, Align::Left, into - 14.0, 1);
+            l.raw(g, &value, 17.0, 600, WHITE, x + into, DROP_Y + 5.0, Align::Left, w - into - 32.0, 1);
             l.image(g, [x + w - 28.0, DROP_Y + 9.0, 16.0, 16.0], "icon:chevron".into());
         }
     }
@@ -91,7 +99,7 @@ pub fn shelf(l: &mut Layer, top: &mut Layer, s: &State, v: &Shelf, g: &Group, no
         let msg = if looking && v.which != Which::Pins { "Looking on this PC" } else if all { empty } else { "Nothing matches. Choose something else under Show me." };
         l.text(g, msg, 22.0, 300, WHITE, STRIP_X, 300.0, Align::Left, 1100.0, 1);
     } else {
-        l.text(g, &format!("{} of {}", v.sel + 1, v.view.len()), 19.0, 300, WHITE, 1280.0 - STRIP_X - 300.0, DROP_Y + 4.0, Align::Right, 300.0, 1);
+        l.raw(g, &t!("{} of {}", v.sel + 1, v.view.len()), 19.0, 300, WHITE, 1280.0 - STRIP_X - 300.0, DROP_Y + 4.0, Align::Right, 300.0, 1);
     }
     // Only covers on screen are drawn, however large the library is.
     let (clip, from, to) = if v.grid {
@@ -139,16 +147,20 @@ fn face_rect([x, y, w, _]: [f64; 4]) -> [f64; 4] {
 
 fn cover(l: &mut Layer, s: &State, g: &Group, game: &Game, app: bool, r: [f64; 4], focus: f64) {
     let [x, y, w, h] = r;
-    let g = &g.zoomed(1.0 + 0.07 * focus, x + w / 2.0, y + h / 2.0);
+    let g = &g.zoomed(grown(s, focus), x + w / 2.0, y + h / 2.0);
     if focus > 0.0 {
         l.shadow(g, [x + 6.0, y + 6.0, w, h], 18.0, 0.42 * focus as f32);
     }
     let big = w > 150.0;
     // In a grid the size alone says too little about which one is selected.
     let on = !big && focus > 0.5;
-    l.fill(g, r, if on { accent(s) } else { grey(0.957, 1.0) });
+    let round = if s.settings.high_contrast { 0.0 } else { s.settings.corners.radius() * if big { 0.6 } else { 0.4 } };
+    l.round(g, r, if on { accent(s) } else { grey(0.957, 1.0) }, round);
     let f = face_rect(r);
-    face(l, s, g, game, app, f);
+    face(l, s, g, game, app, f, round * 0.7);
+    if s.open_as(&game.target).is_some() {
+        running(l, g, f[0] + 7.0, f[1] + f[3] - 29.0);
+    }
     if s.book.pins.contains(&game.target) {
         let k = if big { 26.0 } else { 20.0 };
         let (px, py) = (f[0] + f[2] - k - k * 0.23, f[1] + k * 0.23);
@@ -157,19 +169,20 @@ fn cover(l: &mut Layer, s: &State, g: &Group, game: &Game, app: bool, r: [f64; 4
     }
     let under = f[1] + f[3];
     if big {
-        l.text(g, &game.title, 16.0, 600, grey(0.33, 1.0), x + 12.0, under + 8.0, Align::Left, w - 24.0, 2);
+        l.raw(g, &game.title, 16.0, 600, grey(0.33, 1.0), x + 12.0, under + 8.0, Align::Left, w - 24.0, 2);
     } else {
-        l.text(g, &game.title, 14.0, 600, if on { WHITE } else { grey(0.33, 1.0) }, x + 6.0, under + 5.0, Align::Left, w - 12.0, 1);
+        l.raw(g, &game.title, 14.0, 600, if on { WHITE } else { grey(0.33, 1.0) }, x + 6.0, under + 5.0, Align::Left, w - 12.0, 1);
     }
+    frame(l, s, g, r, round, focus);
 }
 
 /// The upright picture of a game or app: its cover, or else its icon or name on a colour.
-fn face(l: &mut Layer, s: &State, g: &Group, game: &Game, app: bool, r: [f64; 4]) {
+fn face(l: &mut Layer, s: &State, g: &Group, game: &Game, app: bool, r: [f64; 4], round: f64) {
     let (a, b) = item_colours(s, game, app);
-    l.grad(g, r, a, b, [1.0, 1.0]);
+    l.slab(g, r, a, b, round);
     let [x, y, w, h] = r;
     match (&game.cover, &game.icon) {
-        (Some(p), _) => l.image(g, r, file(p)),
+        (Some(p), _) => l.photo(g, r, file(p), round),
         (None, Some(i)) => {
             let k = (w * 0.55).round();
             l.image(g, [x + (w - k) / 2.0, y + (h - k) / 2.0, k, k], file(i));
@@ -180,7 +193,7 @@ fn face(l: &mut Layer, s: &State, g: &Group, game: &Game, app: bool, r: [f64; 4]
         }
         (None, None) => {
             let size = if w > 150.0 { 22.0 } else { 15.0 };
-            l.text(g, &game.title, size, 300, WHITE, x + size * 0.55, y + size * 0.7, Align::Left, w - size * 1.1, 6)
+            l.raw(g, &game.title, size, 300, WHITE, x + size * 0.55, y + size * 0.7, Align::Left, w - size * 1.1, 6)
         }
     }
 }
@@ -205,8 +218,8 @@ fn menu(l: &mut Layer, s: &State, v: &Shelf, g: &Group, now: f64) {
         if *current {
             l.tinted(g, [x + 10.0, ry + 10.0, 18.0, 18.0], "icon:tick".into(), ink);
         }
-        l.text(g, label, 18.0, 600, ink, x + 36.0, ry + 6.0, Align::Left, w - 100.0, 1);
-        l.text(g, count, 16.0, 400, ink, x + w - 70.0, ry + 8.0, Align::Right, 56.0, 1);
+        l.raw(g, label, 18.0, 600, ink, x + 36.0, ry + 6.0, Align::Left, w - 100.0, 1);
+        l.raw(g, count, 16.0, 400, ink, x + w - 70.0, ry + 8.0, Align::Right, 56.0, 1);
     }
     if rows.len() > MENU_ROWS {
         let n = rows.len() as f64;
@@ -217,13 +230,16 @@ fn menu(l: &mut Layer, s: &State, v: &Shelf, g: &Group, now: f64) {
 /// "3 days ago", from Unix seconds.
 fn ago(then: u64, now: u64) -> String {
     let n = now.saturating_sub(then);
-    let some = |n: u64, what: &str| format!("{n} {what}{} ago", if n == 1 { "" } else { "s" });
     match n {
-        0..3600 => "just now".into(),
-        3600..86_400 => some(n / 3600, "hour"),
-        86_400..2_592_000 => some(n / 86_400, "day"),
-        2_592_000..31_536_000 => some(n / 2_592_000, "month"),
-        _ => some(n / 31_536_000, "year"),
+        0..3600 => t!("just now"),
+        3600..7200 => t!("1 hour ago"),
+        7200..86_400 => t!("{} hours ago", n / 3600),
+        86_400..172_800 => t!("1 day ago"),
+        172_800..2_592_000 => t!("{} days ago", n / 86_400),
+        2_592_000..5_184_000 => t!("1 month ago"),
+        5_184_000..31_536_000 => t!("{} months ago", n / 2_592_000),
+        31_536_000..63_072_000 => t!("1 year ago"),
+        _ => t!("{} years ago", n / 31_536_000),
     }
 }
 
@@ -241,7 +257,7 @@ fn details(l: &mut Layer, s: &State, d: &Details, g: &Group, now: f64) {
     let (a, b) = item_colours(s, item, r.app);
     let dark = |c: Rgba| [c[0] * 0.5, c[1] * 0.5, c[2] * 0.5, 1.0];
     l.grad(still, [-2000.0, -2000.0, 5280.0, 4720.0], dark(a), dark(b), [0.0, 1.0]);
-    if let Some(p) = item.hero.as_ref().or(item.wide.as_ref()) {
+    if let Some(p) = item.hero.as_ref().or(item.wide.as_ref()).filter(|_| !s.settings.high_contrast) {
         l.image(still, s.window, file(p));
     }
     l.fill(still, s.window, [0.0, 0.0, 0.0, 0.42]);
@@ -251,35 +267,42 @@ fn details(l: &mut Layer, s: &State, d: &Details, g: &Group, now: f64) {
     let g = &rise(g, d.opened, now);
     let art = [STRIP_X, 122.0, 276.0, 414.0];
     l.shadow(g, [art[0] + 8.0, art[1] + 8.0, art[2], art[3]], 22.0, 0.6);
-    face(l, s, g, item, r.app, art);
+    let round = if s.settings.high_contrast { 0.0 } else { s.settings.corners.radius() * 0.6 };
+    face(l, s, g, item, r.app, art, round);
+    let open = s.open_as(&item.target).is_some();
+    if open {
+        running(l, g, art[0] + 9.0, art[1] + art[3] - 31.0);
+    }
 
-    l.text(g, &item.title, 40.0, 300, WHITE, DETAIL_X, 108.0, Align::Left, 815.0, 1);
+    l.raw(g, &item.title, 40.0, 300, WHITE, DETAIL_X, 108.0, Align::Left, 815.0, 1);
     let info = item.info.as_deref();
-    let mut facts: Vec<String> = vec![source_name(item).into()];
+    let mut facts: Vec<String> = vec![if source_name(item).is_empty() { String::new() } else { tr(source_name(item)).into_owned() }];
     if let Some(i) = info {
-        facts.extend([i.genres.iter().take(3).cloned().collect::<Vec<_>>().join(", "), i.by.clone()]);
+        facts.extend([i.genres.iter().take(3).map(|g| tr(g)).collect::<Vec<_>>().join(", "), i.by.clone()]);
         facts.extend(i.year.map(|y| y.to_string()));
     }
     facts.retain(|f| !f.is_empty());
-    l.text(g, &facts.join("   |   "), 17.0, 600, grey(1.0, 0.85), DETAIL_X, 166.0, Align::Left, 815.0, 1);
+    l.raw(g, &facts.join("   |   "), 17.0, 600, grey(1.0, 0.85), DETAIL_X, 166.0, Align::Left, 815.0, 1);
     let last = match (item.last_played, r.app) {
-        (0, true) => "Not opened from here yet".into(),
-        (0, false) => "Not played yet".into(),
-        (t, app) => format!("Last {} {}", if app { "opened" } else { "played" }, ago(t, crate::library::unix_now())),
+        _ if open => t!("Open now"),
+        (0, true) => t!("Not opened from here yet"),
+        (0, false) => t!("Not played yet"),
+        (t, true) => t!("Last opened {}", ago(t, crate::library::unix_now())),
+        (t, false) => t!("Last played {}", ago(t, crate::library::unix_now())),
     };
-    l.text(g, &last, 17.0, 400, grey(1.0, 0.7), DETAIL_X, 190.0, Align::Left, 815.0, 1);
+    l.raw(g, &last, 17.0, 400, grey(1.0, 0.7), DETAIL_X, 190.0, Align::Left, 815.0, 1);
     let about = info.map(|i| i.about.as_str()).unwrap_or_default();
-    l.text(g, about, 17.0, 400, grey(1.0, 0.92), DETAIL_X, 222.0, Align::Left, 780.0, 3);
+    l.raw(g, about, 17.0, 400, grey(1.0, 0.92), DETAIL_X, 222.0, Align::Left, 780.0, 3);
 
     for (i, (label, icon, _)) in s.details_rows(d).iter().enumerate() {
         let r = detail_rect(i);
         let on = i == d.sel;
         panel(l, s, g, r, on, 0.45);
-        if on && !glassy(s) {
+        if on && straight(s) {
             l.fill(g, [r[0], r[1], 3.0, r[3]], WHITE);
         }
         l.image(g, [r[0] + 14.0, r[1] + 8.0, 20.0, 20.0], format!("icon:{icon}"));
-        l.text(g, label, 18.0, if i == 0 { 600 } else { 400 }, WHITE, r[0] + 46.0, r[1] + 5.0, Align::Left, r[2] - 56.0, 1);
+        l.raw(g, label, 18.0, if i == 0 { 600 } else { 400 }, WHITE, r[0] + 46.0, r[1] + 5.0, Align::Left, r[2] - 56.0, 1);
     }
     let x = button(l, g, 112.0, "A", A, "Select");
     let x = button(l, g, x, "Y", Y, "Artwork");
@@ -288,14 +311,14 @@ fn details(l: &mut Layer, s: &State, d: &Details, g: &Group, now: f64) {
 
 fn chooser(l: &mut Layer, s: &State, p: &Purpose, v: &List, g: &Group, now: f64) {
     let (title, hint) = match p {
-        Purpose::AddGame => ("add a game".into(), "Choose a game that is on this PC. Covers are looked for by its name."),
-        Purpose::AddApp => ("add an app".into(), "Every app Windows lists is in My Apps already. Add others here."),
-        Purpose::Replace(id) => (format!("replace {}", s.tile_label(id)), "Choose what its tile opens."),
+        Purpose::AddGame => (t!("add a game"), "Choose a game that is on this PC. Covers are looked for by its name."),
+        Purpose::AddApp => (t!("add an app"), "Every app Windows lists is in My Apps already. Add others here."),
+        Purpose::Replace(id) => (t!("replace {}", tr(s.tile_label(id))), "Choose what its tile opens."),
     };
-    l.text(g, &title, 44.0, 300, WHITE, LIST_X, 40.0, Align::Left, 900.0, 1);
+    l.raw(g, &title, 44.0, 300, WHITE, LIST_X, 40.0, Align::Left, 900.0, 1);
     l.text(g, hint, 17.0, 400, grey(1.0, 0.8), LIST_X, 106.0, Align::Left, 1100.0, 1);
     let rows = s.choices(p);
-    l.text(g, &format!("{} of {}", v.sel + 1, rows.len()), 19.0, 300, WHITE, 899.0, 104.0, Align::Right, 300.0, 1);
+    l.raw(g, &t!("{} of {}", v.sel + 1, rows.len()), 19.0, 300, WHITE, 899.0, 104.0, Align::Right, 300.0, 1);
     let up = v.scroll.at(now);
     let clip = &Group { clip: g.rect([0.0, LIST_Y - 2.0, 1280.0, LIST_ROW * ROWS as f64 + 2.0]), ..*g };
     for (i, c) in rows.iter().enumerate().skip(up as usize).take(ROWS + 1) {
@@ -303,7 +326,7 @@ fn chooser(l: &mut Layer, s: &State, p: &Purpose, v: &List, g: &Group, now: f64)
         let on = i == v.sel;
         panel(l, s, clip, [LIST_X, y, LIST_W, LIST_ROW - 4.0], on, 0.3);
         l.image(clip, [LIST_X + 12.0, y + 8.0, 30.0, 30.0], c.icon.clone().unwrap_or("icon:grid".into()));
-        l.text(clip, &c.label, 20.0, 400, WHITE, LIST_X + 58.0, y + 9.0, Align::Left, 780.0, 1);
+        l.raw(clip, &c.label, 20.0, 400, WHITE, LIST_X + 58.0, y + 9.0, Align::Left, 780.0, 1);
         l.text(clip, c.note, 16.0, 400, grey(1.0, 0.7), LIST_X + 850.0, y + 12.0, Align::Right, 250.0, 1);
     }
     if s.scanning_apps {
@@ -343,7 +366,7 @@ fn friends(l: &mut Layer, s: &State, v: &List, g: &Group, now: f64) {
         button(l, g, 112.0, "B", B, "Back");
         return;
     }
-    l.text(g, &format!("{} online of {}", f.online.len(), f.total), 19.0, 300, WHITE, LIST_X, 106.0, Align::Left, 400.0, 1);
+    l.raw(g, &t!("{} online of {}", f.online.len(), f.total), 19.0, 300, WHITE, LIST_X, 106.0, Align::Left, 400.0, 1);
     let up = v.scroll.at(now);
     let clip = &Group { clip: g.rect([0.0, LIST_Y - 4.0, 1280.0, (CARD.1 + CARD_GAP) * FRIENDS.1 as f64]), ..*g };
     for (i, p) in f.online.iter().enumerate().skip(up as usize * FRIENDS.0).take((FRIENDS.1 + 1) * FRIENDS.0) {
@@ -355,8 +378,8 @@ fn friends(l: &mut Layer, s: &State, v: &List, g: &Group, now: f64) {
         // Green while in a game, blue online, grey away: Steam's own colours.
         let dot = if p.game.is_some() { hex(0x90BA3C) } else if p.status == "Online" { hex(0x57CBDE) } else { hex(0x9AA3A8) };
         l.fill(clip, [x + h - 10.0, y + 10.0, 3.0, h - 20.0], dot);
-        l.text(clip, &p.name, 19.0, 600, WHITE, x + h + 4.0, y + 16.0, Align::Left, w - h - 14.0, 1);
-        l.text(clip, p.game.as_deref().unwrap_or(p.status), 16.0, 400, if on { WHITE } else { dot }, x + h + 4.0, y + 46.0, Align::Left, w - h - 14.0, 1);
+        l.raw(clip, &p.name, 19.0, 600, WHITE, x + h + 4.0, y + 16.0, Align::Left, w - h - 14.0, 1);
+        l.raw(clip, &p.game.clone().unwrap_or_else(|| tr(p.status).into_owned()), 16.0, 400, if on { WHITE } else { dot }, x + h + 4.0, y + 46.0, Align::Left, w - h - 14.0, 1);
     }
     let mut x = button(l, g, 112.0, "A", A, "Chat");
     if f.online.get(v.sel).is_some_and(|f| f.join.is_some()) {
@@ -379,20 +402,20 @@ fn cell_rect(at: Option<usize>, i: usize, up: f64) -> [f64; 4] {
 
 fn pictures(l: &mut Layer, s: &State, at: Option<usize>, v: &List, g: &Group, now: f64) {
     let folder = at.and_then(|n| s.gamer.folders.get(n));
-    l.text(g, folder.map_or("gamer picture", |f| &f.name), 44.0, 300, WHITE, LIST_X, 40.0, Align::Left, 900.0, 1);
+    l.raw(g, &folder.map_or_else(|| tr("gamer picture"), |f| f.name.as_str().into()), 44.0, 300, WHITE, LIST_X, 40.0, Align::Left, 900.0, 1);
     let cells = s.gamer_cells(at);
     // The whole name, which may not fit under the folder itself.
     let about = match cells.get(v.sel) {
         Some(Cell::Folder(n)) => {
             let f = &s.gamer.folders[*n];
-            format!("{}  \u{b7}  {} picture{}", f.name, f.pics.len(), if f.pics.len() == 1 { "" } else { "s" })
+            format!("{}  \u{b7}  {}", f.name, if f.pics.len() == 1 { t!("1 picture") } else { t!("{} pictures", f.pics.len()) })
         }
-        Some(Cell::Steam(_)) => "The picture you have on Steam".into(),
-        Some(Cell::Custom) => "Any picture on this PC".into(),
+        Some(Cell::Steam(_)) => t!("The picture you have on Steam"),
+        Some(Cell::Custom) => t!("Any picture on this PC"),
         _ => String::new(),
     };
-    l.text(g, &about, 17.0, 400, grey(1.0, 0.8), LIST_X, 106.0, Align::Left, 700.0, 1);
-    l.text(g, &format!("{} of {}", v.sel + 1, cells.len()), 19.0, 300, WHITE, 899.0, 104.0, Align::Right, 300.0, 1);
+    l.raw(g, &about, 17.0, 400, grey(1.0, 0.8), LIST_X, 106.0, Align::Left, 700.0, 1);
+    l.raw(g, &t!("{} of {}", v.sel + 1, cells.len()), 19.0, 300, WHITE, 899.0, 104.0, Align::Right, 300.0, 1);
     let ((cols, rows), (k, under)) = (crate::gamer::shape(at), cell_size(at));
     let up = v.scroll.at(now);
     let clip = &Group { clip: g.rect([0.0, LIST_Y - 6.0, 1280.0, (k + under + CARD_GAP) * rows as f64 + 2.0]), ..*g };
@@ -412,14 +435,14 @@ fn pictures(l: &mut Layer, s: &State, at: Option<usize>, v: &List, g: &Group, no
             None => l.tinted(clip, [r[0] + r[2] * 0.25, r[1] + r[2] * 0.25, r[2] * 0.5, r[2] * 0.5], "icon:person".into(), grey(1.0, 0.35)),
         };
         let icon = [x + k * 0.27, y + k * 0.27, k * 0.46, k * 0.46];
-        let name = match c {
+        let name: std::borrow::Cow<str> = match c {
             Cell::Picture(p) => {
                 show([x, y, k, k], s.gamer.file(p).map(|p| file(&p)));
-                ""
+                "".into()
             }
             Cell::Steam(p) => {
                 show([x, y, k, k], Some(file(p)));
-                "Steam picture"
+                tr("Steam picture")
             }
             Cell::Folder(n) => {
                 let f = &s.gamer.folders[*n];
@@ -430,17 +453,17 @@ fn pictures(l: &mut Layer, s: &State, at: Option<usize>, v: &List, g: &Group, no
                     let r = [x + gap + (i % 2) as f64 * (half + gap), y + gap + (i / 2) as f64 * (half + gap), half, half];
                     show(r, s.gamer.file(p).map(|p| file(&p)));
                 }
-                &f.name
+                f.name.as_str().into()
             }
             Cell::Custom => {
                 l.image(clip, icon, "icon:plus".into());
-                "Custom image"
+                tr("Custom image")
             }
         };
         if under > 0.0 {
-            l.text(clip, name, 15.0, 600, WHITE, x + 6.0, y + k + 3.0, Align::Centre, w - 12.0, 1);
+            l.raw(clip, &name, 15.0, 600, WHITE, x + 6.0, y + k + 3.0, Align::Centre, w - 12.0, 1);
         } else if *c == Cell::Custom {
-            l.text(clip, name, 13.0, 600, WHITE, x + 2.0, y + k - 24.0, Align::Centre, w - 4.0, 1);
+            l.raw(clip, &name, 13.0, 600, WHITE, x + 2.0, y + k - 24.0, Align::Centre, w - 4.0, 1);
         }
     }
     let what = match cells.get(v.sel) {
@@ -458,17 +481,27 @@ fn pictures(l: &mut Layer, s: &State, at: Option<usize>, v: &List, g: &Group, no
 const HELP: [f64; 4] = [700.0, LIST_Y, 499.0, 296.0];
 
 fn settings(l: &mut Layer, s: &State, page: Page, v: &List, pics: Pictures, g: &Group, now: f64) {
-    l.text(g, page.title(), 44.0, 300, WHITE, LIST_X, 40.0, Align::Left, 700.0, 1);
+    l.text(g, page.title(), 44.0, 300, WHITE, LIST_X, 40.0, Align::Left, 900.0, 1);
     let up = v.scroll.at(now);
     let items = page.items();
-    for (i, item) in items.iter().enumerate() {
+    let long = ROWS as f64 * LIST_ROW;
+    let clip = &g.within([LIST_X - 10.0, LIST_Y - 2.0, LOOK_W + 20.0, long]);
+    for (i, item) in items.iter().enumerate().skip(up as usize).take(ROWS + 1) {
         let y = LIST_Y + (i as f64 - up) * LIST_ROW;
         let on = i == v.sel;
-        panel(l, s, g, [LIST_X, y, LOOK_W, LIST_ROW - 4.0], on, 0.42);
+        panel(l, s, clip, [LIST_X, y, LOOK_W, LIST_ROW - 4.0], on, 0.42);
         let it = s.show_item(*item);
-        l.text(g, it.label, 19.0, 400, WHITE, LIST_X + 18.0, y + 10.0, Align::Left, 330.0, 1);
         let shown = if on && it.steps { format!("<  {}  >", it.value) } else { it.value };
-        l.text(g, &shown, 19.0, 600, WHITE, LIST_X + 270.0, y + 10.0, Align::Right, LOOK_W - 288.0, 1);
+        // The value needs less room than the name in most languages, so it gets what it needs.
+        let wide = ((shown.chars().count() as f64 * 10.4 + 26.0) * s.settings.text_size as f64 / 100.0).min(LOOK_W * 0.56);
+        l.text(clip, it.label, 19.0, 400, WHITE, LIST_X + 18.0, y + 10.0, Align::Left, LOOK_W - wide - 48.0, 1);
+        l.raw(clip, &shown, 19.0, 600, WHITE, LIST_X + LOOK_W - wide - 18.0, y + 10.0, Align::Right, wide, 1);
+    }
+    if items.len() > ROWS {
+        // How much of a long list is in view.
+        let n = items.len() as f64;
+        l.fill(g, [LIST_X + LOOK_W + 10.0, LIST_Y, 3.0, long - 4.0], grey(1.0, 0.18));
+        l.fill(g, [LIST_X + LOOK_W + 10.0, LIST_Y + (long - 4.0) * up / n, 3.0, (long - 4.0) * ROWS as f64 / n], grey(1.0, 0.85));
     }
     let on = items[v.sel.min(items.len() - 1)];
     if page == Page::Personalise {
@@ -481,7 +514,7 @@ fn settings(l: &mut Layer, s: &State, page: Page, v: &List, pics: Pictures, g: &
         let art = [x + 32.0, y + 32.0, k, k];
         if page == Page::Profile {
             gamer(l, s, g, art, pics("gamer"));
-            l.text(g, &s.gamertag(), 28.0, 300, WHITE, x + 32.0 + k + 24.0, y + 58.0, Align::Left, w - k - 80.0, 1);
+            l.raw(g, &s.gamertag(), 28.0, 300, WHITE, x + 32.0 + k + 24.0, y + 58.0, Align::Left, w - k - 80.0, 1);
             let from = match &s.profile {
                 _ if !s.settings.gamertag.is_empty() => "The name you typed here",
                 Some(p) if !p.name.is_empty() => "Your name on Steam",
@@ -501,27 +534,134 @@ fn settings(l: &mut Layer, s: &State, page: Page, v: &List, pics: Pictures, g: &
 fn preview(l: &mut Layer, s: &State, on: Item, pics: Pictures, g: &Group) {
     let (x, y, k) = (700.0, 176.0, 0.6);
     let small = Group { s: g.s * k, clip: g.rect([x, 100.0, 520.0, 560.0]), ..g.moved(x - 214.0 * k, y - 31.0 * k) };
+    if on == Item::DarkGuide {
+        return sample(l, s, g, [780.0, 190.0, 340.0, 0.0]);
+    }
     if let Some(t) = s.layout.tabs.iter().find(|t| t.key == "home") {
-        t.tiles.iter().for_each(|t| tile(l, s, pics, t, &small, 0.0));
+        // One of them is selected, when that is what it is about.
+        let n = t.tiles.iter().position(|t| t.id == "home.feature").filter(|_| matches!(on, Item::Selected | Item::Names));
+        t.tiles.iter().enumerate().filter(|(i, _)| Some(*i) != n).for_each(|(_, t)| tile(l, s, pics, t, &small, 0.0));
+        if let Some(n) = n {
+            tile(l, s, pics, &t.tiles[n], &small, 1.0);
+        }
     }
     if let Some(t) = s.layout.tabs.iter().find(|t| t.key == "media") {
         let small = small.moved(-12.0, 370.0);
         t.tiles.iter().filter(|t| t.rect[1] + t.rect[3] < 400.0).for_each(|t| tile(l, s, pics, t, &small, 0.0));
     }
-    // Swatches of the colours on offer.
+    // Swatches of the colours on offer, in two rows.
+    let spot = |i: usize, n: usize| [x + (i % n.div_ceil(2)) as f64 * 34.0, 104.0 + (i / n.div_ceil(2)) as f64 * 34.0, 28.0, 28.0];
+    let around = |[x, y, w, h]: [f64; 4]| [x - 3.0, y - 3.0, w + 6.0, h + 6.0];
     if on == Item::Background {
-        for (i, (_, c)) in THEMES.iter().enumerate() {
-            l.grad(g, [x + i as f64 * 34.0, 128.0, 28.0, 28.0], rgb(c[0], 0), rgb(c[2], 0), [0.0, 1.0]);
+        for (i, (name, c)) in THEMES.iter().enumerate() {
+            let r = spot(i, THEMES.len());
+            if s.settings.background.eq_ignore_ascii_case(name) {
+                l.fill(g, around(r), WHITE);
+            }
+            l.grad(g, r, rgb(c[0], 0), rgb(c[2], 0), [0.0, 1.0]);
         }
     }
     if on == Item::Accent {
-        for (i, (_, c)) in crate::state::ACCENTS.iter().enumerate() {
+        for (i, (_, c)) in ACCENTS.iter().enumerate() {
+            let r = spot(i, ACCENTS.len());
             if *c == s.settings.accent {
-                l.fill(g, [x + i as f64 * 34.0 - 3.0, 125.0, 34.0, 34.0], WHITE);
+                l.fill(g, around(r), WHITE);
             }
-            l.fill(g, [x + i as f64 * 34.0, 128.0, 28.0, 28.0], rgb(*c, 0));
+            l.fill(g, r, rgb(*c, 0));
         }
     }
+}
+
+const PERSON: (f64, f64) = (178.0, 220.0);
+
+fn person_rect(i: usize) -> [f64; 4] {
+    let (w, h) = PERSON;
+    [LIST_X + (i % CARDS.0) as f64 * (w + CARD_GAP), LIST_Y + (i / CARDS.0) as f64 * (h + CARD_GAP), w, h]
+}
+
+fn people(l: &mut Layer, s: &State, v: &List, pics: Pictures, g: &Group) {
+    l.text(g, "who is playing?", 44.0, 300, WHITE, LIST_X, 40.0, Align::Left, 900.0, 1);
+    l.text(g, "Everyone has pins, a history, a theme and a picture of their own.", 17.0, 400, grey(1.0, 0.8), LIST_X, 106.0, Align::Left, 1100.0, 1);
+    let list = &s.people.list;
+    for i in 0..(list.len() + 1).min(MOST) {
+        let r = person_rect(i);
+        let [x, y, w, h] = r;
+        let on = i == v.sel;
+        panel(l, s, g, r, on, 0.38);
+        let k = 128.0;
+        let art = [x + (w - k) / 2.0, y + 20.0, k, k];
+        let Some(p) = list.get(i) else {
+            l.image(g, [art[0] + 32.0, art[1] + 32.0, 64.0, 64.0], "icon:plus".into());
+            l.text(g, "Add a profile", 18.0, 600, WHITE, x + 8.0, y + h - 60.0, Align::Centre, w - 16.0, 1);
+            continue;
+        };
+        let current = p.id == s.people.current;
+        gamer(l, s, g, art, if current { pics("gamer") } else { p.picture.as_ref().map(|p| file(p)) });
+        l.raw(g, &s.person_name(i), 18.0, 600, WHITE, x + 8.0, y + h - 60.0, Align::Centre, w - 16.0, 1);
+        if current {
+            l.text(g, "Playing now", 14.0, 400, grey(1.0, 0.85), x + 8.0, y + h - 33.0, Align::Centre, w - 16.0, 1);
+        }
+    }
+    let x = button(l, g, 112.0, "A", A, if v.sel < list.len() { "Choose" } else { "Add" });
+    let x = if list.get(v.sel).is_some_and(|p| !p.id.is_empty()) { button(l, g, x, "X", X, "Remove") } else { x };
+    button(l, g, x, "B", B, "Back");
+}
+
+/// What fills the screen while a game or app starts.
+pub fn starting(l: &mut Layer, s: &State, pics: Pictures, now: f64) {
+    let Some(st) = &s.live.starting else { return };
+    let gone = st.leaving.map_or(0.0, |t| Ease::CubicOut.at((now - t) / STARTING_OUT));
+    let e = Ease::CubicOut.at((now - st.opened) / STARTING_IN);
+    let still = &Group { x: 0.0, y: 0.0, s: 1.0, a: e * (1.0 - gone), clip: HUGE };
+    l.fill(still, HUGE, [0.0, 0.0, 0.0, 1.0]);
+    let found = s.find(&st.target);
+    let item = found.map(|r| s.item(r));
+    let plain = s.settings.high_contrast;
+    if !plain {
+        let (a, b) = item.map_or((rgb(s.settings.accent, 20), rgb(s.settings.accent, -30)), |i| item_colours(s, i, st.app));
+        // Apps have a colour of their own to fill the screen with. For games it is only a glow behind the cover.
+        let k = if st.app { 1.0 } else { 0.42 };
+        let dim = |c: Rgba| [c[0] * k, c[1] * k, c[2] * k, 1.0];
+        l.grad(still, s.window, dim(a), dim(b), [0.4, 1.0]);
+        if let Some(p) = item.and_then(|i| i.hero.as_ref().or(i.wide.as_ref())).filter(|_| !st.app) {
+            l.image(still, s.window, file(p));
+            l.fill(still, s.window, [0.0, 0.0, 0.0, 0.5]);
+        }
+        let [x, y, w, h] = s.window;
+        l.grad(still, [x, y + h * 0.45, w, h * 0.55], [0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, if st.app { 0.35 } else { 0.8 }], [0.0, 1.0]);
+    }
+    let g = &still.zoomed(0.95 + 0.05 * e + 0.03 * gone, 640.0, 330.0);
+    match (item, found) {
+        (Some(i), _) if i.cover.is_some() => {
+            let art = [525.0, 112.0, 230.0, 311.0];
+            l.shadow(g, [art[0] + 8.0, art[1] + 10.0, art[2], art[3]], 28.0, 0.7);
+            let round = if plain { 0.0 } else { s.settings.corners.radius() * 0.6 };
+            l.photo(g, art, file(i.cover.as_ref().unwrap()), round);
+        }
+        (i, _) => {
+            let k = 176.0;
+            let icon = i.and_then(|i| i.icon.as_ref()).map_or(if st.app { "icon:grid" } else { "icon:pad" }.into(), |p| file(p));
+            l.image(g, [640.0 - k / 2.0, 200.0, k, k], icon);
+        }
+    }
+    l.raw(g, &st.title, 40.0, 300, WHITE, 140.0, 446.0, Align::Centre, 1000.0, 1);
+    let long = now > st.opened + HINT;
+    let line = if long { "This is taking a while. B goes back to the dashboard, and it opens all the same." } else { "Starting" };
+    l.text(g, line, 19.0, 400, grey(1.0, 0.8), 140.0, 504.0, Align::Centre, 1000.0, 1);
+    if s.settings.motion != Motion::Off {
+        // A ring of dots, with a light that runs around it.
+        const DOTS: usize = 12;
+        for i in 0..DOTS {
+            let turn = i as f64 / DOTS as f64;
+            let (sin, cos) = (turn * std::f64::consts::TAU).sin_cos();
+            let behind = ((now - st.opened) * 0.85 - turn).rem_euclid(1.0);
+            let light = (1.0 - behind * 1.4).max(0.0).powi(2);
+            let (x, y, d) = (640.0 + sin * 21.0, 574.0 - cos * 21.0, 5.0 + light);
+            l.round(g, [x - d / 2.0, y - d / 2.0, d, d], grey(1.0, (0.16 + 0.84 * light) as f32), d / 2.0);
+        }
+    }
+    button(l, still, 112.0, "B", B, "Back");
+    let _ = pics;
 }
 
 fn ask_rects(n: usize) -> ([f64; 4], f64) {
@@ -541,8 +681,8 @@ pub fn question(l: &mut Layer, s: &State, now: f64) {
     l.shadow(g, [x + 8.0, y + 8.0, r[2], r[3]], 24.0, 0.6);
     l.fill(g, r, hex(0xE9EEEE));
     l.fill(g, [x, y, w, 5.0], accent(s));
-    l.text(g, &q.title, 27.0, 300, hex(0x222527), x + 28.0, y + 24.0, Align::Left, w - 56.0, 1);
-    l.text(g, &q.text, 17.0, 400, hex(0x454B4E), x + 28.0, y + 70.0, Align::Left, w - 56.0, 3);
+    l.raw(g, &q.title, 27.0, 300, hex(0x222527), x + 28.0, y + 24.0, Align::Left, w - 56.0, 1);
+    l.raw(g, &q.text, 17.0, 400, hex(0x454B4E), x + 28.0, y + 70.0, Align::Left, w - 56.0, 3);
     for (i, (label, _)) in q.answers.iter().enumerate() {
         let on = i == q.sel;
         let r = [x + 28.0, rows + i as f64 * ASK_ROW, w - 56.0, ASK_ROW - 6.0];
@@ -567,13 +707,20 @@ pub fn entry(l: &mut Layer, s: &State, now: f64) {
     let title = match e.what {
         EntryFor::Rename { .. } => "new name",
         EntryFor::Gamertag => "gamertag",
+        EntryFor::Accent => "tile colour, such as #1080FF",
+        EntryFor::Background => "background colour, such as #1080FF",
+        EntryFor::Theme => "name of the theme",
+        EntryFor::Person => "name of the new profile",
     };
     l.text(g, title, 40.0, 300, WHITE, 315.0, 236.0, Align::Left, 650.0, 1);
     l.fill(g, [315.0, 306.0, 650.0, 56.0], WHITE);
     l.fill(g, [317.0, 308.0, 646.0, 52.0], [0.07, 0.08, 0.08, 1.0]);
     // Keep the end of a long name in view.
     let shown: String = e.text.chars().skip(e.text.chars().count().saturating_sub(42)).collect();
-    l.text(g, &format!("{shown}|"), 24.0, 400, WHITE, 332.0, 317.0, Align::Left, 620.0, 1);
+    l.raw(g, &format!("{shown}|"), 24.0, 400, WHITE, 332.0, 317.0, Align::Left, 620.0, 1);
+    if let (EntryFor::Accent | EntryFor::Background, Some(c)) = (&e.what, looks::from_hex(&e.text)) {
+        l.fill(g, [900.0, 312.0, 59.0, 44.0], rgb(c, 0));
+    }
 }
 
 /// What the pointer is over on the screen in front.
@@ -605,6 +752,7 @@ pub fn hit(s: &State, screen: &Screen, x: f64, y: f64, now: f64) -> Option<Hit> 
         Screen::Chooser(p, v) => row(v, LIST_W, s.choices(p).len()),
         Screen::Settings(p, v) => row(v, LOOK_W, p.items().len()),
         Screen::Gamer(at, v) => (0..s.gamer_cells(*at).len()).find(|&i| inside(cell_rect(*at, i, v.scroll.at(now)))).filter(|_| y >= LIST_Y).map(Hit::Row),
+        Screen::People(_) => (0..(s.people.list.len() + 1).min(MOST)).find(|&i| inside(person_rect(i))).map(Hit::Row),
         Screen::Friends(v) => (0..s.friends.online.len()).find(|&i| inside(card_rect(i, v.scroll.at(now)))).filter(|_| y >= LIST_Y).map(Hit::Row),
     }
 }

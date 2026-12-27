@@ -51,9 +51,12 @@ pub struct Game {
     /// A file, or `logo:name`.
     #[serde(default)]
     pub icon: Option<PathBuf>,
-    /// Unix seconds; 0 when never opened.
+    /// Unix seconds; 0 when never opened, or no longer to be remembered.
     #[serde(default)]
     pub last_played: u64,
+    /// The same, as Steam has it.
+    #[serde(skip)]
+    pub played: u64,
     #[serde(skip)]
     pub source: Source,
     /// The program itself, or for Steam games the folder it is in.
@@ -81,6 +84,8 @@ pub struct Book {
     pub hidden: Vec<String>,
     /// When each was last opened from here, in Unix seconds.
     pub opened: BTreeMap<String, u64>,
+    /// When each was taken out of what was opened recently.
+    pub cleared: BTreeMap<String, u64>,
     /// Tiles showing another app, by tile id.
     pub tiles: BTreeMap<String, Swap>,
 }

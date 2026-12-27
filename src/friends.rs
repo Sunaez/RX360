@@ -3,7 +3,7 @@ use crate::{
     audio::Sound,
     lists::Keys,
     shelf::Screen,
-    state::{Action, Effect, State},
+    state::{Action, Effect, State, What},
 };
 use serde_json::Value;
 use std::path::PathBuf;
@@ -154,14 +154,14 @@ impl State {
 
     pub(crate) fn chat(&mut self, n: usize) {
         if let Some(f) = self.friends.online.get(n) {
-            self.fx.push(Effect::Open { target: format!("steam://friends/message/{}", f.id), args: String::new(), game: false });
+            self.fx.push(Effect::Open { target: format!("steam://friends/message/{}", f.id), args: String::new(), what: What::Link });
         }
     }
 
     pub(crate) fn friends_input(&mut self, a: Action, sel: usize, now: f64) {
         if matches!(self.friends.stage, Stage::NoKey | Stage::Refused) {
             match a {
-                Action::Activate => self.fx.push(Effect::Open { target: KEY_PAGE.into(), args: String::new(), game: false }),
+                Action::Activate => self.fx.push(Effect::Open { target: KEY_PAGE.into(), args: String::new(), what: What::Link }),
                 Action::Details => self.fx.push(Effect::PasteKey(Keys::Steam)),
                 _ => return,
             }
@@ -172,10 +172,10 @@ impl State {
         match a {
             Action::Activate => self.chat(sel),
             Action::Details => match join {
-                Some(target) => self.fx.push(Effect::Open { target, args: String::new(), game: true }),
+                Some(target) => self.fx.push(Effect::Open { target, args: String::new(), what: What::Link }),
                 None => return self.say("They are not in a game you can join", now),
             },
-            Action::Search => self.fx.push(Effect::Open { target: format!("steam://url/SteamIDPage/{id}"), args: String::new(), game: false }),
+            Action::Search => self.fx.push(Effect::Open { target: format!("steam://url/SteamIDPage/{id}"), args: String::new(), what: What::Link }),
             _ => return,
         }
         self.play(Sound::Select);

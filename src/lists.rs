@@ -3,9 +3,12 @@ use crate::{
     anim::{Ease, Tween},
     audio::Sound,
     library::{Game, Source, Swap},
+    looks,
     osk::Osk,
+    play::Open,
     shelf::{Screen, Which, keep_in_view},
     state::{Action, Effect, Ref, State, YOUTUBE},
+    t,
 };
 
 /// Rows on screen in a plain list.
@@ -48,6 +51,12 @@ pub enum Keys {
 pub enum EntryFor {
     Rename { app: bool, target: String },
     Gamertag,
+    /// Colours, as six digits.
+    Accent,
+    Background,
+    /// Names for a theme and for a new profile.
+    Theme,
+    Person,
 }
 
 /// A text box with the on-screen keyboard under it.
@@ -67,6 +76,12 @@ pub enum Answer {
     Remove { app: bool, target: String },
     /// Whether this copy of the program is to start with Windows.
     StartHere(bool),
+    GoTo(Open),
+    Close(Open),
+    End(Open),
+    StopWaiting,
+    RemovePerson(String),
+    ClearRecent,
 }
 
 pub struct Question {
@@ -99,7 +114,7 @@ fn same(a: &str, b: &str) -> bool {
 impl State {
     fn list(&mut self) -> Option<&mut List> {
         match self.screens.last_mut()? {
-            Screen::Chooser(_, l) | Screen::Friends(l) | Screen::Settings(_, l) | Screen::Gamer(_, l) => Some(l),
+            Screen::Chooser(_, l) | Screen::Friends(l) | Screen::Settings(_, l) | Screen::Gamer(_, l) | Screen::People(l) => Some(l),
             _ => None,
         }
     }
@@ -119,11 +134,11 @@ impl State {
     }
 
     pub fn choices(&self, p: &Purpose) -> Vec<Choice> {
-        let mut v = vec![Choice { label: "Browse for a program".into(), note: "", icon: Some("icon:folder".into()), what: Pick::Browse }];
+        let mut v = vec![Choice { label: t!("Browse for a program"), note: "", icon: Some("icon:folder".into()), what: Pick::Browse }];
         if let Purpose::Replace(id) = p
             && self.book.tiles.contains_key(id)
         {
-            v.insert(0, Choice { label: format!("Put {} back", self.tile_label(id)), note: "", icon: Some("icon:refresh".into()), what: Pick::PutBack });
+            v.insert(0, Choice { label: t!("Put {} back", crate::lang::tr(self.tile_label(id))), note: "", icon: Some("icon:refresh".into()), what: Pick::PutBack });
         }
         // Websites and what is already in the list make no sense as a game or app to add.
         let fits = |g: &Game| match p {
@@ -144,6 +159,7 @@ impl State {
     fn list_shape(&self) -> (usize, usize) {
         match self.screens.last() {
             Some(Screen::Friends(_)) => FRIENDS,
+            Some(Screen::People(_)) => crate::people::CARDS,
             Some(Screen::Gamer(at, _)) => crate::gamer::shape(*at),
             _ => (1, ROWS),
         }
@@ -153,6 +169,7 @@ impl State {
         match self.screens.last() {
             Some(Screen::Chooser(p, _)) => self.choices(p).len(),
             Some(Screen::Friends(_)) => self.friends.online.len(),
+            Some(Screen::People(_)) => (self.people.list.len() + 1).min(crate::people::MOST),
             Some(Screen::Settings(p, _)) => p.items().len(),
             Some(Screen::Gamer(at, _)) => self.gamer_cells(*at).len(),
             _ => 0,
@@ -180,6 +197,7 @@ impl State {
         let friends = matches!(self.screens.last(), Some(Screen::Friends(_)));
         let item = if let Some(Screen::Settings(p, _)) = self.screens.last() { p.items().get(sel).copied() } else { None };
         let gamer = matches!(self.screens.last(), Some(Screen::Gamer(..)));
+        let people = matches!(self.screens.last(), Some(Screen::People(_)));
         let (cols, rows) = self.list_shape();
         let far = if cols > 1 { cols * rows } else { 5 };
         let last = len.saturating_sub(1);
@@ -201,6 +219,7 @@ impl State {
                 }
             }
             Action::Activate if gamer => self.use_cell(sel, now),
+            Action::Activate | Action::Details if people => self.people_input(a, sel, now),
             Action::Activate if !friends => match item {
                 Some(i) => self.use_item(i, now),
                 None => self.choose(sel, now),
@@ -238,9 +257,9 @@ impl State {
                 let app = p == Purpose::AddApp;
                 let list = if app { &self.apps } else { &self.games };
                 if list.iter().any(|h| same(&h.target, &g.target)) {
-                    return self.say(format!("{} is already there", g.title), now);
+                    return self.say(t!("{} is already there", g.title), now);
                 }
-                self.say(format!("{} is in {}", g.title, if app { "My Apps" } else { "My Games" }), now);
+                self.say(if app { t!("{} is in My Apps", g.title) } else { t!("{} is in My Games", g.title) }, now);
                 self.fx.push(Effect::AddOwn { app, game: Box::new(g.clone()) });
                 // Seen at once; the search that follows fills in its artwork.
                 let g = Game { source: Source::Own, last_played: 0, ..g };
@@ -260,8 +279,7 @@ impl State {
                 }
             }
             Purpose::Replace(id) => {
-                let old = self.tile_label(&id).to_string();
-                self.say(format!("{} is in place of {old}", g.title), now);
+                self.say(t!("{} is in place of {}", g.title, crate::lang::tr(self.tile_label(&id))), now);
                 // Choosing the tile's own app is the same as putting it back.
                 let own = self.layout.tabs.iter().flat_map(|t| &t.tiles).any(|t| {
                     t.id == id && (matches!(&t.action, crate::state::TileAction::Open(u) if *u == g.target) || g.target == YOUTUBE && t.action == crate::state::TileAction::Youtube)
@@ -280,8 +298,8 @@ impl State {
     pub(crate) fn ask_remove(&mut self, r: Ref, now: f64) {
         let g = self.item(r);
         self.question = Some(Question {
-            title: format!("Remove {}?", g.title),
-            text: "It is only taken off this list. Nothing on your PC is deleted.".into(),
+            title: t!("Remove {}?", g.title),
+            text: t!("It is only taken off this list. Nothing on your PC is deleted."),
             answers: vec![("Remove", Answer::Remove { app: r.app, target: g.target.clone() }), ("Keep it", Answer::Nothing)],
             sel: 1,
             opened: now,
@@ -305,6 +323,7 @@ impl State {
             Action::Down | Action::Right => self.question_select(q.sel + 1),
             Action::Back => {
                 self.question = None;
+                self.stop_closing();
                 self.play(Sound::Back);
             }
             Action::Activate => {
@@ -314,9 +333,18 @@ impl State {
                 match what {
                     Answer::Nothing => {}
                     Answer::TubePage => self.youtube_page(now),
-                    Answer::TubeSite => {
-                        self.remember(YOUTUBE);
-                        self.fx.push(Effect::Open { target: "https://www.youtube.com".into(), args: String::new(), game: false });
+                    Answer::TubeSite => self.youtube_site(now),
+                    Answer::GoTo(o) => {
+                        self.stop_closing();
+                        self.enter(o, now);
+                    }
+                    Answer::Close(o) => self.close_now(o, now),
+                    Answer::End(o) => self.end_now(o, now),
+                    Answer::StopWaiting => self.stop_closing(),
+                    Answer::RemovePerson(id) => self.fx.push(Effect::RemovePerson(id)),
+                    Answer::ClearRecent => {
+                        self.forget_all();
+                        self.say("Nothing is remembered as opened any more", now);
                     }
                     Answer::StartHere(yes) => {
                         if !yes {
@@ -363,8 +391,27 @@ impl State {
             EntryFor::Gamertag => {
                 self.settings.gamertag = text;
                 self.fx.push(Effect::SaveSettings);
+                self.note_name();
             }
-            EntryFor::Rename { .. } if text.is_empty() => self.say("It needs a name", now),
+            EntryFor::Accent | EntryFor::Background => match looks::from_hex(&text) {
+                Some(c) => {
+                    if e.what == EntryFor::Accent {
+                        // White letters have to stay readable on it.
+                        self.settings.accent = looks::under_white(c, 2.8);
+                    } else {
+                        self.settings.own_background = c;
+                        self.settings.background = "own".into();
+                    }
+                    self.fx.push(Effect::SaveSettings);
+                }
+                None => self.say("A colour is six digits, such as 1080FF", now),
+            },
+            _ if text.is_empty() => self.say("It needs a name", now),
+            EntryFor::Theme => {
+                let look = looks::Look { name: looks::file_name(&text), ..looks::Look::of(&self.settings) };
+                self.fx.push(Effect::SaveLook(Box::new(look)));
+            }
+            EntryFor::Person => self.fx.push(Effect::AddPerson(text)),
             EntryFor::Rename { app, target } => {
                 let list = if app { &mut self.apps } else { &mut self.games };
                 let mut old = String::new();

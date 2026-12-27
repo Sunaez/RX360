@@ -454,13 +454,15 @@ impl Renderer {
                     clip: fit.rect(q.clip),
                     c0: q.from,
                     c1: q.to,
-                    params: [if q.kind == Kind::Light { q.dir[0] * fit.scale as f32 } else { q.dir[0] }, q.dir[1], (q.radius * fit.scale) as f32, match q.kind {
+                    params: [if matches!(q.kind, Kind::Light | Kind::Ring) { q.dir[0] * fit.scale as f32 } else { q.dir[0] }, if q.kind == Kind::Pattern { fit.scale as f32 } else { q.dir[1] }, (q.radius * fit.scale) as f32, match q.kind {
                         Kind::Fill => 0.0,
                         Kind::Image => 1.0,
                         Kind::Shadow => 2.0,
                         Kind::Glass => 3.0,
                         Kind::Rim => 4.0,
                         Kind::Light => 5.0,
+                        Kind::Ring => 6.0,
+                        Kind::Pattern => 7.0,
                     }],
                 });
                 let paint = if matches!(q.kind, Kind::Glass | Kind::Rim) { Paint::Glass } else { Paint::Plain(key) };

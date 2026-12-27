@@ -1,0 +1,44 @@
+# Changes
+
+What is under a version here is what its release says on GitHub.
+
+## 0.7.0
+
+**After you launch something**
+
+- A launch screen with the game's picture takes over while it loads. B leaves it.
+- Games and apps that are open are marked Running. Choosing one again goes back to it and does not start it twice.
+- Close a game, app or website from the Guide or its details. If it does not close, for example because it asks
+  whether to save, RX360 says so and lets you go to it, leave it, or end it.
+- The dashboard comes back when a game closes.
+
+**For everyone who uses the PC**
+
+- Several profiles, each with its own pins, history, theme, name and picture.
+- Six languages: English, Spanish, French, German, Italian and Brazilian Portuguese. You can add your own.
+- Text size, high contrast, and less or no motion.
+- A 12-hour or 24-hour clock, with the date.
+- Choose the screen the dashboard opens on. The window's size and place are remembered.
+- Remove one thing from the recent ones, or clear them all, without hiding anything.
+
+**Making it yours**
+
+- 22 themes, 26 backgrounds, 24 tile colours and any colour of your own, patterns, corners, gaps, see-through
+  tiles, ways to show what is selected, a dark Guide, and button names for Xbox, PlayStation or Nintendo.
+- Save your own theme as a file, and share it.
+- New sounds: Android, Ubuntu and KDE, and the Steam Deck's and Windows' own if they are on your PC. Folders of
+  sounds in `sounds` now show up as styles of their own.
+
+**Installing**
+
+- An installer, `RX360.msi`, which Windows can change, repair and uninstall under Installed apps. It asks for no
+  administrator rights and runs no programs.
+- RX360 now stops when Windows shuts down or an installer has to replace it, even if it waits in the background.
+
+## 0.6.2
+
+- No more hidden commands, made-up key presses or silent installs, after Microsoft Defender stopped 0.6.1.
+
+## Earlier
+
+See the [history](https://github.com/Sunaez/RX360/commits/main).

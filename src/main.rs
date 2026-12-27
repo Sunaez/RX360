@@ -10,14 +10,18 @@ mod gamer;
 mod guide;
 mod images;
 mod input;
+mod lang;
 mod library;
 mod lists;
+mod looks;
 mod media;
 mod osk;
 mod pace;
 mod pad;
+mod people;
 mod picker;
 mod platform;
+mod play;
 mod recall;
 mod render;
 mod scene;
@@ -31,11 +35,11 @@ mod tube;
 use library::Game;
 use lists::{File, Keys};
 use render::{Fit, Renderer};
-use state::{Action, Effect, Hit, Layout, Settings, State, Wake};
+use state::{Action, Effect, Hit, Layout, Own, Place, Settings, State, Wake, What};
 use std::{
     collections::HashMap,
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -45,10 +49,11 @@ use std::{
 };
 use winit::{
     application::ApplicationHandler,
-    dpi::LogicalSize,
+    dpi::{LogicalSize, PhysicalPosition, PhysicalSize},
     event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, StartCause, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy},
     keyboard::{Key, NamedKey},
+    monitor::MonitorHandle,
     window::{Fullscreen, Window, WindowId, WindowLevel},
 };
 
@@ -70,12 +75,16 @@ pub enum Msg {
     Gamer(gamer::Reply),
     Tube(tube::Event),
     Media(media::Now),
+    /// Which windows there are has changed.
+    Open(recall::Now),
     /// The user picked a file; for a program, with what is known of it.
     Chosen(File, PathBuf, Option<Game>),
     /// Something went wrong out of sight.
     Say(String),
     /// The program was started again while this copy was running.
     Show,
+    /// Windows wants the program to stop.
+    End,
 }
 
 /// For this long after signing in, other programs starting up may not take the dashboard's place.
@@ -159,6 +168,8 @@ impl Gfx {
 
 struct App {
     dir: PathBuf,
+    /// The folder with what belongs to whoever is using the dashboard.
+    home: PathBuf,
     t0: Instant,
     state: State,
     pictures: HashMap<String, String>,
@@ -182,10 +193,14 @@ struct App {
     away: bool,
     /// Started by Windows, and still making sure of being in front.
     booting: bool,
-    /// The window of the game that was used last.
-    game: Option<isize>,
-    /// Games started from here.
+    /// What was started from here.
     launches: Vec<recall::Launch>,
+    /// Look at the open windows more often for now.
+    busy: Arc<AtomicBool>,
+    /// The user may be adding sounds, themes or languages.
+    adding: bool,
+    /// Since when the window's new place is waiting to be saved.
+    placed: Option<f64>,
     media: mpsc::Sender<media::Ask>,
     startup: mpsc::Sender<platform::AtStart>,
     clock_due: f64,
@@ -258,6 +273,18 @@ fn check_tube(proxy: Proxy) {
     std::thread::spawn(move || tube::check(|e| proxy.send_event(Msg::Tube(e)).is_ok()));
 }
 
+/// The screen by its name, or else the main one.
+fn find_screen(all: impl Iterator<Item = MonitorHandle>, main: Option<MonitorHandle>, name: &str) -> Option<MonitorHandle> {
+    let all: Vec<MonitorHandle> = all.collect();
+    all.iter().find(|m| !name.is_empty() && m.name().as_deref() == Some(name)).cloned().or(main).or_else(|| all.first().cloned())
+}
+
+/// Whether enough of a window would be on some screen for it to be found there.
+fn is_visible(p: &Place, screens: &[(i32, i32, u32, u32)]) -> bool {
+    let shared = |a: i32, n: u32, b: i32, m: u32| (a + n as i32).min(b + m as i32) - a.max(b);
+    p.w >= 200 && p.h >= 100 && screens.iter().any(|&(x, y, w, h)| shared(p.x, p.w, x, w) >= 200 && shared(p.y, p.h, y, h) >= 100 && p.y >= y - 8)
+}
+
 /// Whether a picture is one of those that can be chosen again at any time.
 fn is_fetched(p: &std::path::Path, dir: &std::path::Path) -> bool {
     let size = |p: &std::path::Path| p.metadata().map(|m| m.len()).ok();
@@ -314,9 +341,100 @@ impl App {
     fn check(&mut self, what: &str, r: Result<(), impl std::fmt::Display>) -> bool {
         if let Err(e) = &r {
             let now = self.now();
-            self.state.say(format!("{what}: {e}"), now);
+            self.state.say(format!("{}: {e}", lang::tr(what)), now);
         }
         r.is_ok()
+    }
+
+    /// The full screen of the screen that is chosen.
+    fn full(&self, w: &Window) -> Fullscreen {
+        Fullscreen::Borderless(find_screen(w.available_monitors(), w.primary_monitor(), &self.state.settings.screen))
+    }
+
+    /// The words, the clock and the pace, as they are set.
+    fn restyle(&mut self) {
+        let s = &self.state.settings;
+        lang::choose(&s.language, &self.dir.join("languages"));
+        anim::set_pace(match s.motion {
+            looks::Motion::Full => 1.0,
+            looks::Motion::Fast => 2.0,
+            looks::Motion::Off => f64::INFINITY,
+        });
+        self.set_clock();
+        self.warm = true;
+    }
+
+    /// Whether the clock or the date has changed.
+    fn set_clock(&mut self) -> bool {
+        let (s, t) = (&self.state.settings, platform::local_time());
+        let new = (lang::clock(t, s.clock_24), lang::date(t, s.date, platform::date_order()));
+        let changed = (&new.0, &new.1) != (&self.state.clock, &self.state.date);
+        (self.state.clock, self.state.date) = new;
+        changed
+    }
+
+    /// Sounds, themes and languages that are on this PC.
+    fn find_own(&mut self) {
+        self.state.sound_packs = audio::packs(&self.dir.join("sounds"));
+        self.state.looks = looks::own(&self.dir.join("themes"));
+        self.state.languages = lang::own(&self.dir.join("languages"));
+        self.state.found_sounds = audio::SoundSet::ELSEWHERE.into_iter().filter(|&s| audio::is_there(s, &sound_dir(&self.dir, s, ""))).collect();
+    }
+
+    fn use_sounds(&self) {
+        let s = &self.state.settings;
+        let dir = sound_dir(&self.dir, s.sound_set, &s.sound_pack);
+        let _ = self.sounds.send(audio::Order::Use(s.sound_set, s.sound_volume as f32 / 100.0, dir));
+    }
+
+    /// Let the state know what is open.
+    fn look(&mut self, now: recall::Now) {
+        let t = self.now();
+        let open = recall::running(&now.windows, &self.state.games, &self.state.apps, &mut self.launches, now.steam);
+        let asking = self.launches.last().and_then(|l| recall::asking(&now.windows, l));
+        self.state.set_open(open, asking, now.elsewhere, t);
+    }
+
+    /// Someone else is going to use the dashboard.
+    fn become_person(&mut self, id: String) {
+        self.state.note_name();
+        let settings = people::settings(&self.dir, &id).unwrap_or_default();
+        let (book, problem) = people::book(&self.dir, &id).map_or_else(|e| (Default::default(), Some(e)), |b| (b, None));
+        self.home = people::home(&self.dir, &id);
+        let now = self.now();
+        self.state.become_person(id, settings, book, now);
+        if let Some(p) = problem {
+            self.state.say(p, now);
+        }
+        self.save_people();
+        self.use_sounds();
+        self.restyle();
+        self.load_pictures();
+    }
+
+    fn save_people(&mut self) {
+        let r = library::save(&self.dir.join("profiles.json"), &self.state.people);
+        self.check("That was not saved", r);
+    }
+
+    /// Remember where the window is, unless it fills a screen or cannot be seen.
+    fn note_place(&mut self) {
+        let Some(w) = self.gfx.as_ref().map(|g| g.main.window.clone()) else { return };
+        if self.state.settings.fullscreen || w.fullscreen().is_some() || self.hidden || self.away || w.is_minimized() == Some(true) {
+            return;
+        }
+        let (Ok(at), size) = (w.outer_position(), w.inner_size()) else { return };
+        let old = self.state.settings.place;
+        let new = match old {
+            // What it goes back to is more use than the size of the screen.
+            _ if w.is_maximized() => Place { maximised: true, ..old.unwrap_or(Place { x: at.x, y: at.y, w: 1280, h: 720, maximised: true }) },
+            _ if size.width == 0 || size.height == 0 => return,
+            _ => Place { x: at.x, y: at.y, w: size.width, h: size.height, maximised: false },
+        };
+        if old != Some(new) {
+            self.state.settings.place = Some(new);
+            self.placed = Some(self.now());
+        }
     }
 
     /// Bring the dashboard to the front from wherever it is.
@@ -327,10 +445,13 @@ impl App {
         if std::mem::take(&mut self.away) {
             self.hidden = false;
             if self.state.settings.fullscreen {
-                w.set_fullscreen(Some(Fullscreen::Borderless(None)));
+                w.set_fullscreen(Some(self.full(w)));
             }
             w.set_visible(true);
             self.state.entrance.start = now;
+            if self.state.people.ask && self.state.people.list.len() > 1 && self.state.screens.is_empty() {
+                self.state.open_people(now);
+            }
             // Steam may have started, or someone else signed in, since this program did.
             find_profile(self.dir.clone(), self.proxy.clone(), self.state.settings.download_artwork);
         }
@@ -385,6 +506,7 @@ impl App {
 
     fn after(&mut self, el: &ActiveEventLoop) {
         self.effects(el);
+        self.busy.store(self.state.busy(), Ordering::Relaxed);
         self.redraw();
     }
 
@@ -394,18 +516,20 @@ impl App {
             match e {
                 Effect::Play(s) => drop(self.sounds.send(audio::Order::Play(s))),
                 Effect::Listen => drop(self.sounds.send(audio::Order::Listen)),
-                Effect::Sounds => {
-                    let s = &self.state.settings;
-                    let _ = self.sounds.send(audio::Order::Use(s.sound_set, s.sound_volume as f32 / 100.0, self.dir.join("sounds")));
+                Effect::Sounds => self.use_sounds(),
+                Effect::Folder(what) => {
+                    let (name, explain): (_, fn(&Path) -> std::io::Result<()>) = match what {
+                        Own::Sounds => ("sounds", audio::explain),
+                        Own::Themes => ("themes", looks::explain),
+                        Own::Languages => ("languages", lang::explain),
+                    };
+                    let dir = self.dir.join(name);
+                    let r = explain(&dir).and_then(|()| platform::open(&dir.to_string_lossy(), ""));
+                    self.adding = self.check("Could not open the folder", r);
                 }
-                Effect::SoundFolder => {
-                    let dir = self.dir.join("sounds");
-                    let r = audio::explain(&dir).and_then(|()| platform::open(&dir.to_string_lossy(), ""));
-                    self.check("Could not open the folder", r);
-                }
-                Effect::Clock => self.state.clock = platform::clock(self.state.settings.clock_24),
+                Effect::Style => self.restyle(),
                 Effect::SteamPicture => {
-                    let r = put_aside(&self.dir, "gamer");
+                    let r = put_aside(&self.home, "gamer");
                     self.check("Could not change the picture", r);
                     self.load_pictures();
                 }
@@ -419,31 +543,116 @@ impl App {
                     self.away(|dir, proxy| art::gamer_pictures(&dir.join("art/gamer"), want, |a, p| proxy.send_event(Msg::Gamer(gamer::Reply::Picture(a, p))).is_ok()));
                 }
                 Effect::UseGamer(p) => self.chosen(File::GamerPicture, p, None),
-                Effect::Open { target, args, game } => {
-                    if game && let Some(g) = self.state.find(&target).map(|r| self.state.item(r)) {
-                        self.launches.push(recall::Launch { title: g.title.clone(), at: library::unix_now() });
+                Effect::Open { target, args, what } => {
+                    if what == What::Link {
+                        let r = platform::open(&target, &args);
+                        self.check("Could not open that", r);
+                        continue;
                     }
-                    let r = platform::open(&target, &args);
-                    if self.check("Could not open that", r) && game && self.state.settings.minimise_on_launch && !self.away {
-                        if let Some(g) = &self.gfx {
-                            g.main.window.set_minimized(true);
+                    let before = recall::open().iter().map(|w| w.window).collect();
+                    let own_window = what == What::Site && self.state.settings.sites == looks::Sites::Window;
+                    let r = if own_window { platform::open_site(&target) } else { platform::open(&target, &args).map(|()| String::new()) };
+                    let browser = r.as_ref().map(Clone::clone).unwrap_or_default();
+                    if !self.check("Could not open that", r.map(drop)) {
+                        self.state.launch_failed();
+                    } else if let Some((title, target, app)) = self.state.launched() {
+                        self.launches.push(recall::Launch { title, target, app, at: library::unix_now(), before, browser, window: None });
+                        let old = self.launches.len().saturating_sub(40);
+                        self.launches.drain(..old);
+                    }
+                }
+                Effect::Enter { window, hide } => {
+                    platform::resume(window);
+                    if hide {
+                        self.minimise();
+                    }
+                }
+                Effect::Hide => self.minimise(),
+                Effect::Close(windows) => {
+                    if !platform::close(&windows) {
+                        self.state.close_refused(now);
+                    }
+                }
+                Effect::End(windows) => {
+                    if !platform::end(&windows) {
+                        self.state.close_refused(now);
+                    }
+                }
+                Effect::SaveLook(l) => {
+                    let r = looks::save(&self.dir.join("themes"), &l);
+                    if self.check("That was not saved", r) {
+                        self.find_own();
+                        self.state.say(t!("Saved as {}", l.name), now);
+                    }
+                }
+                Effect::Switch(id) => {
+                    self.become_person(id);
+                    return self.effects(el);
+                }
+                Effect::AddPerson(name) => {
+                    self.state.note_name();
+                    let r = people::add(&self.dir, &mut self.state.people, &name, &self.state.settings);
+                    match r {
+                        Ok(id) => self.become_person(id),
+                        Err(e) => drop(self.check("That was not saved", Err(e))),
+                    }
+                    return self.effects(el);
+                }
+                Effect::RemovePerson(id) => {
+                    let was = self.state.people.current == id;
+                    let r = people::remove(&self.dir, &mut self.state.people, &id);
+                    if self.check("Could not remove that", r) {
+                        if was {
+                            self.become_person(String::new());
+                        } else {
+                            self.save_people();
+                            self.state.people_changed();
+                        }
+                        return self.effects(el);
+                    }
+                }
+                Effect::SavePeople => self.save_people(),
+                Effect::Screens => {
+                    if let Some(g) = &self.gfx {
+                        let (w, main) = (&g.main.window, g.main.window.primary_monitor());
+                        let mut all: Vec<MonitorHandle> = w.available_monitors().collect();
+                        all.sort_by_key(|m| (Some(m) != main.as_ref(), m.position().x, m.position().y));
+                        let name = |(i, m): (usize, &MonitorHandle)| (m.name().unwrap_or_default(), t!("Screen {} ({} x {})", i + 1, m.size().width, m.size().height));
+                        self.state.monitors = all.iter().enumerate().map(name).collect();
+                    }
+                }
+                Effect::Screen => {
+                    if let Some(g) = &self.gfx {
+                        let w = &g.main.window;
+                        if self.state.settings.fullscreen {
+                            w.set_fullscreen(Some(self.full(w)));
+                        } else if let Some(m) = find_screen(w.available_monitors(), w.primary_monitor(), &self.state.settings.screen) {
+                            let (at, size, own) = (m.position(), m.size(), w.outer_size());
+                            let middle = |at: i32, all: u32, own: u32| at + (all.saturating_sub(own) / 2) as i32;
+                            w.set_outer_position(PhysicalPosition::new(middle(at.x, size.width, own.width), middle(at.y, size.height, own.height)));
                         }
                     }
                 }
-                Effect::SaveSettings => {
-                    let r = library::save(&self.dir.join("settings.json"), &self.state.settings);
-                    self.check("Settings were not saved", r);
-                }
+                Effect::SaveSettings => self.check_save(),
                 Effect::SaveBook => {
-                    let r = library::save(&self.dir.join("library.json"), &self.state.book);
+                    let r = library::save(&self.home.join("library.json"), &self.state.book);
                     self.check("That was not saved", r);
                 }
                 Effect::Fullscreen(on) => {
-                    if let Some(g) = &self.gfx {
-                        g.main.window.set_fullscreen(on.then_some(Fullscreen::Borderless(None)));
+                    if let Some(w) = self.gfx.as_ref().map(|g| g.main.window.clone()) {
+                        if on {
+                            // It fills the screen it is on, and stays with that one.
+                            let (here, main) = (w.current_monitor(), w.primary_monitor());
+                            self.state.settings.screen = here.filter(|m| Some(m) != main.as_ref()).and_then(|m| m.name()).unwrap_or_default();
+                            w.set_fullscreen(Some(self.full(&w)));
+                            self.check_save();
+                        } else {
+                            w.set_fullscreen(None);
+                        }
                     }
                 }
                 Effect::Rescan => {
+                    self.find_own();
                     self.load_pictures();
                     art::retry_all(&self.dir.join("art"));
                     self.scan();
@@ -542,16 +751,14 @@ impl App {
                 Effect::DataFolder => {
                     let _ = fs::write(self.dir.join("layout.example.json"), include_str!("../assets/layout.json"));
                     if let Err(e) = platform::open(&self.dir.to_string_lossy(), "") {
-                        self.state.say(format!("Could not open the folder: {e}"), now);
+                        self.state.say(format!("{}: {e}", t!("Could not open the folder")), now);
                     }
                 }
                 Effect::GuideShown { over_game } => {
                     self.front = platform::front().filter(|_| over_game);
-                    let found = recall::last_game(&recall::open(), &self.state.games, &self.launches);
-                    self.game = found.as_ref().map(|f| f.0);
-                    self.state.game_in_front = self.game.is_some() && self.game == self.front.map(|f| f.window);
-                    self.state.running = found.map(|f| f.1);
-                    self.state.clock = platform::clock(self.state.settings.clock_24);
+                    self.state.live.front = self.front.map(|f| f.window);
+                    self.look(recall::now());
+                    self.set_clock();
                     let _ = self.media.send(media::Ask::Watch(true));
                     if over_game {
                         // Even if Windows keeps the game in front, the controller belongs to the Guide now.
@@ -574,14 +781,15 @@ impl App {
                     self.set_focus(self.main_focus, false);
                 }
                 Effect::ShowLauncher => self.show(),
-                Effect::Resume => {
-                    if let Some(w) = self.game {
-                        platform::resume(w);
-                    }
-                }
                 Effect::Media(k) => drop(self.media.send(media::Ask::Press(k))),
                 Effect::Exit => el.exit(),
             }
+        }
+    }
+
+    fn minimise(&self) {
+        if let Some(g) = self.gfx.as_ref().filter(|_| !self.away) {
+            g.main.window.set_minimized(true);
         }
     }
 
@@ -590,7 +798,8 @@ impl App {
     }
 
     fn check_save(&mut self) {
-        let r = library::save(&self.dir.join("settings.json"), &self.state.settings);
+        self.placed = None;
+        let r = people::save_settings(&self.dir, &self.state.people.current, &self.state.settings);
         self.check("Settings were not saved", r);
     }
 
@@ -606,7 +815,7 @@ impl App {
             File::Background => "background",
             File::GamerPicture => "gamer",
         };
-        let r = keep_picture(&path, &self.dir, name);
+        let r = keep_picture(&path, &self.home, name);
         if self.check("Could not use that", r) {
             if name == "background" {
                 self.state.settings.background = "picture".into();
@@ -621,10 +830,15 @@ impl App {
 
     /// Read the user's own pictures again. The one of their Steam account stands in for a gamer picture.
     fn load_pictures(&mut self) {
-        self.pictures = find_pictures(&self.dir);
-        let steam = self.state.profile.as_ref().and_then(|p| p.picture.as_ref());
-        if let Some(p) = steam.filter(|_| !self.pictures.contains_key("gamer")) {
+        self.pictures = find_pictures(&self.home);
+        // The one who has Steam here is most likely whoever had the launcher first.
+        let steam = self.state.profile.as_ref().and_then(|p| p.picture.clone());
+        if let Some(p) = steam.as_ref().filter(|_| self.state.people.current.is_empty() && !self.pictures.contains_key("gamer")) {
             self.pictures.insert("gamer".into(), p.to_string_lossy().into_owned());
+        }
+        for p in &mut self.state.people.list {
+            let own = find_pictures(&people::home(&self.dir, &p.id)).remove("gamer").map(PathBuf::from);
+            p.picture = own.or_else(|| steam.clone().filter(|_| p.id.is_empty()));
         }
         if let Some(g) = &mut self.gfx {
             g.renderer.forget_pictures();
@@ -859,17 +1073,28 @@ impl App {
     }
 
     fn open_with(&self, el: &ActiveEventLoop, backends: wgpu::Backends) -> Result<Gfx, Box<dyn std::error::Error>> {
-        let attrs = Window::default_attributes()
+        let s = &self.state.settings;
+        let mut attrs = Window::default_attributes()
             .with_title("RX360")
             .with_visible(false) // until there is something to show
             .with_inner_size(LogicalSize::new(1280.0, 720.0))
             .with_min_inner_size(LogicalSize::new(480.0, 270.0))
             .with_window_icon(platform::icon());
+        // Where it was last time, if that screen is still there.
+        let screens: Vec<_> = el.available_monitors().map(|m| (m.position().x, m.position().y, m.size().width, m.size().height)).collect();
+        let screen = find_screen(el.available_monitors(), el.primary_monitor(), &s.screen);
+        if let Some(p) = s.place.filter(|p| is_visible(p, &screens)) {
+            attrs = attrs.with_position(PhysicalPosition::new(p.x, p.y)).with_inner_size(PhysicalSize::new(p.w, p.h)).with_maximized(p.maximised && !s.fullscreen);
+        } else if let Some(m) = screen.as_ref().filter(|_| !s.screen.is_empty()) {
+            attrs = attrs.with_position(PhysicalPosition::new(m.position().x + 80, m.position().y + 80));
+        }
         // Going full screen also takes the front, so it has to wait when starting in the background.
-        let full = (self.state.settings.fullscreen && !self.away).then_some(Fullscreen::Borderless(None));
+        let full = (s.fullscreen && !self.away).then_some(Fullscreen::Borderless(screen));
         // On Windows, a window made in full screen presses the Alt key to get to the front.
         let attrs = if cfg!(windows) { attrs } else { attrs.with_fullscreen(full.clone()) };
         let window = Arc::new(el.create_window(attrs)?);
+        let proxy = self.proxy.clone();
+        platform::when_told_to_end(platform::handle(&window), move || drop(proxy.send_event(Msg::End)));
         if cfg!(windows) && full.is_some() {
             window.set_fullscreen(full);
         }
@@ -1008,6 +1233,10 @@ impl ApplicationHandler<Msg> for App {
                 self.state.set_player(song, volume, now);
                 self.redraw();
             }
+            Msg::Open(now) => {
+                self.look(now);
+                self.after(el);
+            }
             Msg::Chosen(what, path, game) => {
                 self.chosen(what, path, game);
                 self.after(el);
@@ -1023,6 +1252,7 @@ impl ApplicationHandler<Msg> for App {
                 self.show();
                 self.after(el);
             }
+            Msg::End => el.exit(),
         }
     }
 
@@ -1045,6 +1275,11 @@ impl ApplicationHandler<Msg> for App {
                 if had && !f && self.state.guide.as_ref().is_some_and(|g| g.over_game == overlay) {
                     let now = self.now();
                     self.state.close_guide(false, now);
+                }
+                if f && !overlay && std::mem::take(&mut self.adding) {
+                    self.find_own();
+                    self.use_sounds();
+                    self.restyle();
                 }
                 self.after(el);
             }
@@ -1071,6 +1306,9 @@ impl ApplicationHandler<Msg> for App {
                     }
                 }
                 self.warm |= !overlay;
+                if !overlay {
+                    self.note_place();
+                }
             }
             // Perhaps onto another screen, with another refresh rate.
             WindowEvent::Moved(_) if !overlay => {
@@ -1081,6 +1319,7 @@ impl ApplicationHandler<Msg> for App {
                     g.main.surface.configure(&g.gpu.device, &g.main.config);
                     self.redraw();
                 }
+                self.note_place();
             }
             WindowEvent::ModifiersChanged(m) => {
                 self.shift = m.state().shift_key();
@@ -1140,11 +1379,13 @@ impl ApplicationHandler<Msg> for App {
         }
         if seen && now >= self.clock_due {
             self.clock_due = now + (60 - library::unix_now() % 60) as f64 + 0.05;
-            let clock = platform::clock(self.state.settings.clock_24);
-            if clock != self.state.clock {
-                self.state.clock = clock;
+            if self.set_clock() {
                 self.redraw();
             }
+        }
+        // Not while it is still being moved.
+        if self.placed.is_some_and(|t| now > t + 1.0) {
+            self.check_save();
         }
         let mut next = match self.state.wake(now) {
             _ if !seen => f64::MAX,
@@ -1164,7 +1405,27 @@ impl ApplicationHandler<Msg> for App {
         if self.booting {
             next = next.min(now + 0.4);
         }
+        if let Some(t) = self.placed {
+            next = next.min(t + 1.01);
+        }
         el.set_control_flow(if next == f64::MAX { ControlFlow::Wait } else { ControlFlow::WaitUntil(self.t0 + Duration::from_secs_f64(next)) });
+    }
+
+    fn exiting(&mut self, _: &ActiveEventLoop) {
+        if self.placed.is_some() {
+            self.check_save();
+        }
+    }
+}
+
+/// The folder the sounds of a set are in.
+fn sound_dir(dir: &Path, set: audio::SoundSet, pack: &str) -> PathBuf {
+    match set {
+        audio::SoundSet::SteamDeck => platform::steam_dir().unwrap_or_default().join("steamui").join("sounds"),
+        audio::SoundSet::Windows => PathBuf::from(std::env::var_os("WINDIR").unwrap_or_else(|| r"C:\Windows".into())).join("Media"),
+        // Only ever a folder in there.
+        _ if !pack.is_empty() && Path::new(pack).file_name() == Some(pack.as_ref()) => dir.join("sounds").join(pack),
+        _ => dir.join("sounds"),
     }
 }
 
@@ -1189,8 +1450,11 @@ fn main() {
     let _ = fs::create_dir_all(dir.join("tiles"));
     let log = dir.clone();
     std::panic::set_hook(Box::new(move |p| report(&log, &format!("RX360 stopped working.\n\n{p}"))));
-    let settings_file = dir.join("settings.json");
-    let settings: Settings = fs::read_to_string(&settings_file).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    let people = people::load(&dir);
+    let settings: Settings = people::settings(&dir, &people.current).unwrap_or_else(|| {
+        let (clock_24, high_contrast, still) = platform::preferences();
+        Settings { clock_24, high_contrast, motion: if still { looks::Motion::Off } else { looks::Motion::Full }, ..Default::default() }
+    });
     let mut problem = None;
     let layout = match fs::read_to_string(dir.join("layout.json")) {
         Ok(t) => Layout::parse(&t).unwrap_or_else(|e| {
@@ -1227,15 +1491,11 @@ fn main() {
         }
     });
     let mut state = State::new(layout, settings, 0.0);
-    match fs::read(dir.join("library.json")).map(|b| serde_json::from_slice(&b)) {
-        Ok(Ok(book)) => state.book = book,
-        Ok(Err(e)) => {
-            // Do not write over pins that a person could still rescue.
-            let _ = fs::rename(dir.join("library.json"), dir.join("library-damaged.json"));
-            problem = Some(format!("library.json could not be read: {e}"));
-        }
-        Err(_) => {}
+    match people::book(&dir, &people.current) {
+        Ok(book) => state.book = book,
+        Err(e) => problem = Some(e),
     }
+    state.people = people;
     // What is on this PC is there from the first frame.
     state.profile = local_profile().map(|p| p.1);
     find_profile(dir.clone(), proxy.clone(), state.settings.download_artwork);
@@ -1252,10 +1512,13 @@ fn main() {
     if has("--windowed") {
         state.settings.fullscreen = false;
     }
-    recall::start();
-    let sounds = audio::start(state.settings.sound_set, state.settings.sound_volume as f32 / 100.0, dir.join("sounds"));
+    let busy = Arc::new(AtomicBool::new(false));
+    let look = proxy.clone();
+    recall::start(busy.clone(), move |n| look.send_event(Msg::Open(n)).is_ok());
+    let sounds = audio::start(state.settings.sound_set, state.settings.sound_volume as f32 / 100.0, sound_dir(&dir, state.settings.sound_set, &state.settings.sound_pack));
     let mut app = App {
         pictures: HashMap::new(),
+        home: people::home(&dir, &state.people.current),
         dir,
         t0: Instant::now(),
         state,
@@ -1273,8 +1536,10 @@ fn main() {
         hidden: background,
         away: background,
         booting: has("--boot"),
-        game: None,
         launches: vec![],
+        busy,
+        adding: false,
+        placed: None,
         media,
         startup,
         clock_due: 0.0,
@@ -1285,5 +1550,34 @@ fn main() {
         gfx: None,
     };
     app.load_pictures();
+    app.find_own();
+    app.restyle();
+    if app.state.people.ask && app.state.people.list.len() > 1 && !background {
+        app.state.open_people(0.0);
+    }
     el.run_app(&mut app).expect("event loop");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_window_only_goes_back_to_where_it_can_be_seen() {
+        let two = [(0, 0, 1920, 1080), (1920, 0, 1920, 1080)];
+        let at = |x, y| Place { x, y, w: 1280, h: 720, maximised: false };
+        assert!(is_visible(&at(100, 100), &two) && is_visible(&at(2000, 100), &two) && is_visible(&at(-8, -8), &two));
+        assert!(!is_visible(&at(2000, 100), &two[..1]), "that screen is gone");
+        assert!(!is_visible(&at(100, 1050), &two) && !is_visible(&at(100, -700), &two), "its title bar has to be in reach");
+        assert!(!is_visible(&Place { w: 0, h: 0, ..at(0, 0) }, &two));
+    }
+
+    #[test]
+    fn a_pack_of_sounds_is_only_a_folder_beside_the_others() {
+        let d = Path::new("/data");
+        assert_eq!(sound_dir(d, audio::SoundSet::Own, "Arcade"), d.join("sounds/Arcade"));
+        for bad in ["../..", "a/b", "/etc", "..", ""] {
+            assert_eq!(sound_dir(d, audio::SoundSet::Own, bad), d.join("sounds"), "{bad}");
+        }
+    }
 }

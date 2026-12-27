@@ -1,4 +1,5 @@
 //! The few things that differ per operating system.
+use crate::lang::Local;
 use std::{io, path::PathBuf};
 
 #[cfg(windows)]
@@ -58,13 +59,18 @@ pub fn alert(msg: &str) {
 /// Open a URI, file or program with its default handler.
 #[cfg(windows)]
 pub fn open(target: &str, args: &str) -> io::Result<()> {
-    use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+    use windows_sys::Win32::UI::{
+        Shell::ShellExecuteW,
+        WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow, SW_SHOWNORMAL},
+    };
     let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
     let (file, args_w) = (wide(target), wide(args));
     let dir = std::path::Path::new(target).parent().filter(|p| p.is_dir()).map(|p| wide(&p.to_string_lossy()));
     let null = std::ptr::null();
     // SAFETY: every pointer is null or a NUL-terminated buffer that outlives the call.
     let r = unsafe {
+        // What opens may come to the front, even if Steam or a launcher starts it for us.
+        AllowSetForegroundWindow(ASFW_ANY);
         ShellExecuteW(
             std::ptr::null_mut(),
             null,
@@ -108,33 +114,92 @@ pub fn fonts() -> Vec<PathBuf> {
 
 pub const FONT: &str = if cfg!(windows) { "Segoe UI" } else { "Open Sans" };
 
-/// Local time, such as "8:45 PM" or "20:45".
-pub fn clock(whole_day: bool) -> String {
+/// The time and date on this PC.
+pub fn local_time() -> Local {
     #[cfg(windows)]
-    let (h, m) = {
+    {
         // SAFETY: fills a plain struct.
         let t = unsafe {
             let mut t = std::mem::zeroed();
             windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut t);
             t
         };
-        (t.wHour as u32, t.wMinute as u32)
-    };
+        Local { year: t.wYear as u32, month: t.wMonth as u32, day: t.wDay as u32, weekday: t.wDayOfWeek as u32, hour: t.wHour as u32, minute: t.wMinute as u32 }
+    }
     #[cfg(not(windows))]
-    let (h, m) = {
+    {
         // SAFETY: both pointers are valid for the call.
         let t = unsafe {
             let mut t = std::mem::zeroed();
             libc::localtime_r(&libc::time(std::ptr::null_mut()), &mut t);
             t
         };
-        (t.tm_hour as u32, t.tm_min as u32)
-    };
-    if whole_day { format!("{h}:{m:02}") } else { clock_text(h, m) }
+        Local {
+            year: (t.tm_year + 1900) as u32,
+            month: t.tm_mon as u32 + 1,
+            day: t.tm_mday as u32,
+            weekday: t.tm_wday as u32,
+            hour: t.tm_hour as u32,
+            minute: t.tm_min as u32,
+        }
+    }
 }
 
-fn clock_text(h: u32, m: u32) -> String {
-    format!("{}:{m:02} {}", (h + 11) % 12 + 1, if h < 12 { "AM" } else { "PM" })
+/// The language Windows is in, such as "de-DE".
+#[cfg(windows)]
+pub fn language() -> String {
+    use windows_sys::Win32::Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_NAME};
+    let (mut b, mut n, mut size) = ([0u16; 256], 0, 256);
+    // SAFETY: the buffer's length is given.
+    let ok = unsafe { GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut n, b.as_mut_ptr(), &mut size) };
+    if ok == 0 { String::new() } else { String::from_utf16_lossy(b.split(|c| *c == 0).next().unwrap_or(&[])) }
+}
+
+#[cfg(not(windows))]
+pub fn language() -> String {
+    if cfg!(test) { String::new() } else { std::env::var("LANG").unwrap_or_default() }
+}
+
+/// One of the ways Windows writes things in the user's region.
+#[cfg(windows)]
+fn region(what: u32) -> String {
+    let mut b = [0u16; 128];
+    // SAFETY: no name means the user's own region; the buffer's length is given.
+    let n = unsafe { windows_sys::Win32::Globalization::GetLocaleInfoEx(std::ptr::null(), what, b.as_mut_ptr(), b.len() as i32) };
+    String::from_utf16_lossy(&b[..(n - 1).max(0) as usize])
+}
+
+/// What comes first in a date: 0 the month, 1 the day, 2 the year.
+pub fn date_order() -> u32 {
+    #[cfg(windows)]
+    return match region(windows_sys::Win32::Globalization::LOCALE_SSHORTDATE).chars().find(|c| "Mdy".contains(*c)) {
+        Some('d') => 1,
+        Some('y') => 2,
+        _ => 0,
+    };
+    #[cfg(not(windows))]
+    0
+}
+
+/// How the user has set up Windows, for the first start: a clock that goes up to 24, high contrast,
+/// and no animations.
+pub fn preferences() -> (bool, bool, bool) {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::{Globalization::LOCALE_STIMEFORMAT, UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW}, UI::WindowsAndMessaging::*};
+        // SAFETY: both structs are ours, and the first states its size.
+        let (contrast, moving) = unsafe {
+            let mut c: HIGHCONTRASTW = std::mem::zeroed();
+            c.cbSize = size_of::<HIGHCONTRASTW>() as u32;
+            SystemParametersInfoW(SPI_GETHIGHCONTRAST, c.cbSize, (&raw mut c).cast(), 0);
+            let mut on = 1i32;
+            SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut on).cast(), 0);
+            (c.dwFlags & HCF_HIGHCONTRASTON != 0, on != 0)
+        };
+        (region(LOCALE_STIMEFORMAT).contains('H'), contrast, !moving)
+    }
+    #[cfg(not(windows))]
+    (false, false, false)
 }
 
 /// The window in front, so the Guide can cover its screen and give control back.
@@ -446,9 +511,79 @@ pub fn desktop_in_front() -> bool {
     false
 }
 
+/// Ask windows to close, as their own X does. Fails if Windows does not pass that on.
+#[cfg(windows)]
+pub fn close(windows: &[isize]) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{IsWindow, PostMessageW, WM_CLOSE};
+    // SAFETY: Windows checks the handles.
+    windows.iter().fold(true, |ok, &w| unsafe { IsWindow(w as _) == 0 || PostMessageW(w as _, WM_CLOSE, 0, 0) != 0 } && ok)
+}
+
+/// End the programs that windows belong to. Only ever done when the user has asked for just that.
+#[cfg(windows)]
+pub fn end(windows: &[isize]) -> bool {
+    use windows_sys::Win32::{
+        Foundation::CloseHandle,
+        System::Threading::{GetCurrentProcessId, OpenProcess, PROCESS_TERMINATE, TerminateProcess},
+        UI::WindowsAndMessaging::GetWindowThreadProcessId,
+    };
+    let mut ok = true;
+    for &w in windows {
+        let mut pid = 0;
+        // SAFETY: Windows checks the handle of the window; that of the program is closed.
+        unsafe {
+            GetWindowThreadProcessId(w as _, &mut pid);
+            // It has closed by now.
+            if pid == 0 || pid == GetCurrentProcessId() {
+                continue;
+            }
+            let p = OpenProcess(PROCESS_TERMINATE, 0, pid);
+            ok &= !p.is_null() && TerminateProcess(p, 1) != 0;
+            if !p.is_null() {
+                CloseHandle(p);
+            }
+        }
+    }
+    ok
+}
+
+#[cfg(not(windows))]
+pub fn close(_: &[isize]) -> bool {
+    true
+}
+#[cfg(not(windows))]
+pub fn end(_: &[isize]) -> bool {
+    true
+}
+
+/// Open a website in a new window of the user's own browser, so that closing it leaves the rest of
+/// the browser alone. Gives the path of the browser, or nothing if the website is in a tab.
+pub fn open_site(url: &str) -> io::Result<String> {
+    // It becomes part of a command line, so it has to be nothing but an address.
+    let plain = (url.starts_with("https://") || url.starts_with("http://")) && !url.contains(|c: char| c == '"' || c.is_whitespace() || c.is_control());
+    #[cfg(windows)]
+    if plain && let Ok(exe) = default_browser() {
+        let option = match exe.rsplit(['\\', '/']).next().unwrap_or_default().to_lowercase().as_str() {
+            "chrome.exe" | "msedge.exe" | "brave.exe" | "vivaldi.exe" | "opera.exe" | "chromium.exe" => Some("--new-window"),
+            "firefox.exe" | "librewolf.exe" | "waterfox.exe" | "zen.exe" => Some("-new-window"),
+            _ => None,
+        };
+        if let Some(o) = option {
+            return open(&exe, &format!("{o} \"{url}\"")).map(|()| exe);
+        }
+    }
+    let _ = plain;
+    open(url, "").map(|()| String::new())
+}
+
 /// Open the user's own browser on its own start page.
 #[cfg(windows)]
 pub fn browser() -> io::Result<()> {
+    open(&default_browser()?, "")
+}
+
+#[cfg(windows)]
+fn default_browser() -> io::Result<String> {
     use windows_sys::Win32::UI::Shell::{ASSOCF_NONE, ASSOCSTR_EXECUTABLE, AssocQueryStringW};
     let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
     let (mut b, mut n) = ([0u16; 1024], 1024);
@@ -457,7 +592,7 @@ pub fn browser() -> io::Result<()> {
     if r != 0 {
         return Err(io::Error::other("no browser is set in Windows"));
     }
-    open(&String::from_utf16_lossy(b.split(|c| *c == 0).next().unwrap_or(&[])), "")
+    Ok(String::from_utf16_lossy(b.split(|c| *c == 0).next().unwrap_or(&[])))
 }
 
 #[cfg(not(windows))]
@@ -480,9 +615,9 @@ pub fn choose_file(owner: isize, pictures: bool) -> Option<PathBuf> {
     use windows_sys::Win32::UI::Controls::Dialogs::*;
     let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
     let (filter, title) = if pictures {
-        (wide("Pictures\0*.png;*.jpg;*.jpeg;*.bmp;*.webp\0"), wide("Choose a picture"))
+        (wide("Pictures\0*.png;*.jpg;*.jpeg;*.bmp;*.webp\0"), wide(&crate::lang::tr("Choose a picture")))
     } else {
-        (wide("Programs and shortcuts\0*.exe;*.lnk;*.url;*.bat;*.cmd\0All files\0*.*\0"), wide("Choose a program"))
+        (wide("Programs and shortcuts\0*.exe;*.lnk;*.url;*.bat;*.cmd\0All files\0*.*\0"), wide(&crate::lang::tr("Choose a program")))
     };
     let mut file = [0u16; 2048];
     // SAFETY: the struct states its size, and every buffer outlives the call.
@@ -523,6 +658,34 @@ pub fn handle(_: &winit::window::Window) -> isize {
     0
 }
 
+/// Run `end` when Windows wants this program to stop: at shutdown, when signing out, and when an
+/// installer has to replace it. Closing the window may only put it out of sight.
+#[cfg(windows)]
+pub fn when_told_to_end(window: isize, end: impl Fn() + 'static) {
+    use windows_sys::Win32::{
+        Foundation::{HWND, LPARAM, LRESULT, WPARAM},
+        UI::{
+            Shell::{DefSubclassProc, SetWindowSubclass},
+            WindowsAndMessaging::WM_ENDSESSION,
+        },
+    };
+    unsafe extern "system" fn heard(w: HWND, m: u32, a: WPARAM, b: LPARAM, _: usize, end: usize) -> LRESULT {
+        // SAFETY: `end` is the box leaked below, which is never freed.
+        unsafe {
+            if m == WM_ENDSESSION && a != 0 {
+                (*(end as *const Box<dyn Fn()>))();
+            }
+            DefSubclassProc(w, m, a, b)
+        }
+    }
+    let end: Box<dyn Fn()> = Box::new(end);
+    // SAFETY: the window belongs to this thread.
+    unsafe { SetWindowSubclass(window as _, Some(heard), 1, Box::into_raw(Box::new(end)) as usize) };
+}
+
+#[cfg(not(windows))]
+pub fn when_told_to_end(_: isize, _: impl Fn() + 'static) {}
+
 /// What Windows is to do when this user signs in.
 #[derive(Clone, Copy)]
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -537,7 +700,7 @@ pub struct AtStart {
 #[cfg(windows)]
 pub fn start_with_windows(w: AtStart) -> Result<(), String> {
     const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-    let no = |e: String| format!("Windows did not accept that: {e}");
+    let no = |e: String| crate::t!("Windows did not accept that: {}", e);
     let run = windows_registry::CURRENT_USER.create(RUN).map_err(|e| no(e.to_string()))?;
     if w.boot || w.background {
         let exe = std::env::current_exe().map_err(|e| no(e.to_string()))?;
@@ -674,11 +837,5 @@ mod tests {
     fn reads_graphics_card_ids() {
         assert_eq!(super::pci_ids(r"PCI\VEN_10DE&DEV_2684&SUBSYS_40BF1458&REV_A1"), Some((0x10de, 0x2684)));
         assert_eq!(super::pci_ids("ROOT\\BasicDisplay"), None);
-    }
-
-    #[test]
-    fn clock_is_twelve_hour() {
-        let t = super::clock_text;
-        assert_eq!([t(0, 5), t(11, 59), t(12, 0), t(20, 45)], ["12:05 AM", "11:59 AM", "12:00 PM", "8:45 PM"]);
     }
 }

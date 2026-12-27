@@ -7,7 +7,7 @@ See [Credits](#credits).
 
 ## Download
 
-[Download rx360.exe](https://github.com/Sunaez/RX360/raw/main/download/rx360.exe) (version 0.6.0, 64-bit Windows 10 or 11) and run it. There is nothing to install.
+[Download rx360.exe](https://github.com/Sunaez/RX360/raw/main/download/rx360.exe) (version 0.6.1, 64-bit Windows 10 or 11) and run it. There is nothing to install.
 
 The file is not signed, so Windows may warn about it the first time: choose More info, then Run anyway.
 It has been tested under Wine and on Linux, but not yet on a real Windows PC.
@@ -74,11 +74,18 @@ in Windows.
 
 **Settings > Profile** changes both. **Gamer picture** opens folders of pictures:
 
-- a folder for each of your Steam games that has official profile pictures, straight from Steam
+- **Xbox 360**, the ones that came with the console, and **Xbox One** and **Xbox Series X|S**
+- a folder for each game that had its own on the Xbox 360 or later, such as Halo 3 or Gears of War 2
+- the profile pictures Steam has for the games you have installed
 - a folder for each folder you make in `%APPDATA%\RX360\gamerpics`, with the pictures in it
 - **Custom image**, always the last one, for any picture on this PC
 
-This asks Steam with your Steam number and the app numbers of your games, and nothing else.
+RX360 contains none of these pictures. It knows their addresses, and your PC fetches them from Microsoft's
+and Steam's own servers when you look at a folder. They belong to Microsoft and the makers of the games, and
+they will be gone if those servers ever stop. The one you choose is kept on your PC.
+
+Steam is asked with your Steam number and the app numbers of your games. Microsoft
+only sees which pictures are fetched.
 
 ## Friends
 
@@ -214,7 +221,8 @@ and `rx360 --bench 540` times frames against a 540 Hz screen.
 - [VacuumTube](https://github.com/shy1132/VacuumTube) by shy1132, MIT licence: YouTube.
 - [Simple Icons](https://simpleicons.org), CC0: the logos of services.
 - [Tabler Icons](https://tabler.io/icons), MIT licence, copyright (c) 2020-2026 Paweł Kuna: the Disney+ logo.
-- Artwork from Steam and [SteamGridDB](https://www.steamgriddb.com), downloaded on your PC.
+- Artwork from Steam and [SteamGridDB](https://www.steamgriddb.com), and gamer pictures from Xbox and Steam, downloaded on your PC.
+- [x360db](https://github.com/xenia-manager/x360db): the numbers of Xbox 360 games, used to find their gamer pictures.
 
 The full notices are in [THIRD-PARTY.md](THIRD-PARTY.md). Names and logos belong to their owners. RX360 is
 not connected with Microsoft, Xbox, Valve, Google or any of the services on its tiles.

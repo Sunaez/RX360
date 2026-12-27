@@ -139,7 +139,7 @@ impl State {
             Item::Brands => ("brush", "Apps in their own colours", on(s.brand_colours), ""),
             Item::Reset => ("refresh", "Back to the original look", none(), ""),
             Item::Gamertag => ("pencil", "Name", self.gamertag(), "Your name on Steam, unless you type another one here. Leave it empty to go back to Steam's."),
-            Item::GamerPicture => ("person", "Gamer picture", none(), "Choose one of the pictures that come with your games, or a picture of your own."),
+            Item::GamerPicture => ("person", "Gamer picture", none(), "Choose from Xbox 360 and Xbox One pictures, those of games, or a picture of your own."),
             Item::UseSteam => ("refresh", "Use my Steam name and picture", none(), "Goes back to the name and picture of your Steam account. A picture you chose before is kept in the data folder."),
             Item::SteamProfile => ("globe", "Open my Steam profile", none(), "Change your name and picture on Steam itself. They show up here the next time you sign in to Steam."),
             Item::Friends => {

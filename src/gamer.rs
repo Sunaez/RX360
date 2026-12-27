@@ -31,6 +31,8 @@ pub struct Folder {
 #[derive(Default)]
 pub struct Gamer {
     pub folders: Vec<Folder>,
+    /// The games that are on this PC, by their plain names.
+    mine: HashSet<String>,
     /// Where the pictures that were fetched are.
     files: HashMap<String, PathBuf>,
     asked: HashSet<String>,
@@ -57,6 +59,11 @@ pub enum Cell {
 
 pub fn shape(folder: Option<usize>) -> (usize, usize) {
     if folder.is_some() { PICTURES } else { FOLDERS }
+}
+
+/// The letters and numbers of a name, for telling whether two are the same game.
+fn plain(name: &str) -> String {
+    name.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
 }
 
 /// The folders this version knows of.
@@ -96,21 +103,25 @@ impl Gamer {
     /// Add folders. The pictures of a game that is there already go into the same one.
     fn add(&mut self, more: Vec<Folder>) {
         for f in more {
-            match self.folders.iter_mut().find(|g| g.name.eq_ignore_ascii_case(&f.name)) {
+            match self.folders.iter_mut().find(|g| plain(&g.name) == plain(&f.name)) {
                 Some(g) => g.pics.extend(f.pics),
                 None => self.folders.push(f),
             }
         }
-        // The consoles' own come first, then the games from A to Z.
-        self.folders.sort_by_cached_key(|f| (!f.name.starts_with("Xbox "), f.name.to_lowercase()));
+        // The consoles' own come first, then what belongs to the user, then all other games.
+        let mine = &self.mine;
+        self.folders.sort_by_cached_key(|f| {
+            let own = mine.contains(&plain(&f.name)) || f.pics.iter().any(|p| !p.starts_with("http"));
+            (if f.name.starts_with("Xbox ") { 0 } else if own { 1 } else { 2 }, plain(&f.name))
+        });
     }
 }
 
 impl State {
     pub(crate) fn open_gamer(&mut self, now: f64) {
-        if self.gamer.folders.is_empty() {
-            self.gamer.add(built_in());
-        }
+        self.gamer.mine = self.games.iter().map(|g| plain(&g.title)).collect();
+        let known = if self.gamer.folders.is_empty() { built_in() } else { vec![] };
+        self.gamer.add(known);
         if !std::mem::replace(&mut self.gamer.listed, true) {
             let id = |t: &str| t.strip_prefix("steam://rungameid/").and_then(|n| n.parse().ok());
             let games = self.games.iter().filter(|g| g.source == Source::Steam).filter_map(|g| Some((id(&g.target)?, g.title.clone()))).collect();
@@ -123,14 +134,21 @@ impl State {
         self.want_pictures();
     }
 
-    /// Ask for the pictures on this screen that are not here yet.
-    fn want_pictures(&mut self) {
-        let Some(Screen::Gamer(at, _)) = self.screens.last() else { return };
+    /// Ask for the pictures on this screen, and on the next, that are not here yet.
+    pub(crate) fn want_pictures(&mut self) {
+        let Some(Screen::Gamer(at, l)) = self.screens.last() else { return };
+        let (cols, rows) = shape(*at);
+        let first = l.scroll.to as usize * cols;
+        let near = self.gamer_cells(*at).into_iter().skip(first).take(2 * rows * cols);
+        let g = &self.gamer;
+        let on_screen: Vec<String> = near
+            .flat_map(|c| match c {
+                Cell::Picture(p) => vec![p],
+                Cell::Folder(n) => g.folders[n].pics.iter().take(ON_FOLDER).cloned().collect(),
+                _ => vec![],
+            })
+            .collect();
         let g = &mut self.gamer;
-        let on_screen: Vec<String> = match at {
-            Some(n) => g.folders.get(*n).map(|f| f.pics.clone()).unwrap_or_default(),
-            None => g.folders.iter().flat_map(|f| f.pics.iter().take(ON_FOLDER).cloned()).collect(),
-        };
         let want: Vec<String> = on_screen.into_iter().filter(|p| g.file(p).is_none() && g.asked.insert(p.clone())).collect();
         if !want.is_empty() {
             g.waiting += want.len();
@@ -141,15 +159,20 @@ impl State {
     pub fn gamer_reply(&mut self, r: Reply, now: f64) {
         match r {
             Reply::Folders(more) => {
-                let last = self.gamer_cells(None).len();
+                // Folders may get another number, but whoever is looking at one stays there.
+                let (open, sel) = if let Some(Screen::Gamer(at, l)) = self.screens.last() { (*at, l.sel) } else { (None, 0) };
+                let on = self.gamer_cells(open).into_iter().nth(sel);
+                let name = |n: usize| self.gamer.folders[n].name.clone();
+                let (inside, beside) = (open.map(name), if let Some(Cell::Folder(n)) = on { Some(name(n)) } else { None });
                 self.gamer.add(more);
-                let end = self.gamer_cells(None).len();
-                match self.screens.last_mut() {
-                    // Whoever is on the last one stays there.
-                    Some(Screen::Gamer(None, l)) if l.sel + 1 == last => l.sel = end - 1,
-                    // The folder that is open may have another number now, so start again from the top.
-                    Some(Screen::Gamer(at @ Some(_), l)) if end != last => (*at, l.sel, l.scroll) = (None, 0, Tween::fixed(0.0)),
-                    _ => {}
+                let find = |name: String| self.gamer.folders.iter().position(|f| f.name == name);
+                let open = inside.and_then(find);
+                let on = beside.and_then(find).map(Cell::Folder).or(on);
+                let sel = self.gamer_cells(open).into_iter().position(|c| Some(c) == on).unwrap_or(0);
+                let (cols, rows) = shape(open);
+                if let Some(Screen::Gamer(at, l)) = self.screens.last_mut() {
+                    (*at, l.sel) = (open, sel);
+                    l.scroll = Tween::fixed(crate::shelf::keep_in_view(l.scroll.to as usize, sel / cols, rows) as f64);
                 }
                 self.want_pictures();
             }
@@ -217,6 +240,7 @@ impl State {
         let sel = at.take().unwrap_or(0) + first;
         let top = crate::shelf::keep_in_view(0, sel / FOLDERS.0, FOLDERS.1);
         *l = List { sel, scroll: Tween::fixed(top as f64), opened: now };
+        self.want_pictures();
         true
     }
 }
@@ -264,6 +288,14 @@ mod tests {
     #[test]
     fn back_returns_to_the_folder_that_was_open() {
         let mut s = opened();
+        s.gamer.folders[0].pics = (0..300).map(|i| format!("https://x/{i}")).collect();
+        s.take_effects();
+        s.input(Action::Activate, 1.5);
+        let asked = |s: &mut State| s.take_effects().iter().map(|e| if let Effect::GamerPictures(p) = e { p.len() } else { 0 }).sum::<usize>();
+        assert_eq!(asked(&mut s), 80, "a large folder is not fetched all at once");
+        s.input(Action::NextTab, 1.6);
+        assert!((10..=80).contains(&asked(&mut s)), "but in time for what comes next");
+        s.input(Action::Back, 1.7);
         s.profile = Some(Profile { name: "Me".into(), picture: Some("me.png".into()) });
         s.input(Action::Right, 2.0);
         s.input(Action::Right, 2.0);
@@ -283,8 +315,14 @@ mod tests {
         s.gamer_reply(Reply::Folders(vec![folder("Zelda", 1), folder("halo", 2), folder("Ant", 1), folder("Xbox One", 1)]), 3.0);
         let names: Vec<&str> = s.gamer.folders.iter().map(|f| f.name.as_str()).collect();
         assert_eq!(names, ["Xbox 360", "Xbox One", "Ant", "Halo", "Zelda"]);
+        let mut mine = folder("Yours", 1);
+        mine.pics = vec!["C:/yours/1.png".into()];
+        s.gamer_reply(Reply::Folders(vec![folder("G-001™", 1), mine]), 3.5);
+        let names: Vec<&str> = s.gamer.folders.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, ["Xbox 360", "Xbox One", "G-001™", "Yours", "Ant", "Halo", "Zelda"], "what is on this PC comes first");
+        s.gamer.folders.retain(|f| !["G-001™", "Yours"].contains(&f.name.as_str()));
         assert_eq!(s.gamer.folders[3].pics.len(), 8, "one folder per game");
-        assert!(matches!(s.screens.last(), Some(Screen::Gamer(None, l)) if l.sel == 5), "still on Custom image");
+        assert!(matches!(s.screens.last(), Some(Screen::Gamer(None, l)) if l.sel == 7), "still on Custom image");
         // Nothing could be fetched at all.
         for _ in 0..40 {
             s.gamer_reply(Reply::Picture("https://x/1".into(), None), 4.0);
@@ -298,8 +336,27 @@ mod tests {
     }
 
     #[test]
+    fn late_folders_do_not_move_whoever_is_looking() {
+        let mut s = opened();
+        s.input(Action::Right, 2.0);
+        s.gamer_reply(Reply::Folders(vec![folder("Ant", 1)]), 2.1);
+        let Some(Screen::Gamer(None, l)) = s.screens.last() else { panic!() };
+        assert_eq!((l.sel, s.gamer.folders[l.sel].name.as_str()), (2, "Halo"), "still on the same folder");
+        s.input(Action::Activate, 2.2);
+        s.input(Action::Right, 2.3);
+        s.gamer_reply(Reply::Folders(vec![folder("Bee", 1), folder("HALO", 2)]), 2.4);
+        let Some(Screen::Gamer(Some(n), l)) = s.screens.last() else { panic!("thrown out of the folder") };
+        assert_eq!((s.gamer.folders[*n].name.as_str(), l.sel), ("Halo", 1));
+    }
+
+    #[test]
     fn the_built_in_folders_make_sense() {
-        let all = built_in();
+        let mut g = Gamer::default();
+        g.add(built_in());
+        let all = g.folders;
+        let first: Vec<&str> = all.iter().take(3).map(|f| f.name.as_str()).collect();
+        assert_eq!(first, ["Xbox 360", "Xbox One", "Xbox Series X|S"]);
+        assert!(all.len() > 200 && ["Halo 3", "Gears of War 2", "Castle Crashers"].iter().all(|n| all.iter().any(|f| f.name == *n)));
         for f in &all {
             assert!(!f.pics.is_empty() && f.pics.iter().all(|p| p.starts_with("http") && !p.contains('*')), "{}", f.name);
             let mut p = f.pics.clone();
@@ -321,7 +378,8 @@ mod tests {
         assert_eq!((all.len(), all[0].name.as_str(), all[0].pics.len()), (1, "Mine", 2));
         let mut s = opened();
         s.gamer_reply(Reply::Folders(all), 2.0);
-        assert!(s.gamer.file(&s.gamer.folders[2].pics[0]).is_some(), "nothing to fetch");
+        let mine = s.gamer.folders.iter().find(|f| f.name == "Mine").unwrap();
+        assert!(s.gamer.file(&mine.pics[0]).is_some(), "nothing to fetch");
         std::fs::remove_dir_all(d).unwrap();
     }
 }

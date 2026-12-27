@@ -167,6 +167,7 @@ impl State {
             }
         }
         self.play(Sound::Focus);
+        self.want_pictures();
     }
 
     pub(crate) fn list_input(&mut self, a: Action, now: f64) {

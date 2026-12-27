@@ -1177,6 +1177,18 @@ mod tests {
             true
         });
         assert!(got.into_inner().unwrap().iter().all(|p| *p));
+        // Two from each of Microsoft's servers, and a profile that is known to be there.
+        let mut s = crate::state::tests::state();
+        s.open_gamer(0.0);
+        let some: Vec<String> = s.gamer.folders.iter().filter(|f| ["Xbox 360", "Xbox One", "Halo 3", "Rare"].contains(&f.name.as_str())).map(|f| f.pics[0].clone()).collect();
+        assert_eq!(some.len(), 4);
+        gamer_pictures(&d, some, |a, p| {
+            assert!(p.is_some(), "{a}");
+            true
+        });
+        let p = profile(Sites::default(), 76561197960287930, Profile::default(), &d);
+        println!("{p:?}");
+        assert!(!p.name.is_empty());
     }
 
     /// Uses the network: `cargo test real_steam -- --ignored --nocapture`.

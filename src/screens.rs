@@ -381,8 +381,17 @@ fn pictures(l: &mut Layer, s: &State, at: Option<usize>, v: &List, g: &Group, no
     let folder = at.and_then(|n| s.gamer.folders.get(n));
     l.text(g, folder.map_or("gamer picture", |f| &f.name), 44.0, 300, WHITE, LIST_X, 40.0, Align::Left, 900.0, 1);
     let cells = s.gamer_cells(at);
-    let hint = if folder.is_none() { "Choose a folder, or a picture of your own at the end." } else { "" };
-    l.text(g, hint, 17.0, 400, grey(1.0, 0.8), LIST_X, 106.0, Align::Left, 700.0, 1);
+    // The whole name, which may not fit under the folder itself.
+    let about = match cells.get(v.sel) {
+        Some(Cell::Folder(n)) => {
+            let f = &s.gamer.folders[*n];
+            format!("{}  \u{b7}  {} picture{}", f.name, f.pics.len(), if f.pics.len() == 1 { "" } else { "s" })
+        }
+        Some(Cell::Steam(_)) => "The picture you have on Steam".into(),
+        Some(Cell::Custom) => "Any picture on this PC".into(),
+        _ => String::new(),
+    };
+    l.text(g, &about, 17.0, 400, grey(1.0, 0.8), LIST_X, 106.0, Align::Left, 700.0, 1);
     l.text(g, &format!("{} of {}", v.sel + 1, cells.len()), 19.0, 300, WHITE, 899.0, 104.0, Align::Right, 300.0, 1);
     let ((cols, rows), (k, under)) = (crate::gamer::shape(at), cell_size(at));
     let up = v.scroll.at(now);
@@ -414,7 +423,9 @@ fn pictures(l: &mut Layer, s: &State, at: Option<usize>, v: &List, g: &Group, no
             }
             Cell::Folder(n) => {
                 let f = &s.gamer.folders[*n];
-                let (gap, half) = (6.0, (k - 18.0) / 2.0);
+                let gap = 6.0;
+                // One picture alone fills the folder.
+                let half = if f.pics.len() == 1 { k - 2.0 * gap } else { (k - 3.0 * gap) / 2.0 };
                 for (i, p) in f.pics.iter().take(crate::gamer::ON_FOLDER).enumerate() {
                     let r = [x + gap + (i % 2) as f64 * (half + gap), y + gap + (i / 2) as f64 * (half + gap), half, half];
                     show(r, s.gamer.file(p).map(|p| file(&p)));
@@ -438,7 +449,10 @@ fn pictures(l: &mut Layer, s: &State, at: Option<usize>, v: &List, g: &Group, no
         _ => "Use this",
     };
     let x = button(l, g, 112.0, "A", A, what);
-    button(l, g, x, "B", B, "Back");
+    let x = button(l, g, x, "B", B, "Back");
+    if cells.len() > cols * rows && v.sel + 1 < cells.len() {
+        button(l, g, x, "RT", grey(0.35, 1.0), "Custom image");
+    }
 }
 
 const HELP: [f64; 4] = [700.0, LIST_Y, 499.0, 296.0];

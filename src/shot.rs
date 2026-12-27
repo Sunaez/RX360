@@ -219,6 +219,20 @@ pub fn run(args: &[String]) -> Res<()> {
                 s.gamer_reply(Reply::Folders(["Ember Coast", "Hollow Atlas", "Mine", "Quiet Orbit"].into_iter().enumerate().map(one).collect()), t);
                 continue;
             }
+            // Really fetch the gamer pictures that are wanted now. Uses the network.
+            "fetch" => {
+                let want = s.take_effects().into_iter().filter_map(|e| if let crate::state::Effect::GamerPictures(p) = e { Some(p) } else { None }).flatten().collect();
+                let got = std::sync::Mutex::new(vec![]);
+                let dir = std::path::Path::new(arg(6).unwrap_or(".")).join("fetched");
+                crate::art::gamer_pictures(&dir, want, |a, p| {
+                    got.lock().unwrap().push((a, p));
+                    true
+                });
+                for (a, p) in got.into_inner().unwrap() {
+                    s.gamer_reply(crate::gamer::Reply::Picture(a, p), t);
+                }
+                continue;
+            }
             "running" => {
                 s.running = Some("Ember Coast".into());
                 continue;

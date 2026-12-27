@@ -15,7 +15,7 @@ Xbox or game artwork is included.
 | First / last tab | LT / RT | | |
 | Change tab | right stick | | |
 | My Games; in it, sort A to Z or by recent | X | X | |
-| Search | Y | Y, F | |
+| Search; in My Games, choose artwork | Y | Y, F | |
 | Settings | Start | | |
 | Guide | Guide button, or Back + Start | Home, Ctrl+Alt+G | |
 | Frame rate display | | F3 | |
@@ -54,8 +54,14 @@ store and kept in `%APPDATA%\Metro360\art`. No account or key is needed.
 
 - This sends Steam the app numbers of your Steam games, and the titles in `games.json` that lack artwork.
   Turn it off with Guide > Settings > Download Artwork.
-- A game from `games.json` gets artwork only if Steam sells one with the same title, give or take an
-  ending such as "Remastered". For the rest, set `cover` and `wide` yourself.
+- **SteamGridDB** covers games Steam does not sell. In My Games, press Y on a game to search it and pick a
+  cover, or press X there to pick the wide picture for the dashboard tiles. A picture you pick always wins.
+- SteamGridDB needs your own free key. The first time, press A to open its website, sign in, make a key,
+  copy it, then press X in the launcher. From then on it also fills in whatever Steam lacks, by itself,
+  when it is sure of the game. The key is kept as plain text in `settings.json`; leave that file out if you
+  share your folder.
+- A game from `games.json` gets Steam's artwork only if Steam sells one with the same title, give or take an
+  ending such as "Remastered". For the rest, use SteamGridDB, or set `cover` and `wide` yourself.
 - Games with nothing found are tried again after a week, or straight away with Settings > Rescan Games.
 
 ## Making it yours
@@ -95,5 +101,6 @@ and `metro360 --bench 540` times frames against a 540 Hz screen.
 | `library.rs`, `art.rs` | Steam and `games.json`; artwork downloads |
 | `pad.rs`, `input.rs` | what controller buttons mean; reading controllers |
 | `osk.rs` | the on-screen keyboard |
+| `picker.rs` | choosing artwork from SteamGridDB |
 | `pace.rs` | frame timing |
 | `audio.rs`, `platform.rs`, `main.rs` | sounds, Windows calls, window |

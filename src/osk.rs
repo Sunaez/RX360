@@ -109,7 +109,7 @@ impl State {
             Key::Symbols => o.symbols = !o.symbols,
             Key::Char(c) => self.type_char(c),
             Key::Space => self.type_char(' '),
-            Key::Delete => drop(self.query.pop()),
+            Key::Delete => self.delete_char(),
             Key::Search => return self.submit_search(now),
         }
         self.play(Sound::Focus);
@@ -117,6 +117,10 @@ impl State {
 
     /// Search for what was typed, and put the keyboard away if there was something.
     pub fn submit_search(&mut self, now: f64) {
+        if self.picker.is_some() {
+            self.osk = None;
+            return self.picker_search(now);
+        }
         if !self.query.trim().is_empty() {
             self.osk = None;
         }

@@ -331,6 +331,35 @@ mod xinput {
 #[cfg(windows)]
 pub use xinput::XInput;
 
+/// The text on the clipboard.
+#[cfg(windows)]
+pub fn clipboard() -> Option<String> {
+    use windows_sys::Win32::System::{DataExchange::*, Memory::*};
+    const TEXT: u32 = 13; // CF_UNICODETEXT
+    // SAFETY: the block stays valid while the clipboard is open, and is read no further than its size.
+    unsafe {
+        if OpenClipboard(std::ptr::null_mut()) == 0 {
+            return None;
+        }
+        let h = GetClipboardData(TEXT);
+        let p = if h.is_null() { std::ptr::null() } else { GlobalLock(h) as *const u16 };
+        let text = (!p.is_null()).then(|| {
+            let all = std::slice::from_raw_parts(p, GlobalSize(h) / 2);
+            let text = String::from_utf16_lossy(all.split(|c| *c == 0).next().unwrap_or(&[]));
+            GlobalUnlock(h);
+            text
+        });
+        CloseClipboard();
+        text
+    }
+}
+
+#[cfg(not(windows))]
+pub fn clipboard() -> Option<String> {
+    let out = std::process::Command::new("xclip").args(["-o", "-selection", "clipboard"]).output().ok()?;
+    String::from_utf8(out.stdout).ok()
+}
+
 /// Maker and model of the graphics card that drives the window's screen. Drawing on any other card
 /// means copying every frame across, which a fast screen has no time for.
 #[cfg(windows)]

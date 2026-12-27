@@ -5,6 +5,7 @@ use crate::{
     library::Game,
     osk::Osk,
     pad::Battery,
+    picker::{Kind as Art, LIST, Stage},
     state::*,
 };
 
@@ -267,7 +268,88 @@ fn my_games(l: &mut Layer, top: &mut Layer, s: &State, g: &Group, now: f64) {
     }
     let x = button(l, g, 112.0, "A", A, "Play");
     let x = button(l, g, x, "X", X, if s.settings.recent_first { "Sort A to Z" } else { "Sort by recent" });
+    let x = button(l, g, x, "Y", Y, "Artwork");
     button(l, g, x, "B", B, "Back");
+}
+
+const PICK_X: f64 = 81.0;
+const PICK_Y: f64 = 184.0;
+const PICK_H: f64 = 470.0;
+const PICK_GAP: f64 = 16.0;
+const PICK_ROW: f64 = 50.0;
+
+fn picker(l: &mut Layer, top: &mut Layer, s: &State, g: &Group, now: f64) {
+    let Some(p) = &s.picker else { return };
+    let e = Ease::CubicOut.at((now - p.opened) / 0.2);
+    let g = &Group { a: g.a * e, ..g.moved(40.0 * (1.0 - e), 0.0) };
+    l.text(g, if p.kind == Art::Cover { "cover" } else { "tile picture" }, 44.0, 300, WHITE, PICK_X, 40.0, Align::Left, 420.0, 1);
+    // The search box.
+    l.round(g, [520.0, 48.0, 680.0, 48.0], [0.0, 0.0, 0.0, 0.55], 4.0);
+    l.image(g, [532.0, 60.0, 24.0, 24.0], "icon:search".into());
+    let caret = if s.typing() { "|" } else { "" };
+    l.text(g, &format!("{}{caret}", p.query), 20.0, 400, WHITE, 568.0, 58.0, Align::Left, 620.0, 1);
+
+    let line = |l: &mut Layer, n: usize, t: &str| l.text(g, t, 22.0, if n == 0 { 400 } else { 300 }, WHITE, PICK_X, 220.0 + n as f64 * 40.0, Align::Left, 1110.0, 1);
+    let mut a = None;
+    match &p.stage {
+        Stage::NeedKey { refused } => {
+            line(l, 0, if *refused { "SteamGridDB did not accept that key." } else { "SteamGridDB needs a key of your own. It is free." });
+            line(l, 1, "1.  Press A to open its website, and sign in with Steam.");
+            line(l, 2, "2.  Make a key there and copy it.");
+            line(l, 3, "3.  Come back here and press X, or Ctrl+V.");
+            let x = button(l, g, 112.0, "A", A, "Open website");
+            let x = button(l, g, x, "X", X, "Paste key");
+            button(l, g, x, "B", B, "Back");
+            return;
+        }
+        Stage::Busy(m) | Stage::Failed(m) => line(l, 0, m),
+        Stage::Matches(m) => {
+            a = Some("Pictures");
+            l.text(g, "Which game is it?", 19.0, 300, WHITE, PICK_X, 126.0, Align::Left, 1110.0, 1);
+            let clip = Group { clip: g.rect([0.0, PICK_Y - 2.0, 1280.0, PICK_ROW * LIST as f64 + 4.0]), ..*g };
+            let up = p.scroll.at(now);
+            for (i, it) in m.iter().enumerate().skip(up as usize).take(LIST + 1) {
+                let y = PICK_Y + (i as f64 - up) * PICK_ROW;
+                if i == p.sel {
+                    l.fill(&clip, [PICK_X, y, 1118.0, PICK_ROW - 4.0], rgb(s.settings.accent, 0));
+                }
+                l.text(&clip, &it.name, 21.0, 400, WHITE, PICK_X + 16.0, y + 9.0, Align::Left, 1080.0, 1);
+            }
+        }
+        Stage::Pictures(m, v) => {
+            a = Some("Use this");
+            l.text(g, &m.name, 19.0, 300, WHITE, PICK_X, 126.0, Align::Left, 800.0, 1);
+            l.text(g, &format!("{} of {}", p.sel + 1, v.len()), 19.0, 300, WHITE, 899.0, 126.0, Align::Right, 300.0, 1);
+            let (cols, rows, w, h) = p.kind.grid();
+            let up = p.scroll.at(now);
+            // Room above for the frame around the choice.
+            let clip = Group { clip: g.rect([0.0, PICK_Y - 8.0, 1280.0, PICK_H + 6.0]), ..*g };
+            let first = (up / p.kind.row_height()) as usize * cols;
+            for (i, pic) in v.iter().enumerate().skip(first).take((rows + 1) * cols) {
+                let r = [PICK_X + (i % cols) as f64 * (w + PICK_GAP), PICK_Y + (i / cols) as f64 * p.kind.row_height() - up, w, h];
+                let l = if i == p.sel {
+                    top.shadow(&clip, [r[0] + 4.0, r[1] + 4.0, w, h], 16.0, 0.5);
+                    top.fill(&clip, [r[0] - 6.0, r[1] - 6.0, w + 12.0, h + 12.0], WHITE);
+                    top.fill(&clip, [r[0] - 3.0, r[1] - 3.0, w + 6.0, h + 6.0], rgb(s.settings.accent, 0));
+                    &mut *top
+                } else {
+                    &mut *l
+                };
+                l.fill(&clip, r, hex(0x3A4043));
+                if let Some(t) = &pic.thumb {
+                    l.image(&clip, r, t.to_string_lossy().into_owned());
+                }
+            }
+        }
+    }
+    if s.osk.is_some() {
+        return;
+    }
+    let x = a.map_or(112.0, |t| button(l, g, 112.0, "A", A, t));
+    let x = button(l, g, x, "X", X, if p.kind == Art::Cover { "Tile pictures" } else { "Covers" });
+    let x = button(l, g, x, "Y", Y, "Search");
+    button(l, g, x, "B", B, "Back");
+    l.text(g, "Pictures from SteamGridDB", 15.0, 400, WHITE, 899.0, 674.0, Align::Right, 300.0, 1);
 }
 
 fn cover(l: &mut Layer, g: &Group, game: &Game, x: f64, y: f64, focus: f64) {
@@ -393,7 +475,8 @@ pub fn build(s: &State, pics: Pictures, now: f64) -> [Layer; 3] {
         }
     }
     if open > 0.0 {
-        my_games(base, top, s, &Group { a: root.a * open, ..root.moved(40.0 * (1.0 - open), 0.0) }, now);
+        let g = Group { a: root.a * open, ..root.moved(40.0 * (1.0 - open), 0.0) };
+        if s.picker.is_some() { picker(base, top, s, &g, now) } else { my_games(base, top, s, &g, now) }
     }
     if let Some(o) = &s.osk {
         keyboard(over, s, o, now);
@@ -542,6 +625,7 @@ pub enum Hit {
     GuidePage(usize),
     GuideRow(usize),
     Key(usize, usize),
+    Pick(usize),
 }
 
 pub fn hit(s: &State, x: f64, y: f64, now: f64) -> Option<Hit> {
@@ -558,6 +642,23 @@ pub fn hit(s: &State, x: f64, y: f64, now: f64) -> Option<Hit> {
     if s.osk.is_some() {
         let (c, r) = ((x - KEYS_X) / KEY.0, (y - KEYS_Y) / KEY.1);
         return (c >= 0.0 && r >= 0.0 && c < crate::osk::COLS as f64 && r < 5.0).then_some(Hit::Key(r as usize, c as usize));
+    }
+    if let Some(p) = &s.picker {
+        let (x, y, up) = (x - PICK_X, y - PICK_Y, p.scroll.at(now));
+        if x < 0.0 || !(0.0..PICK_H).contains(&y) {
+            return None;
+        }
+        let i = match p.stage {
+            Stage::Matches(_) => (y / PICK_ROW < LIST as f64 && x < 1118.0).then_some((y / PICK_ROW + up) as usize)?,
+            Stage::Pictures(..) => {
+                let (cols, _, w, h) = p.kind.grid();
+                let (c, r) = (x / (w + PICK_GAP), (y + up) / p.kind.row_height());
+                let on = c < cols as f64 && c.fract() * (w + PICK_GAP) < w && r.fract() * p.kind.row_height() < h;
+                on.then_some(r as usize * cols + c as usize)?
+            }
+            _ => return None,
+        };
+        return (i < p.len()).then_some(Hit::Pick(i));
     }
     if s.games_open {
         let i = (x - STRIP_X + s.scroll.at(now)) / (COVER_W + COVER_GAP);

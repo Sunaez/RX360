@@ -6,6 +6,7 @@ use crate::{
     library::Game,
     osk::Osk,
     pad::{Battery, Pads},
+    picker::{Ask, Picker},
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, path::PathBuf};
@@ -116,13 +117,15 @@ pub struct Settings {
     pub download_artwork: bool,
     /// My Games shows the most recently played first instead of A to Z.
     pub recent_first: bool,
+    /// The user's own key for steamgriddb.com. Empty until they add one.
+    pub steamgriddb_key: String,
     pub accent: [u8; 3],
     pub gamertag: String,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { fullscreen: true, sounds: true, minimise_on_launch: true, download_artwork: true, recent_first: false, accent: ACCENTS[0].1, gamertag: String::new() }
+        Self { fullscreen: true, sounds: true, minimise_on_launch: true, download_artwork: true, recent_first: false, steamgriddb_key: String::new(), accent: ACCENTS[0].1, gamertag: String::new() }
     }
 }
 
@@ -143,6 +146,10 @@ pub enum Effect {
     Fullscreen(bool),
     Rescan,
     GetArtwork,
+    /// Ask SteamGridDB; the answers carry the same number.
+    Grid(u64, Ask),
+    /// Read a SteamGridDB key from the clipboard.
+    PasteKey,
     DataFolder,
     /// The Guide opened: give it a window of its own if a game is in front.
     GuideShown { over_game: bool },
@@ -190,6 +197,8 @@ pub struct State {
     pub entrance: Tween,
     pub guide: Option<Guide>,
     pub osk: Option<Osk>,
+    pub picker: Option<Picker>,
+    pub(crate) last_ticket: u64,
     pub pads: Option<Pads>,
     /// The F3 frame rate display.
     pub meter: Option<String>,
@@ -224,6 +233,8 @@ impl State {
             entrance: Tween::new(0.0, 1.0, now, 0.470, Ease::CubicOut),
             guide: None,
             osk: None,
+            picker: None,
+            last_ticket: 0,
             pads: None,
             meter: None,
             last_guide: -1.0,
@@ -265,6 +276,10 @@ impl State {
         self.games = games;
         self.scanning = false;
         self.cover_scales.clear();
+        if self.games_open {
+            // Still show which one is selected.
+            self.cover_scales.insert(self.sel, Tween::fixed(1.07));
+        }
         self.scroll = Tween::fixed(self.scroll_for(self.sel));
     }
 
@@ -298,6 +313,9 @@ impl State {
 
     /// True while letters should go to the search box.
     pub fn typing(&self) -> bool {
+        if self.picker.is_some() {
+            return self.guide.is_none() && self.osk.is_some();
+        }
         self.guide.is_none() && !self.games_open && self.focused_tile().action == TileAction::Search
     }
 
@@ -306,8 +324,21 @@ impl State {
     }
 
     pub fn type_char(&mut self, c: char) {
-        if !c.is_control() && self.query.chars().count() < SEARCH_MAX {
-            self.query.push(c);
+        let q = self.text();
+        if !c.is_control() && q.chars().count() < SEARCH_MAX {
+            q.push(c);
+        }
+    }
+
+    pub fn delete_char(&mut self) {
+        self.text().pop();
+    }
+
+    /// The box that letters go to.
+    fn text(&mut self) -> &mut String {
+        match &mut self.picker {
+            Some(p) => &mut p.query,
+            None => &mut self.query,
         }
     }
 
@@ -390,6 +421,7 @@ impl State {
     pub(crate) fn leave_games(&mut self, now: f64) {
         if self.games_open {
             self.games_open = false;
+            self.picker = None;
             self.games_anim = self.games_anim.retarget(0.0, now, 0.160, Ease::SineOut);
         }
     }
@@ -424,10 +456,10 @@ impl State {
                 self.settings.recent_first = !self.settings.recent_first;
                 // A copy, so that the selected game can still be found in the old order.
                 self.set_games(self.games.clone());
-                self.cover_scales = HashMap::from([(self.sel, Tween::fixed(1.07))]);
                 self.play(Sound::Tab);
                 self.fx.push(Effect::SaveSettings);
             }
+            Action::Search => self.open_picker(now),
             Action::PrevTab => self.select_game(self.sel.saturating_sub(5), true, now),
             Action::NextTab => self.select_game((self.sel + 5).min(last), true, now),
             Action::Activate if !self.games.is_empty() => {
@@ -449,6 +481,9 @@ impl State {
         }
         if self.osk.is_some() {
             return self.osk_input(a, now);
+        }
+        if self.picker.is_some() {
+            return self.picker_input(a, now);
         }
         if self.games_open {
             return self.on_games(a, now);
@@ -586,6 +621,7 @@ impl State {
             || !self.entrance.done(now)
             || !self.games_anim.done(now)
             || !self.scroll.done(now)
+            || self.picker.as_ref().is_some_and(|p| !p.scroll.done(now) || now < p.opened + 0.2)
             || self.scales.values().chain(self.cover_scales.values()).any(|t| !t.done(now));
         if moving {
             return Wake::Now;
@@ -806,8 +842,10 @@ mod tests {
         let mut s = state();
         s.set_games(games(10));
         s.sel = 7;
+        s.games_open = true;
         s.set_games(games(10).split_off(3));
         assert_eq!(s.games[s.sel].title, "G007");
+        assert_eq!(s.cover_scales.get(&s.sel).map(|t| t.to), Some(1.07), "and shows it");
     }
 
     #[test]

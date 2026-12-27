@@ -10,6 +10,7 @@ mod library;
 mod osk;
 mod pace;
 mod pad;
+mod picker;
 mod platform;
 mod render;
 mod scene;
@@ -45,6 +46,7 @@ pub enum Msg {
     /// The keyboard shortcut that works everywhere.
     Hotkey,
     Art(art::Found),
+    Grid(u64, picker::Reply),
     Picture,
     Games(Vec<library::Game>),
 }
@@ -149,17 +151,18 @@ struct App {
     /// The window the pointer was last in.
     pointer_in: Option<WindowId>,
     shift: bool,
+    ctrl: bool,
     gfx: Option<Gfx>,
 }
 
 /// List the games at once, then fill in missing artwork as it arrives.
-fn scan(dir: PathBuf, proxy: EventLoopProxy<Msg>, download: bool) {
+fn scan(dir: PathBuf, proxy: EventLoopProxy<Msg>, download: bool, key: String) {
     std::thread::spawn(move || {
         let art = dir.join("art");
         let mut games = library::load(&dir);
         let missing = art::use_saved(&art, &mut games);
         if proxy.send_event(Msg::Games(games)).is_ok() && download {
-            art::download(art::Sites::default(), &art, missing, |f| proxy.send_event(Msg::Art(f)).is_ok());
+            art::download(art::Sites::default(), &key, &art, missing, |f| proxy.send_event(Msg::Art(f)).is_ok());
         }
     });
 }
@@ -167,6 +170,10 @@ fn scan(dir: PathBuf, proxy: EventLoopProxy<Msg>, download: bool) {
 impl App {
     fn now(&self) -> f64 {
         self.t0.elapsed().as_secs_f64()
+    }
+
+    fn scan(&self, download: bool) {
+        scan(self.dir.clone(), self.proxy.clone(), download, self.state.settings.steamgriddb_key.clone());
     }
 
     fn redraw(&self) {
@@ -242,9 +249,23 @@ impl App {
                         g.renderer.forget_pictures();
                     }
                     art::retry_all(&self.dir.join("art"));
-                    scan(self.dir.clone(), self.proxy.clone(), self.state.settings.download_artwork);
+                    self.scan(self.state.settings.download_artwork);
                 }
-                Effect::GetArtwork => scan(self.dir.clone(), self.proxy.clone(), true),
+                Effect::GetArtwork => self.scan(true),
+                Effect::Grid(ticket, ask) => {
+                    let (dir, key, proxy) = (self.dir.join("art"), self.state.settings.steamgriddb_key.clone(), self.proxy.clone());
+                    std::thread::spawn(move || art::ask(art::Sites::default(), &key, &dir, ask, |r| proxy.send_event(Msg::Grid(ticket, r)).is_ok()));
+                }
+                Effect::PasteKey => {
+                    self.state.use_key(platform::clipboard(), now);
+                    // SteamGridDB may have what Steam did not.
+                    if !self.state.settings.steamgriddb_key.is_empty() && self.state.settings.download_artwork {
+                        art::retry_all(&self.dir.join("art"));
+                        self.scan(true);
+                    }
+                    // Saving the key and asking the first question.
+                    return self.effects(el);
+                }
                 Effect::DataFolder => {
                     let _ = fs::write(self.dir.join("layout.example.json"), include_str!("../assets/layout.json"));
                     if let Err(e) = platform::open(&self.dir.to_string_lossy(), "") {
@@ -361,7 +382,7 @@ impl App {
                 NamedKey::PageDown => Action::NextTab,
                 NamedKey::Tab => if self.shift { Action::PrevTab } else { Action::NextTab },
                 NamedKey::Backspace if typing => {
-                    self.state.query.pop();
+                    self.state.delete_char();
                     return self.redraw();
                 }
                 NamedKey::Backspace if !ev.repeat => Action::Back,
@@ -372,6 +393,16 @@ impl App {
                 NamedKey::Space if !ev.repeat => Action::Activate,
                 _ => return,
             },
+            Key::Character(c) if self.ctrl && c.eq_ignore_ascii_case("v") => {
+                let now = self.now();
+                if matches!(&self.state.picker, Some(picker::Picker { stage: picker::Stage::NeedKey { .. }, .. })) {
+                    self.state.input(Action::Details, now);
+                } else if typing {
+                    platform::clipboard().iter().flat_map(|t| t.chars()).for_each(|c| self.state.type_char(c));
+                }
+                return self.after(el);
+            }
+            Key::Character(_) if self.ctrl => return,
             Key::Character(_) if typing => {
                 ev.text.iter().flat_map(|t| t.chars()).for_each(|c| self.state.type_char(c));
                 return self.redraw();
@@ -414,6 +445,7 @@ impl App {
             Some(Hit::Game(i)) => self.state.select_game(i, false, now),
             Some(Hit::GuideRow(i)) => self.state.guide_row(i, now),
             Some(Hit::Key(r, c)) => self.state.osk_point(r, c),
+            Some(Hit::Pick(i)) => self.state.picker_select(i, false, now),
             _ => {}
         }
     }
@@ -569,6 +601,11 @@ impl ApplicationHandler<Msg> for App {
                 self.state.set_art(&f.target, f.cover, f.wide);
                 self.redraw();
             }
+            Msg::Grid(ticket, r) => {
+                let now = self.now();
+                self.state.grid_reply(ticket, r, now);
+                self.after(el);
+            }
             Msg::Picture => self.redraw(),
             Msg::Games(g) => {
                 self.state.set_games(g);
@@ -629,7 +666,11 @@ impl ApplicationHandler<Msg> for App {
                     self.redraw();
                 }
             }
-            WindowEvent::ModifiersChanged(m) => self.shift = m.state().shift_key(),
+            WindowEvent::ModifiersChanged(m) => {
+                self.shift = m.state().shift_key();
+                // Many keyboards send Ctrl + Alt for AltGr, which types ordinary letters.
+                self.ctrl = m.state().control_key() && !m.state().alt_key();
+            }
             WindowEvent::KeyboardInput { event, .. } => self.key(event, el),
             WindowEvent::CursorMoved { position, .. } => {
                 // The system also reports a pointer that is merely sitting there, such as when
@@ -738,7 +779,8 @@ fn main() {
     input::start(shared, move |e| pad.send_event(Msg::Pad(e)).is_ok());
     let press = proxy.clone();
     platform::watch_hotkey(move || press.send_event(Msg::Hotkey).is_ok());
-    scan(dir.clone(), proxy.clone(), settings.download_artwork);
+    scan(dir.clone(), proxy.clone(), settings.download_artwork, settings.steamgriddb_key.clone());
+    art::clear_previews(&dir.join("art"));
     let mut state = State::new(layout, settings, 0.0);
     if let Some(p) = problem {
         state.say(p, 0.0);
@@ -766,6 +808,7 @@ fn main() {
         pointer: None,
         pointer_in: None,
         shift: false,
+        ctrl: false,
         gfx: None,
     };
     el.run_app(&mut app).expect("event loop");

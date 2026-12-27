@@ -164,6 +164,28 @@ pub fn run(args: &[String]) -> Res<()> {
                 s.open_osk(t);
                 continue;
             }
+            // The artwork picker, with pictures from the folder in the last argument.
+            "key" => {
+                s.settings.steamgriddb_key = "0".repeat(32);
+                continue;
+            }
+            "list" | "pics" => {
+                use crate::picker::{Match, Pic, Reply};
+                let ticket = s.last_ticket;
+                let m = |id, n: &str| Match { id, name: n.into() };
+                let r = if word == "list" {
+                    Reply::Matches(["Ember Coast (2019)", "Ember Coast: Remastered (2024)", "Ember Coast 2 (2022)", "Embers (2020)"].iter().map(|n| m(1, n)).collect())
+                } else {
+                    let mut files: Vec<_> = arg(6).and_then(|d| std::fs::read_dir(d).ok()).into_iter().flatten().flatten().map(|e| e.path()).collect();
+                    files.sort();
+                    Reply::Pictures(
+                        m(1, "Ember Coast (2019)"),
+                        (0..18).map(|i| Pic { id: i as u64, url: String::new(), thumb_url: String::new(), thumb: files.get(i).cloned() }).collect(),
+                    )
+                };
+                s.grid_reply(ticket, r, t);
+                continue;
+            }
             "battery" => {
                 s.pads = Some([Some(crate::pad::Battery::Level(2)), None, None, None]);
                 continue;

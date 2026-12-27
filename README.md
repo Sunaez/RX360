@@ -1,4 +1,4 @@
-# Metro360
+# RX360
 
 A Rust launcher in the style of the Xbox 360 Metro dashboard. Layout, timings and focus rules follow
 [DashX360](https://github.com/ZivvoZ/dashx360) by zivvoz. The code, icons and sounds are new, and no
@@ -6,7 +6,7 @@ Xbox or game artwork is included.
 
 ## Download
 
-[Download metro360.exe](https://github.com/Sunaez/RX360/raw/main/download/metro360.exe) (version 0.4.0, 64-bit Windows 10 or 11) and run it. There is nothing to install.
+[Download rx360.exe](https://github.com/Sunaez/RX360/raw/main/download/rx360.exe) (version 0.4.1, 64-bit Windows 10 or 11) and run it. There is nothing to install.
 
 The file is not signed, so Windows may warn about it the first time: choose More info, then Run anyway.
 It has been tested under Wine and on Linux, but not yet on a real Windows PC.
@@ -57,7 +57,7 @@ is showing it draws all the time.
 ## Artwork
 
 Covers come from Steam's own files on this PC first. Anything missing is downloaded from Steam's public
-store and kept in `%APPDATA%\Metro360\art`. No account or key is needed.
+store and kept in `%APPDATA%\RX360\art`. No account or key is needed.
 
 - This sends Steam the app numbers of your Steam games, and the titles in `games.json` that lack artwork.
   Turn it off with Guide > Settings > Download Artwork.
@@ -73,7 +73,8 @@ store and kept in `%APPDATA%\Metro360\art`. No account or key is needed.
 
 ## Making it yours
 
-Everything lives in `%APPDATA%\Metro360` (Settings > Data Folder opens it).
+Everything lives in `%APPDATA%\RX360` (Settings > Data Folder opens it).
+Versions before 0.4.1 were called Metro360; their folder is moved here the first time RX360 starts.
 
 - `games.json` adds games that are not on Steam:
   ```json
@@ -93,8 +94,8 @@ On Windows, with Rust installed: `cargo build --release`.
 From Linux: `rustup target add x86_64-pc-windows-gnu`, install mingw-w64, then
 `cargo build --release --target x86_64-pc-windows-gnu`.
 
-`cargo test` runs the tests. `metro360 --shot out.png "rb rb"` draws a scene to a file without a window,
-and `metro360 --bench 540` times frames against a 540 Hz screen.
+`cargo test` runs the tests. `rx360 --shot out.png "rb rb"` draws a scene to a file without a window,
+and `rx360 --bench 540` times frames against a 540 Hz screen.
 
 ## Code
 

@@ -593,7 +593,7 @@ impl State {
                 }
             }
             TileAction::DataFolder => self.fx.push(Effect::DataFolder),
-            TileAction::About => self.say(concat!("Metro360 ", env!("CARGO_PKG_VERSION"), ", after DashX360 by zivvoz"), now),
+            TileAction::About => self.say(concat!("RX360 ", env!("CARGO_PKG_VERSION"), ", after DashX360 by zivvoz"), now),
             TileAction::Exit => self.fx.push(Effect::Exit),
         }
     }

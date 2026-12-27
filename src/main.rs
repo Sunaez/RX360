@@ -322,7 +322,7 @@ impl App {
             .or_else(|| el.available_monitors().next())
             .ok_or("no screen found")?;
         let attrs = Window::default_attributes()
-            .with_title("Metro360 Guide")
+            .with_title("RX360 Guide")
             .with_visible(false)
             .with_transparent(true)
             .with_decorations(false)
@@ -536,7 +536,7 @@ impl App {
 
     fn open_with(&self, el: &ActiveEventLoop, backends: wgpu::Backends) -> Result<Gfx, Box<dyn std::error::Error>> {
         let attrs = Window::default_attributes()
-            .with_title("Metro360")
+            .with_title("RX360")
             .with_visible(false) // until there is something to show
             .with_inner_size(LogicalSize::new(1280.0, 720.0))
             .with_min_inner_size(LogicalSize::new(480.0, 270.0))
@@ -569,7 +569,7 @@ impl ApplicationHandler<Msg> for App {
                 self.gfx = Some(g);
             }
             Err(e) => {
-                report(&self.dir, &format!("Metro360 could not start the graphics.\n\n{e}"));
+                report(&self.dir, &format!("RX360 could not start the graphics.\n\n{e}"));
                 return el.exit();
             }
         }
@@ -758,7 +758,7 @@ fn main() {
     let dir = platform::data_dir();
     let _ = fs::create_dir_all(dir.join("tiles"));
     let log = dir.clone();
-    std::panic::set_hook(Box::new(move |p| report(&log, &format!("Metro360 stopped working.\n\n{p}"))));
+    std::panic::set_hook(Box::new(move |p| report(&log, &format!("RX360 stopped working.\n\n{p}"))));
     let settings_file = dir.join("settings.json");
     let settings: Settings = fs::read_to_string(&settings_file).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
     let mut problem = None;

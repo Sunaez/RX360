@@ -146,7 +146,7 @@ mod tests {
 
     #[test]
     fn scans_two_libraries_and_every_art_layout() {
-        let base = std::env::temp_dir().join(format!("metro360-test-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("rx360-test-{}", std::process::id()));
         let (steam, second) = (base.join("steam"), base.join("second"));
         let cache = steam.join("appcache/librarycache");
         for d in [steam.join("steamapps"), second.join("steamapps"), cache.join("20"), cache.join("30/abc")] {

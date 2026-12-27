@@ -25,7 +25,17 @@ pub fn data_dir() -> PathBuf {
     } else {
         std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config"))
     };
-    base.unwrap_or_else(|| ".".into()).join("Metro360")
+    data_dir_in(&base.unwrap_or_else(|| ".".into()))
+}
+
+/// Versions before 0.4.1 were called Metro360. Bring their settings and artwork along.
+fn data_dir_in(base: &std::path::Path) -> PathBuf {
+    let (old, new) = (base.join("Metro360"), base.join("RX360"));
+    if !new.exists() && old.is_dir() && std::fs::rename(&old, &new).is_err() {
+        // Perhaps the old version is still running. Try again next time.
+        return old;
+    }
+    new
 }
 
 pub fn user_name() -> String {
@@ -36,7 +46,7 @@ pub fn user_name() -> String {
 pub fn alert(msg: &str) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
     let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
-    let (msg, title) = (wide(msg), wide("Metro360"));
+    let (msg, title) = (wide(msg), wide("RX360"));
     // SAFETY: both strings are NUL-terminated and outlive the call.
     unsafe { MessageBoxW(std::ptr::null_mut(), msg.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR) };
 }
@@ -402,6 +412,22 @@ fn pci_ids(s: &str) -> Option<(u32, u32)> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn keeps_the_settings_from_before_the_new_name() {
+        let base = std::env::temp_dir().join(format!("rx360-rename-{}", std::process::id()));
+        let (old, new) = (base.join("Metro360"), base.join("RX360"));
+        assert_eq!(super::data_dir_in(&base), new, "a first start");
+        std::fs::create_dir_all(old.join("art")).unwrap();
+        std::fs::write(old.join("settings.json"), "mine").unwrap();
+        assert_eq!(super::data_dir_in(&base), new);
+        assert!(!old.exists() && new.join("art").is_dir());
+        // A new folder is never replaced by an old one.
+        std::fs::create_dir_all(&old).unwrap();
+        assert_eq!(super::data_dir_in(&base), new);
+        assert_eq!(std::fs::read_to_string(new.join("settings.json")).unwrap(), "mine");
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
     #[test]
     fn reads_graphics_card_ids() {
         assert_eq!(super::pci_ids(r"PCI\VEN_10DE&DEV_2684&SUBSYS_40BF1458&REV_A1"), Some((0x10de, 0x2684)));

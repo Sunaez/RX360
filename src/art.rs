@@ -156,7 +156,7 @@ impl Client {
             .provider(ureq::tls::TlsProvider::NativeTls)
             .root_certs(ureq::tls::RootCerts::PlatformVerifier)
             .build();
-        let config = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(20))).user_agent("Metro360").tls_config(tls).build();
+        let config = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(20))).user_agent("RX360").tls_config(tls).build();
         Self { http: config.into(), sites, key: key.into() }
     }
 
@@ -501,7 +501,7 @@ mod tests {
         Game { title: title.into(), target: target.into(), args: String::new(), cover: None, wide: None, last_played: 0 }
     }
     fn dir(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("metro360-art-{name}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("rx360-art-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         d
     }

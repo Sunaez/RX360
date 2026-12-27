@@ -1,6 +1,6 @@
 //! Development helpers: draw a scripted scene to a PNG, or time frames, without a window.
-//!   metro360 --shot out.png "search left a" [ms after the last press] [demo games] [WxH] [picture folder]
-//!   metro360 --bench
+//!   rx360 --shot out.png "search left a" [ms after the last press] [demo games] [WxH] [picture folder]
+//!   rx360 --bench
 use crate::{
     images::Loader,
     library::Game,

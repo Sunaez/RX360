@@ -4,6 +4,13 @@ A Rust launcher in the style of the Xbox 360 Metro dashboard. Layout, timings an
 [DashX360](https://github.com/ZivvoZ/dashx360) by zivvoz. The code, icons and sounds are new, and no
 Xbox or game artwork is included.
 
+## Download
+
+[Download metro360.exe](https://github.com/Sunaez/RX360/raw/main/download/metro360.exe) (version 0.4.0, 64-bit Windows 10 or 11) and run it. There is nothing to install.
+
+The file is not signed, so Windows may warn about it the first time: choose More info, then Run anyway.
+It has been tested under Wine and on Linux, but not yet on a real Windows PC.
+
 ## Controls
 
 | | Controller | Keyboard | Mouse |

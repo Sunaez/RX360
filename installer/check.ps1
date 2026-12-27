@@ -24,7 +24,18 @@ function Install([string[]] $words) {
     if (-not $p.WaitForExit(120000)) { $p.Kill(); throw 'The installer is waiting for something' }
     $p.ExitCode
 }
-function Entry { Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction Ignore | ForEach-Object { $_ | Get-ItemProperty } | Where-Object DisplayName -eq 'RX360' }
+# Its place on the list of installed apps. Windows keeps that of an administrator without a UAC prompt,
+# which the user of a build machine is, with those of the whole PC.
+function Entry {
+    'HKCU:', 'HKLM:' | ForEach-Object { Get-ChildItem "$_\Software\Microsoft\Windows\CurrentVersion\Uninstall" -ErrorAction Ignore } |
+        ForEach-Object { $_ | Get-ItemProperty } | Where-Object DisplayName -eq 'RX360'
+}
+# Whom Windows says it is installed for: 1 and 2 are one user, 4 is everybody
+function Whom([string] $code) {
+    $i = New-Object -ComObject WindowsInstaller.Installer
+    $all = $i.GetType().InvokeMember('ProductsEx', 'GetProperty', $null, $i, @($code, '', 7))
+    foreach ($p in $all) { $p.GetType().InvokeMember('Context', 'GetProperty', $null, $p, $null) }
+}
 function Startup { (Get-ItemProperty $run -ErrorAction Ignore).RX360 }
 
 Add-Type @'
@@ -64,7 +75,10 @@ try {
     Check 'it is in the Start menu' (Test-Path $start) $true
     Check 'it is not on the desktop' (Test-Path $desktop) $false
     Check 'it does not start with Windows' (Startup) ''
-    Check 'it is on the list of apps of this user' (@(Entry).Count) 1
+    Check 'it is on the list of apps' (@(Entry).Count) 1
+    $said.Add("its place there: $((Entry).PSPath -replace '.*::', '')")
+    $said.Add("it needs administrator rights: $([bool] (Select-String -Path msi.log -Pattern 'MsiRunningElevated|requires elevation' -Quiet)); UAC: $((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System').EnableLUA)")
+    Check 'it is installed for one user' ((Whom (Entry).PSChildName) -join ',') 2
     Check 'the list offers Modify' ((Entry).NoModify) ''
 
     # The program itself

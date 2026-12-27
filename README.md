@@ -21,7 +21,8 @@ guess by a computer model from what a program does. Version 0.6.2 no longer does
 - It **never changes what starts with Windows** unless you say so, and then only through the ordinary list
   of startup apps in Task Manager.
 - It does not read Windows' record of the programs you open, and does not make up key presses.
-- It does not ask for administrator rights, and takes Windows' own libraries only from the Windows folder.
+- It does not ask for administrator rights, and takes the controller and DirectX 12 libraries only from the
+  Windows folder.
 
 What it does do: read which games and apps are installed and which windows are open, listen for the controller
 and Ctrl+Alt+G, start what you choose, and fetch pictures and names from Steam, SteamGridDB, Microsoft and

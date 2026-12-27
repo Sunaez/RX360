@@ -4,8 +4,10 @@
 //! give or take an edition such as "Remastered", is used, because a wrong cover is worse than none.
 use crate::{
     friends,
+    gamer::Folder,
     library::{Game, Info},
     picker::{Ask, Kind, Match, Pic, Reply},
+    state::Profile,
 };
 use serde_json::{Value, json};
 use std::{
@@ -36,6 +38,7 @@ pub struct Sites {
     pub assets: String,
     pub cdn: String,
     pub grid: String,
+    pub community: String,
 }
 
 impl Default for Sites {
@@ -46,6 +49,7 @@ impl Default for Sites {
             assets: "https://shared.steamstatic.com/store_item_assets".into(),
             cdn: "https://cdn.cloudflare.steamstatic.com".into(),
             grid: "https://www.steamgriddb.com/api/v2".into(),
+            community: "https://steamcommunity.com".into(),
         }
     }
 }
@@ -253,6 +257,11 @@ impl Client {
 
     /// Save the first address that gives a real picture.
     fn save(&self, urls: &[String], to: &Path) -> Result<PathBuf, Fail> {
+        self.save_from(urls, to, 100)
+    }
+
+    /// The same, for pictures at least this wide and high.
+    fn save_from(&self, urls: &[String], to: &Path, least: u32) -> Result<PathBuf, Fail> {
         let mut worst = Fail::Missing;
         for u in urls {
             match self.get(u, &[]) {
@@ -263,7 +272,7 @@ impl Client {
                         _ => continue,
                     };
                     let size = image::ImageReader::new(std::io::Cursor::new(&b)).with_guessed_format().ok().and_then(|r| r.into_dimensions().ok());
-                    if size.is_none_or(|(w, h)| w < 100 || h < 100) {
+                    if size.is_none_or(|(w, h)| w < least || h < least) {
                         continue;
                     }
                     let path = to.with_extension(ext);
@@ -615,6 +624,108 @@ pub fn learn(sites: Sites, dir: &Path, games: &[Game], send: impl Fn(Vec<(String
     }
 }
 
+/// What is between two marks in a page.
+fn between<'a>(text: &'a str, from: &str, to: &str) -> Option<&'a str> {
+    let rest = &text[text.find(from)? + from.len()..];
+    Some(&rest[..rest.find(to)?])
+}
+
+/// The name and picture that the user's Steam profile shows to everyone. Whatever is not on this PC
+/// already is asked for.
+pub fn profile(sites: Sites, user: u64, have: Profile, dir: &Path) -> Profile {
+    if !have.name.is_empty() && have.picture.is_some() {
+        return have;
+    }
+    let c = Client::new(sites, "");
+    let Ok(page) = c.get(&format!("{}/profiles/{user}/", c.sites.community), &[("xml", "1")]) else { return have };
+    let page = String::from_utf8_lossy(&page);
+    let text = |tag: &str| {
+        let t = between(&page, &format!("<{tag}>"), &format!("</{tag}>"))?;
+        Some(between(t, "<![CDATA[", "]]>").unwrap_or(t).trim().to_string()).filter(|t| !t.is_empty())
+    };
+    let name = if have.name.is_empty() { text("steamID").unwrap_or_default() } else { have.name };
+    let picture = have.picture.or_else(|| {
+        let from = text("avatarFull")?;
+        fs::create_dir_all(dir).ok()?;
+        saved_as(dir, &from).or_else(|| c.save_from(std::slice::from_ref(&from), &dir.join(short(&from)), 32).ok())
+    });
+    Profile { name, picture }
+}
+
+/// A file name for what is at an address.
+fn short(address: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let hash: String = Sha256::digest(address).iter().take(10).map(|b| format!("{b:02x}")).collect();
+    format!("{hash}.x")
+}
+
+fn saved_as(dir: &Path, address: &str) -> Option<PathBuf> {
+    ["png", "jpg"].iter().map(|e| dir.join(short(address)).with_extension(e)).find(|p| p.is_file())
+}
+
+/// The profile pictures Steam has for these games. Moving ones are shown as they stand still.
+pub fn gamer_folders(sites: Sites, games: &[(u32, String)]) -> Vec<Folder> {
+    /// What Steam calls profile pictures in its list of things for profiles.
+    const AVATARS: &str = "15";
+    let c = Client::new(sites, "");
+    let mut out: Vec<Folder> = vec![];
+    for some in games.chunks(BATCH) {
+        let mut cursor = String::new();
+        // Steam answers in pages. No game has more than a few.
+        for _ in 0..8 {
+            let ids: Vec<(String, String)> = some.iter().enumerate().map(|(i, g)| (format!("appids[{i}]"), g.0.to_string())).collect();
+            let mut ask: Vec<(&str, &str)> = ids.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+            ask.extend([("community_item_classes[0]", AVATARS), ("count", "1000")]);
+            if !cursor.is_empty() {
+                ask.push(("cursor", &cursor));
+            }
+            let Ok(v) = c.json(&format!("{}/ILoyaltyRewardsService/QueryRewardItems/v1/", c.sites.api), &ask) else { break };
+            let found = v["response"]["definitions"].as_array().cloned().unwrap_or_default();
+            for d in &found {
+                let (Some(id), Some(file)) = (d["appid"].as_u64(), d["community_item_data"]["item_image_large"].as_str()) else { continue };
+                let Some(g) = some.iter().find(|g| g.0 as u64 == id) else { continue };
+                // The name goes into an address, so nothing but a plain file name will do.
+                if !file.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.') {
+                    continue;
+                }
+                let pic = format!("{}/steamcommunity/public/images/items/{id}/{file}", c.sites.cdn);
+                match out.iter_mut().find(|f| f.name == g.1) {
+                    Some(f) if f.pics.contains(&pic) => {}
+                    Some(f) => f.pics.push(pic),
+                    None => out.push(Folder { name: g.1.clone(), pics: vec![pic] }),
+                }
+            }
+            match v["response"]["next_cursor"].as_str() {
+                Some(n) if found.len() >= 1000 && n != cursor => cursor = n.into(),
+                _ => break,
+            }
+        }
+    }
+    out
+}
+
+/// Fetch gamer pictures, a few at a time, in the order they are shown.
+pub fn gamer_pictures(dir: &Path, want: Vec<String>, send: impl Fn(String, Option<PathBuf>) -> bool + Sync) {
+    if fs::create_dir_all(dir).is_err() {
+        return;
+    }
+    let c = Client::new(Sites::default(), "");
+    let jobs = Mutex::new(want.into_iter());
+    std::thread::scope(|s| {
+        for _ in 0..6 {
+            s.spawn(|| {
+                loop {
+                    let Some(u) = jobs.lock().unwrap().next() else { return };
+                    let file = saved_as(dir, &u).or_else(|| c.save_from(std::slice::from_ref(&u), &dir.join(short(&u)), 16).ok());
+                    if !send(u, file) {
+                        return;
+                    }
+                }
+            });
+        }
+    });
+}
+
 /// Ask Steam who is online, then get their pictures. `send` returns false to stop.
 pub fn friends_online(sites: Sites, key: &str, user: Option<u64>, dir: &Path, send: impl Fn(friends::Reply) -> bool) {
     use friends::Reply as R;
@@ -692,7 +803,7 @@ mod tests {
                 let _ = c.write_all(&body);
             }
         });
-        (Sites { api: format!("{base}/api"), store: format!("{base}/store"), assets: format!("{base}/assets"), cdn: format!("{base}/cdn"), grid: format!("{base}/grid") }, log)
+        (Sites { api: format!("{base}/api"), store: format!("{base}/store"), assets: format!("{base}/assets"), cdn: format!("{base}/cdn"), grid: format!("{base}/grid"), community: format!("{base}/community") }, log)
     }
     fn jpeg() -> Vec<u8> {
         let mut b = std::io::Cursor::new(vec![]);
@@ -771,7 +882,7 @@ mod tests {
         run(&sites, &d, &mut [game("X", "steam://rungameid/1")]);
         assert!(log.lock().unwrap().len() > asked + 2);
 
-        let gone = Sites { api: "http://127.0.0.1:1".into(), store: "http://127.0.0.1:1".into(), assets: "http://127.0.0.1:1".into(), cdn: "http://127.0.0.1:1".into(), grid: "http://127.0.0.1:1".into() };
+        let gone = Sites { api: "http://127.0.0.1:1".into(), store: "http://127.0.0.1:1".into(), assets: "http://127.0.0.1:1".into(), cdn: "http://127.0.0.1:1".into(), grid: "http://127.0.0.1:1".into(), community: "http://127.0.0.1:1".into() };
         run(&gone, &d, &mut [game("Y", "steam://rungameid/2")]);
         assert!(!d.join("steam-2.none").exists(), "being offline must not count as no artwork");
         fs::remove_dir_all(d).unwrap();
@@ -875,7 +986,7 @@ mod tests {
             out
         });
         let at = |p: &str| format!("{base}/{p}");
-        let c = Client::new(Sites { api: at("api"), store: at("store"), assets: at("assets"), cdn: at("cdn"), grid: at("grid") }, "secret");
+        let c = Client::new(Sites { api: at("api"), store: at("store"), assets: at("assets"), cdn: at("cdn"), grid: at("grid"), community: at("community") }, "secret");
         assert!(matches!(c.get(&at("grid/x"), &[]), Err(Fail::Key)));
         let _ = c.get(&at("cdn/x"), &[]);
         assert_eq!(seen.join().unwrap(), [true, false]);
@@ -941,6 +1052,44 @@ mod tests {
         let mut g = [new];
         use_saved(&d, &mut g);
         assert!(g[0].cover.is_some());
+    }
+
+    #[test]
+    fn the_steam_profile_fills_in_what_is_missing() {
+        let base = Arc::new(Mutex::new(String::new()));
+        let b = base.clone();
+        let (sites, log) = server(move |p| match p {
+            "/community/profiles/7/?xml=1" => Some(
+                format!("<profile>\n<steamID><![CDATA[Zoë <3]]></steamID>\n<avatarFull>\n<![CDATA[{}/me_full.jpg]]>\n</avatarFull></profile>", b.lock().unwrap()).into_bytes(),
+            ),
+            "/cdn/me_full.jpg" => Some(jpeg()),
+            _ => None,
+        });
+        *base.lock().unwrap() = sites.cdn.clone();
+        let d = dir("profile");
+        let p = profile(sites.clone(), 7, Profile::default(), &d);
+        assert_eq!(p.name, "Zoë <3");
+        assert!(p.picture.as_ref().is_some_and(|p| p.is_file() && p.starts_with(&d)));
+        // The name that is on this PC wins, and the picture is not fetched twice.
+        let q = profile(sites.clone(), 7, Profile { name: "Here".into(), picture: None }, &d);
+        assert_eq!((q.name.as_str(), &q.picture), ("Here", &p.picture));
+        assert_eq!(log.lock().unwrap().len(), 3);
+        assert_eq!(profile(sites.clone(), 7, q.clone(), &d), q);
+        assert_eq!(log.lock().unwrap().len(), 3, "nothing is missing, so nothing is asked");
+        assert_eq!(profile(sites, 8, Profile::default(), &d), Profile::default());
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn games_with_profile_pictures_get_a_folder() {
+        let (sites, log) = server(|_| {
+            let one = |id: u32, f: &str| json!({ "appid": id, "community_item_data": { "item_image_large": f, "item_image_small": "m.gif" } });
+            Some(json!({ "response": { "definitions": [one(620, "a.jpg"), one(620, "b.jpg"), one(620, "a.jpg"), one(5, "c.jpg"), one(9, "d.jpg"), one(620, "../../e.jpg")], "next_cursor": "x" } }).to_string().into_bytes())
+        });
+        let f = gamer_folders(sites.clone(), &[(620, "Portal 2".into()), (5, "Five".into()), (6, "None".into())]);
+        assert_eq!(f.iter().map(|f| (f.name.as_str(), f.pics.len())).collect::<Vec<_>>(), [("Portal 2", 2), ("Five", 1)]);
+        assert_eq!(f[0].pics[0], format!("{}/steamcommunity/public/images/items/620/a.jpg", sites.cdn));
+        assert_eq!(log.lock().unwrap().len(), 1);
     }
 
     #[test]
@@ -1010,6 +1159,24 @@ mod tests {
         }
         println!("{:?}", run(Ask::Search("zelda breath".into()))[0]);
         println!("{}", d.display());
+    }
+
+    /// Uses the network: `cargo test real_faces -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn real_faces() {
+        let d = dir("faces");
+        let games = [(620, "Portal 2".to_string()), (292030, "The Witcher 3".into()), (400, "Portal".into())];
+        let f = gamer_folders(Sites::default(), &games);
+        println!("{:?}", f.iter().map(|f| (&f.name, f.pics.len())).collect::<Vec<_>>());
+        assert!(f.len() >= 2 && f[0].pics.len() >= 4);
+        let got = Mutex::new(vec![]);
+        gamer_pictures(&d, f[0].pics.clone(), |a, p| {
+            println!("{a}: {:?}", p.as_ref().map(|p| image::image_dimensions(p).unwrap()));
+            got.lock().unwrap().push(p.is_some());
+            true
+        });
+        assert!(got.into_inner().unwrap().iter().all(|p| *p));
     }
 
     /// Uses the network: `cargo test real_steam -- --ignored --nocapture`.

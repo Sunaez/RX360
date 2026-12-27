@@ -2,17 +2,19 @@
 use crate::{
     anim::Ease,
     friends::Stage,
+    gamer::Cell,
     library::Game,
-    lists::{EntryFor, FRIENDS, LOOKS, List, Look, Purpose, ROWS},
+    lists::{EntryFor, FRIENDS, List, Purpose, ROWS},
+    settings::{Item, Page},
     scene::*,
-    shelf::{COVER_GAP, COVER_W, Details, Drop, MENU_ROWS, STRIP_X, Screen, Shelf, Which, source_name},
+    shelf::{COLUMNS, Details, Drop, GRID_H, MENU_ROWS, STRIP_X, Screen, Shelf, Which, source_name},
     state::{Hit, State, THEMES},
 };
 
-const COVER_Y: f64 = 166.0;
-const COVER_H: f64 = 327.0;
-/// Left edge and width of the buttons above the covers.
-const DROPS: [(f64, f64); 3] = [(STRIP_X, 290.0), (STRIP_X + 302.0, 310.0), (STRIP_X + 624.0, 170.0)];
+/// Left edge and width of the buttons above the covers, and how far in what is chosen starts.
+const DROPS: [(f64, f64, f64); 4] = [(STRIP_X, 268.0, 82.0), (STRIP_X + 278.0, 304.0, 94.0), (STRIP_X + 592.0, 138.0, 60.0), (STRIP_X + 740.0, 158.0, 36.0)];
+/// An open menu is at least this wide.
+const MENU_W: f64 = 180.0;
 const DROP_Y: f64 = 112.0;
 const DROP_H: f64 = 34.0;
 const MENU_ROW: f64 = 38.0;
@@ -41,7 +43,8 @@ pub fn draw([l, top, over]: [&mut Layer; 3], s: &State, screen: &Screen, pics: P
         Screen::Details(d) => details(l, s, d, g, now),
         Screen::Chooser(p, v) => chooser(l, s, p, v, &rise(g, v.opened, now), now),
         Screen::Friends(v) => friends(l, s, v, &rise(g, v.opened, now), now),
-        Screen::Personalise(v) => personalise(l, s, v, pics, &rise(g, v.opened, now), now),
+        Screen::Gamer(at, v) => pictures(l, s, *at, v, &rise(g, v.opened, now), now),
+        Screen::Settings(p, v) => settings(l, s, *p, v, pics, &rise(g, v.opened, now), now),
     }
 }
 
@@ -67,10 +70,10 @@ pub fn shelf(l: &mut Layer, top: &mut Layer, s: &State, v: &Shelf, g: &Group, no
     };
     l.text(g, title, 44.0, 300, WHITE, STRIP_X, 44.0, Align::Left, 500.0, 1);
     for (i, d) in v.drops().iter().enumerate() {
-        let (x, w) = DROPS[i];
+        let (x, w, into) = DROPS[i];
         let on = v.bar == Some(i);
-        l.fill(g, [x, DROP_Y, w, DROP_H], if on { accent(s) } else { [0.0, 0.0, 0.0, 0.36] });
-        if on {
+        panel(l, s, g, [x, DROP_Y, w, DROP_H], on, 0.36);
+        if on && !glassy(s) {
             l.fill(g, [x, DROP_Y + DROP_H - 2.0, w, 2.0], WHITE);
         }
         let (name, value) = s.drop_label(v.which, *d);
@@ -79,7 +82,7 @@ pub fn shelf(l: &mut Layer, top: &mut Layer, s: &State, v: &Shelf, g: &Group, no
             l.text(g, &value, 17.0, 600, WHITE, x + 36.0, DROP_Y + 5.0, Align::Left, w - 44.0, 1);
         } else {
             l.text(g, name, 17.0, 400, grey(1.0, 0.72), x + 12.0, DROP_Y + 5.0, Align::Left, 80.0, 1);
-            l.text(g, &value, 17.0, 600, WHITE, x + 98.0, DROP_Y + 5.0, Align::Left, w - 132.0, 1);
+            l.text(g, &value, 17.0, 600, WHITE, x + into, DROP_Y + 5.0, Align::Left, w - into - 32.0, 1);
             l.image(g, [x + w - 28.0, DROP_Y + 9.0, 16.0, 16.0], "icon:chevron".into());
         }
     }
@@ -90,20 +93,26 @@ pub fn shelf(l: &mut Layer, top: &mut Layer, s: &State, v: &Shelf, g: &Group, no
     } else {
         l.text(g, &format!("{} of {}", v.sel + 1, v.view.len()), 19.0, 300, WHITE, 1280.0 - STRIP_X - 300.0, DROP_Y + 4.0, Align::Right, 300.0, 1);
     }
-    let step = COVER_W + COVER_GAP;
-    let scroll = v.scroll.at(now);
     // Only covers on screen are drawn, however large the library is.
-    let more = 20.0 - s.window[0];
-    let first = ((scroll - STRIP_X - more) / step).floor().max(0.0) as usize;
-    let last = (((scroll + 1280.0 - STRIP_X + more) / step).ceil() as usize).min(v.view.len());
-    for i in first..last {
+    let (clip, from, to) = if v.grid {
+        let y = v.place(0)[1];
+        // Room for the selected one to grow, and no more: the buttons above are close.
+        (Group { clip: g.rect([-4000.0, y - 10.0, 9280.0, GRID_H + 20.0]), ..*g }, -10.0, GRID_H + 10.0)
+    } else {
+        (*g, s.window[0] - STRIP_X - 20.0, s.window[0] + s.window[2] - STRIP_X + 20.0)
+    };
+    let scroll = v.scroll.at(now);
+    let seen = v.between(scroll + from, scroll + to);
+    for i in seen.clone() {
         let f = v.scales.get(&i).map_or(0.0, |t| ((t.at(now) - 1.0) / 0.07).clamp(0.0, 1.0));
         let l = if f > 0.0 { &mut *top } else { &mut *l };
-        cover(l, s, g, s.item(v.view[i]), v.view[i].app, STRIP_X + i as f64 * step - scroll, COVER_Y, f);
+        cover(l, s, &clip, s.item(v.view[i]), v.view[i].app, v.at(i, now), f);
     }
-    for i in (first.saturating_sub(6)..first).chain(last..(last + 6).min(v.view.len())) {
+    let more = if v.grid { 2 * COLUMNS } else { 6 };
+    for i in (seen.start.saturating_sub(more)..seen.start).chain(seen.end..(seen.end + more).min(v.view.len())) {
         if let Some(p) = &s.item(v.view[i]).cover {
-            l.soon.push(ImageRef { path: file(p), w: 176, h: 238 });
+            let [_, _, w, h] = face_rect(v.place(i));
+            l.soon.push(ImageRef { path: file(p), w: w as u32, h: h as u32 });
         }
     }
     if v.menu.is_some() {
@@ -121,21 +130,37 @@ pub fn shelf(l: &mut Layer, top: &mut Layer, s: &State, v: &Shelf, g: &Group, no
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn cover(l: &mut Layer, s: &State, g: &Group, game: &Game, app: bool, x: f64, y: f64, focus: f64) {
-    let (w, h) = (COVER_W, COVER_H);
+/// The picture on the card of a cover. The rest is for its title.
+fn face_rect([x, y, w, _]: [f64; 4]) -> [f64; 4] {
+    let edge = if w > 150.0 { 6.0 } else { 4.0 };
+    let w = w - 2.0 * edge;
+    [x + edge, y + edge, w, (w * 1.353).round()]
+}
+
+fn cover(l: &mut Layer, s: &State, g: &Group, game: &Game, app: bool, r: [f64; 4], focus: f64) {
+    let [x, y, w, h] = r;
     let g = &g.zoomed(1.0 + 0.07 * focus, x + w / 2.0, y + h / 2.0);
     if focus > 0.0 {
         l.shadow(g, [x + 6.0, y + 6.0, w, h], 18.0, 0.42 * focus as f32);
     }
-    l.fill(g, [x, y, w, h], grey(0.957, 1.0));
-    face(l, s, g, game, app, [x + 6.0, y + 6.0, 176.0, 238.0]);
+    let big = w > 150.0;
+    // In a grid the size alone says too little about which one is selected.
+    let on = !big && focus > 0.5;
+    l.fill(g, r, if on { accent(s) } else { grey(0.957, 1.0) });
+    let f = face_rect(r);
+    face(l, s, g, game, app, f);
     if s.book.pins.contains(&game.target) {
-        l.round(g, [x + w - 38.0, y + 12.0, 26.0, 26.0], [0.0, 0.0, 0.0, 0.6], 13.0);
-        l.image(g, [x + w - 33.0, y + 17.0, 16.0, 16.0], "icon:pin".into());
+        let k = if big { 26.0 } else { 20.0 };
+        let (px, py) = (f[0] + f[2] - k - k * 0.23, f[1] + k * 0.23);
+        l.round(g, [px, py, k, k], [0.0, 0.0, 0.0, 0.6], k / 2.0);
+        l.image(g, [px + k * 0.19, py + k * 0.19, k * 0.62, k * 0.62], "icon:pin".into());
     }
-    l.text(g, &game.title, 16.0, 600, grey(0.33, 1.0), x + 12.0, y + 252.0, Align::Left, w - 24.0, 2);
-    l.text(g, source_name(game), 14.0, 400, grey(0.47, 1.0), x + 12.0, y + 300.0, Align::Left, w - 24.0, 1);
+    let under = f[1] + f[3];
+    if big {
+        l.text(g, &game.title, 16.0, 600, grey(0.33, 1.0), x + 12.0, under + 8.0, Align::Left, w - 24.0, 2);
+    } else {
+        l.text(g, &game.title, 14.0, 600, if on { WHITE } else { grey(0.33, 1.0) }, x + 6.0, under + 5.0, Align::Left, w - 12.0, 1);
+    }
 }
 
 /// The upright picture of a game or app: its cover, or else its icon or name on a colour.
@@ -153,7 +178,10 @@ fn face(l: &mut Layer, s: &State, g: &Group, game: &Game, app: bool, r: [f64; 4]
             let k = (w * 0.4).round();
             l.image(g, [x + (w - k) / 2.0, y + (h - k) / 2.0, k, k], "icon:grid".into());
         }
-        (None, None) => l.text(g, &game.title, 22.0, 300, WHITE, x + 12.0, y + 16.0, Align::Left, w - 24.0, 6),
+        (None, None) => {
+            let size = if w > 150.0 { 22.0 } else { 15.0 };
+            l.text(g, &game.title, size, 300, WHITE, x + size * 0.55, y + size * 0.7, Align::Left, w - size * 1.1, 6)
+        }
     }
 }
 
@@ -162,7 +190,7 @@ fn menu(l: &mut Layer, s: &State, v: &Shelf, g: &Group, now: f64) {
     let e = Ease::CubicOut.at((now - m.opened) / 0.14);
     let g = &Group { a: g.a * e, ..g.moved(0.0, -10.0 * (1.0 - e)) };
     let rows = s.menu_rows(v.which, m.of);
-    let (x, w) = DROPS[m.at];
+    let (x, w) = (DROPS[m.at].0, DROPS[m.at].1.max(MENU_W));
     let (y, h) = (DROP_Y + DROP_H + 2.0, rows.len().min(MENU_ROWS) as f64 * MENU_ROW);
     l.shadow(g, [x + 5.0, y + 5.0, w, h], 16.0, 0.5);
     l.fill(g, [x, y, w, h], hex(0xE9EEEE));
@@ -218,6 +246,7 @@ fn details(l: &mut Layer, s: &State, d: &Details, g: &Group, now: f64) {
     }
     l.fill(still, s.window, [0.0, 0.0, 0.0, 0.42]);
     l.grad(still, s.window, [0.0, 0.0, 0.0, 0.55], [0.0, 0.0, 0.0, 0.0], [1.0, 0.0]);
+    l.backdrop = l.quads.len();
 
     let g = &rise(g, d.opened, now);
     let art = [STRIP_X, 122.0, 276.0, 414.0];
@@ -245,8 +274,8 @@ fn details(l: &mut Layer, s: &State, d: &Details, g: &Group, now: f64) {
     for (i, (label, icon, _)) in s.details_rows(d).iter().enumerate() {
         let r = detail_rect(i);
         let on = i == d.sel;
-        l.fill(g, r, if on { accent(s) } else { [0.0, 0.0, 0.0, 0.45] });
-        if on {
+        panel(l, s, g, r, on, 0.45);
+        if on && !glassy(s) {
             l.fill(g, [r[0], r[1], 3.0, r[3]], WHITE);
         }
         l.image(g, [r[0] + 14.0, r[1] + 8.0, 20.0, 20.0], format!("icon:{icon}"));
@@ -272,7 +301,7 @@ fn chooser(l: &mut Layer, s: &State, p: &Purpose, v: &List, g: &Group, now: f64)
     for (i, c) in rows.iter().enumerate().skip(up as usize).take(ROWS + 1) {
         let y = LIST_Y + (i as f64 - up) * LIST_ROW;
         let on = i == v.sel;
-        l.fill(clip, [LIST_X, y, LIST_W, LIST_ROW - 4.0], if on { accent(s) } else { [0.0, 0.0, 0.0, 0.3] });
+        panel(l, s, clip, [LIST_X, y, LIST_W, LIST_ROW - 4.0], on, 0.3);
         l.image(clip, [LIST_X + 12.0, y + 8.0, 30.0, 30.0], c.icon.clone().unwrap_or("icon:grid".into()));
         l.text(clip, &c.label, 20.0, 400, WHITE, LIST_X + 58.0, y + 9.0, Align::Left, 780.0, 1);
         l.text(clip, c.note, 16.0, 400, grey(1.0, 0.7), LIST_X + 850.0, y + 12.0, Align::Right, 250.0, 1);
@@ -321,7 +350,7 @@ fn friends(l: &mut Layer, s: &State, v: &List, g: &Group, now: f64) {
         let r = card_rect(i, up);
         let [x, y, w, h] = r;
         let on = i == v.sel;
-        l.fill(clip, r, if on { accent(s) } else { [0.0, 0.0, 0.0, 0.38] });
+        panel(l, s, clip, r, on, 0.38);
         l.image(clip, [x + 10.0, y + 10.0, h - 20.0, h - 20.0], p.avatar.as_ref().map_or("icon:person".into(), |p| file(p)));
         // Green while in a game, blue online, grey away: Steam's own colours.
         let dot = if p.game.is_some() { hex(0x90BA3C) } else if p.status == "Online" { hex(0x57CBDE) } else { hex(0x9AA3A8) };
@@ -337,20 +366,125 @@ fn friends(l: &mut Layer, s: &State, v: &List, g: &Group, now: f64) {
     button(l, g, x, "B", B, "Back");
 }
 
-fn personalise(l: &mut Layer, s: &State, v: &List, pics: Pictures, g: &Group, now: f64) {
-    l.text(g, "personalise", 44.0, 300, WHITE, LIST_X, 40.0, Align::Left, 500.0, 1);
+/// Width of the square of a gamer picture or a folder of them, and how much is under it for a name.
+fn cell_size(at: Option<usize>) -> (f64, f64) {
+    let cols = crate::gamer::shape(at).0 as f64;
+    ((LIST_W - (cols - 1.0) * CARD_GAP) / cols, if at.is_none() { 28.0 } else { 0.0 })
+}
+
+fn cell_rect(at: Option<usize>, i: usize, up: f64) -> [f64; 4] {
+    let ((k, under), cols) = (cell_size(at), crate::gamer::shape(at).0);
+    [LIST_X + (i % cols) as f64 * (k + CARD_GAP), LIST_Y + ((i / cols) as f64 - up) * (k + under + CARD_GAP), k, k + under]
+}
+
+fn pictures(l: &mut Layer, s: &State, at: Option<usize>, v: &List, g: &Group, now: f64) {
+    let folder = at.and_then(|n| s.gamer.folders.get(n));
+    l.text(g, folder.map_or("gamer picture", |f| &f.name), 44.0, 300, WHITE, LIST_X, 40.0, Align::Left, 900.0, 1);
+    let cells = s.gamer_cells(at);
+    let hint = if folder.is_none() { "Choose a folder, or a picture of your own at the end." } else { "" };
+    l.text(g, hint, 17.0, 400, grey(1.0, 0.8), LIST_X, 106.0, Align::Left, 700.0, 1);
+    l.text(g, &format!("{} of {}", v.sel + 1, cells.len()), 19.0, 300, WHITE, 899.0, 104.0, Align::Right, 300.0, 1);
+    let ((cols, rows), (k, under)) = (crate::gamer::shape(at), cell_size(at));
     let up = v.scroll.at(now);
-    for (i, k) in LOOKS.into_iter().enumerate() {
+    let clip = &Group { clip: g.rect([0.0, LIST_Y - 6.0, 1280.0, (k + under + CARD_GAP) * rows as f64 + 2.0]), ..*g };
+    for (i, c) in cells.iter().enumerate().skip(up as usize * cols).take((rows + 1) * cols) {
+        let r = cell_rect(at, i, up);
+        let [x, y, w, h] = r;
+        let on = i == v.sel;
+        if on {
+            l.fill(clip, [x - 4.0, y - 4.0, w + 8.0, h + 8.0], WHITE);
+            l.fill(clip, r, accent(s));
+        } else {
+            panel(l, s, clip, r, false, 0.38);
+        }
+        let mut show = |r: [f64; 4], p: Option<String>| match p {
+            Some(p) => l.image(clip, r, p),
+            // On its way, or not to be had.
+            None => l.tinted(clip, [r[0] + r[2] * 0.25, r[1] + r[2] * 0.25, r[2] * 0.5, r[2] * 0.5], "icon:person".into(), grey(1.0, 0.35)),
+        };
+        let icon = [x + k * 0.27, y + k * 0.27, k * 0.46, k * 0.46];
+        let name = match c {
+            Cell::Picture(p) => {
+                show([x, y, k, k], s.gamer.file(p).map(|p| file(&p)));
+                ""
+            }
+            Cell::Steam(p) => {
+                show([x, y, k, k], Some(file(p)));
+                "Steam picture"
+            }
+            Cell::Folder(n) => {
+                let f = &s.gamer.folders[*n];
+                let (gap, half) = (6.0, (k - 18.0) / 2.0);
+                for (i, p) in f.pics.iter().take(crate::gamer::ON_FOLDER).enumerate() {
+                    let r = [x + gap + (i % 2) as f64 * (half + gap), y + gap + (i / 2) as f64 * (half + gap), half, half];
+                    show(r, s.gamer.file(p).map(|p| file(&p)));
+                }
+                &f.name
+            }
+            Cell::Custom => {
+                l.image(clip, icon, "icon:plus".into());
+                "Custom image"
+            }
+        };
+        if under > 0.0 {
+            l.text(clip, name, 15.0, 600, WHITE, x + 6.0, y + k + 3.0, Align::Centre, w - 12.0, 1);
+        } else if *c == Cell::Custom {
+            l.text(clip, name, 13.0, 600, WHITE, x + 2.0, y + k - 24.0, Align::Centre, w - 4.0, 1);
+        }
+    }
+    let what = match cells.get(v.sel) {
+        Some(Cell::Folder(_)) => "Open",
+        Some(Cell::Custom) => "Browse",
+        _ => "Use this",
+    };
+    let x = button(l, g, 112.0, "A", A, what);
+    button(l, g, x, "B", B, "Back");
+}
+
+const HELP: [f64; 4] = [700.0, LIST_Y, 499.0, 296.0];
+
+fn settings(l: &mut Layer, s: &State, page: Page, v: &List, pics: Pictures, g: &Group, now: f64) {
+    l.text(g, page.title(), 44.0, 300, WHITE, LIST_X, 40.0, Align::Left, 700.0, 1);
+    let up = v.scroll.at(now);
+    let items = page.items();
+    for (i, item) in items.iter().enumerate() {
         let y = LIST_Y + (i as f64 - up) * LIST_ROW;
         let on = i == v.sel;
-        l.fill(g, [LIST_X, y, LOOK_W, LIST_ROW - 4.0], if on { accent(s) } else { [0.0, 0.0, 0.0, 0.42] });
-        let (label, value) = s.look(k);
-        l.text(g, label, 19.0, 400, WHITE, LIST_X + 18.0, y + 10.0, Align::Left, 290.0, 1);
-        let steps = matches!(k, Look::Background | Look::Dim | Look::Accent | Look::Style | Look::Brands | Look::Clock);
-        let shown = if on && steps { format!("<  {value}  >") } else { value };
-        l.text(g, &shown, 19.0, 600, WHITE, LIST_X + 300.0, y + 10.0, Align::Right, LOOK_W - 318.0, 1);
+        panel(l, s, g, [LIST_X, y, LOOK_W, LIST_ROW - 4.0], on, 0.42);
+        let it = s.show_item(*item);
+        l.text(g, it.label, 19.0, 400, WHITE, LIST_X + 18.0, y + 10.0, Align::Left, 330.0, 1);
+        let shown = if on && it.steps { format!("<  {}  >", it.value) } else { it.value };
+        l.text(g, &shown, 19.0, 600, WHITE, LIST_X + 270.0, y + 10.0, Align::Right, LOOK_W - 288.0, 1);
     }
-    // The dashboard, small, so every change shows at once.
+    let on = items[v.sel.min(items.len() - 1)];
+    if page == Page::Personalise {
+        preview(l, s, on, pics, g);
+    } else {
+        let it = s.show_item(on);
+        let [x, y, w, h] = HELP;
+        panel(l, s, g, HELP, false, 0.42);
+        let k = if page == Page::Profile { 128.0 } else { 84.0 };
+        let art = [x + 32.0, y + 32.0, k, k];
+        if page == Page::Profile {
+            gamer(l, s, g, art, pics("gamer"));
+            l.text(g, &s.gamertag(), 28.0, 300, WHITE, x + 32.0 + k + 24.0, y + 58.0, Align::Left, w - k - 80.0, 1);
+            let from = match &s.profile {
+                _ if !s.settings.gamertag.is_empty() => "The name you typed here",
+                Some(p) if !p.name.is_empty() => "Your name on Steam",
+                _ => "Your name in Windows",
+            };
+            l.text(g, from, 17.0, 400, grey(1.0, 0.75), x + 32.0 + k + 24.0, y + 98.0, Align::Left, w - k - 80.0, 1);
+        } else {
+            l.image(g, art, format!("icon:{}", it.icon));
+        }
+        l.text(g, it.help, 19.0, 400, WHITE, x + 32.0, y + 32.0 + k + 26.0, Align::Left, w - 64.0, ((h - k - 80.0) / 25.0) as usize);
+    }
+    let x = button(l, g, 112.0, "A", A, if s.show_item(on).steps { "Change" } else { "Select" });
+    button(l, g, x, "B", B, "Back");
+}
+
+/// The dashboard, small, so every change shows at once.
+fn preview(l: &mut Layer, s: &State, on: Item, pics: Pictures, g: &Group) {
     let (x, y, k) = (700.0, 176.0, 0.6);
     let small = Group { s: g.s * k, clip: g.rect([x, 100.0, 520.0, 560.0]), ..g.moved(x - 214.0 * k, y - 31.0 * k) };
     if let Some(t) = s.layout.tabs.iter().find(|t| t.key == "home") {
@@ -361,12 +495,12 @@ fn personalise(l: &mut Layer, s: &State, v: &List, pics: Pictures, g: &Group, no
         t.tiles.iter().filter(|t| t.rect[1] + t.rect[3] < 400.0).for_each(|t| tile(l, s, pics, t, &small, 0.0));
     }
     // Swatches of the colours on offer.
-    if LOOKS[v.sel] == Look::Background {
+    if on == Item::Background {
         for (i, (_, c)) in THEMES.iter().enumerate() {
             l.grad(g, [x + i as f64 * 34.0, 128.0, 28.0, 28.0], rgb(c[0], 0), rgb(c[2], 0), [0.0, 1.0]);
         }
     }
-    if LOOKS[v.sel] == Look::Accent {
+    if on == Item::Accent {
         for (i, (_, c)) in crate::state::ACCENTS.iter().enumerate() {
             if *c == s.settings.accent {
                 l.fill(g, [x + i as f64 * 34.0 - 3.0, 125.0, 34.0, 34.0], WHITE);
@@ -374,8 +508,6 @@ fn personalise(l: &mut Layer, s: &State, v: &List, pics: Pictures, g: &Group, no
             l.fill(g, [x + i as f64 * 34.0, 128.0, 28.0, 28.0], rgb(*c, 0));
         }
     }
-    let x = button(l, g, 112.0, "A", A, "Change");
-    button(l, g, x, "B", B, "Back");
 }
 
 fn ask_rects(n: usize) -> ([f64; 4], f64) {
@@ -440,7 +572,7 @@ pub fn hit(s: &State, screen: &Screen, x: f64, y: f64, now: f64) -> Option<Hit> 
     match screen {
         Screen::Shelf(v) => {
             if let Some(m) = &v.menu {
-                let (l, w) = DROPS[m.at];
+                let (l, w) = (DROPS[m.at].0, DROPS[m.at].1.max(MENU_W));
                 let i = (y - DROP_Y - DROP_H - 2.0) / MENU_ROW;
                 let n = s.menu_rows(v.which, m.of).len();
                 return (x >= l && x < l + w && i >= 0.0 && i < MENU_ROWS as f64).then_some(i as usize + m.top).filter(|&i| i < n).map(Hit::MenuRow);
@@ -448,13 +580,17 @@ pub fn hit(s: &State, screen: &Screen, x: f64, y: f64, now: f64) -> Option<Hit> 
             if let Some(i) = (0..v.drops().len()).find(|&i| inside([DROPS[i].0, DROP_Y, DROPS[i].1, DROP_H])) {
                 return Some(Hit::Drop(i));
             }
-            let i = (x - STRIP_X + v.scroll.at(now)) / (COVER_W + COVER_GAP);
-            ((COVER_Y..COVER_Y + COVER_H).contains(&y) && i >= 0.0 && i.fract() * (COVER_W + COVER_GAP) < COVER_W && (i as usize) < v.view.len())
-                .then_some(Hit::Cover(i as usize))
+            if v.grid && !(v.place(0)[1]..v.place(0)[1] + GRID_H).contains(&y) {
+                return None;
+            }
+            let at = v.scroll.at(now);
+            let (from, to) = if v.grid { (0.0, GRID_H) } else { (s.window[0] - STRIP_X, s.window[0] + s.window[2] - STRIP_X) };
+            v.between(at + from, at + to).find(|&i| inside(v.at(i, now))).map(Hit::Cover)
         }
         Screen::Details(d) => (0..s.details_rows(d).len()).find(|&i| inside(detail_rect(i))).map(Hit::Row),
         Screen::Chooser(p, v) => row(v, LIST_W, s.choices(p).len()),
-        Screen::Personalise(v) => row(v, LOOK_W, LOOKS.len()),
+        Screen::Settings(p, v) => row(v, LOOK_W, p.items().len()),
+        Screen::Gamer(at, v) => (0..s.gamer_cells(*at).len()).find(|&i| inside(cell_rect(*at, i, v.scroll.at(now)))).filter(|_| y >= LIST_Y).map(Hit::Row),
         Screen::Friends(v) => (0..s.friends.online.len()).find(|&i| inside(card_rect(i, v.scroll.at(now)))).filter(|_| y >= LIST_Y).map(Hit::Row),
     }
 }

@@ -110,8 +110,8 @@ pub fn fonts() -> Vec<PathBuf> {
 
 pub const FONT: &str = if cfg!(windows) { "Segoe UI" } else { "Open Sans" };
 
-/// Local time, such as "8:45 PM".
-pub fn clock() -> String {
+/// Local time, such as "8:45 PM" or "20:45".
+pub fn clock(whole_day: bool) -> String {
     #[cfg(windows)]
     let (h, m) = {
         // SAFETY: fills a plain struct.
@@ -132,7 +132,7 @@ pub fn clock() -> String {
         };
         (t.tm_hour as u32, t.tm_min as u32)
     };
-    clock_text(h, m)
+    if whole_day { format!("{h}:{m:02}") } else { clock_text(h, m) }
 }
 
 fn clock_text(h: u32, m: u32) -> String {
@@ -161,8 +161,7 @@ pub fn media(k: MediaKey) {
 /// The window in front, so the Guide can cover its screen and give control back.
 #[derive(Clone, Copy, Debug)]
 pub struct Front {
-    #[cfg_attr(not(windows), allow(dead_code))]
-    window: isize,
+    pub window: isize,
     pub centre: (i32, i32),
 }
 
@@ -216,19 +215,10 @@ pub fn take_front(w: &winit::window::Window) {
     w.focus_window();
 }
 
-#[cfg(windows)]
-pub fn give_back(f: Front) {
-    // SAFETY: Windows ignores a handle that is no longer valid.
-    unsafe { windows_sys::Win32::UI::WindowsAndMessaging::SetForegroundWindow(f.window as _) };
-}
-
 #[cfg(not(windows))]
 pub fn front() -> Option<Front> {
     None
 }
-
-#[cfg(not(windows))]
-pub fn give_back(_: Front) {}
 
 /// Calls `press` on Ctrl+Alt+G, even while a game is in front.
 #[cfg(windows)]
@@ -381,110 +371,73 @@ pub fn steam_user() -> Option<u64> {
     crate::library::last_user(&std::fs::read_to_string(steam_dir()?.join("config/loginusers.vdf")).ok()?)
 }
 
-/// Whether a running program is this game. Steam games go by their folder; others by the program
-/// itself, or its folder unless that is one many programs share.
-#[cfg_attr(not(windows), allow(dead_code))]
-fn belongs(program: &str, place: &str, folder: bool) -> bool {
-    let tidy = |s: &str| s.replace('/', "\\").to_lowercase();
-    let (program, place) = (tidy(program), tidy(place));
-    let inside = |dir: &str| program.strip_prefix(dir.trim_end_matches('\\')).is_some_and(|r| r.starts_with('\\'));
-    if folder {
-        return inside(&place);
-    }
-    let dir = place.rsplit_once('\\').map_or("", |p| p.0);
-    let shared = dir.matches('\\').count() < 2 || dir.contains("\\windows") || ["\\desktop", "\\downloads", "\\program files", "\\program files (x86)"].iter().any(|d| dir.ends_with(d));
-    program == place || !shared && inside(dir)
-}
-
-/// The window of a game that is running, the one used last if there are several.
+/// Bring back a window, even one that was minimised or left behind other windows, and see to it that
+/// it stays: when the Guide's window goes, Windows may put the dashboard in front instead.
 #[cfg(windows)]
-pub fn running(games: &[crate::library::Game]) -> Option<(String, Front)> {
-    use crate::library::Source;
-    use windows_sys::Win32::{
-        Foundation::{CloseHandle, HWND, LPARAM},
-        System::Threading::{GetCurrentProcessId, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW},
-        UI::WindowsAndMessaging::*,
-    };
-    unsafe extern "system" fn add(w: HWND, to: LPARAM) -> i32 {
-        // SAFETY: `to` is the list below, which outlives the enumeration.
-        unsafe { (*(to as *mut Vec<HWND>)).push(w) };
-        1
-    }
-    let mut all: Vec<HWND> = vec![];
-    // SAFETY: every buffer and handle is ours. The windows come from front to back.
-    unsafe {
-        EnumWindows(Some(add), &raw mut all as LPARAM);
-        for w in all {
-            let small = GetWindowLongPtrW(w, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW != 0;
-            if IsWindowVisible(w) == 0 || small || !GetWindow(w, GW_OWNER).is_null() {
-                continue;
+pub fn resume(window: isize) {
+    use windows_sys::Win32::{System::Threading::GetCurrentProcessId, UI::WindowsAndMessaging::*};
+    fn go(w: isize, again: bool) {
+        let w = w as _;
+        // SAFETY: Windows ignores a handle that is no longer valid. A game that is busy is not waited for.
+        unsafe {
+            if IsIconic(w) != 0 {
+                ShowWindowAsync(w, SW_RESTORE);
             }
-            let mut r = std::mem::zeroed();
-            GetWindowRect(w, &mut r);
-            if IsIconic(w) == 0 && (r.right - r.left < 200 || r.bottom - r.top < 150) {
-                continue;
-            }
-            let mut pid = 0;
-            GetWindowThreadProcessId(w, &mut pid);
-            if pid == 0 || pid == GetCurrentProcessId() {
-                continue;
-            }
-            let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-            if p.is_null() {
-                continue;
-            }
-            let (mut name, mut n) = ([0u16; 1024], 1024);
-            let ok = QueryFullProcessImageNameW(p, 0, name.as_mut_ptr(), &mut n) != 0;
-            CloseHandle(p);
-            if !ok {
-                continue;
-            }
-            let name = String::from_utf16_lossy(&name[..n as usize]);
-            let hit = games.iter().find(|g| g.place.as_ref().is_some_and(|p| belongs(&name, &p.to_string_lossy(), g.source == Source::Steam)));
-            if let Some(g) = hit {
-                return Some((g.title.clone(), Front { window: w as isize, centre: ((r.left + r.right) / 2, (r.top + r.bottom) / 2) }));
+            to_front(w);
+            if again && GetForegroundWindow() != w {
+                SwitchToThisWindow(w, 1);
             }
         }
     }
-    None
-}
-
-#[cfg(not(windows))]
-pub fn running(_: &[crate::library::Game]) -> Option<(String, Front)> {
-    None
-}
-
-/// Bring back a window, even one that was minimised or left behind other windows.
-#[cfg(windows)]
-pub fn resume(f: Front) {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{IsIconic, SW_RESTORE, ShowWindow};
-    let w = f.window as _;
-    // SAFETY: Windows ignores a handle that is no longer valid.
-    unsafe {
-        if IsIconic(w) != 0 {
-            ShowWindow(w, SW_RESTORE);
-        }
-        to_front(w);
+    // At once, while this program is in front and so may choose what comes next.
+    go(window, false);
+    if is_desktop(window) {
+        return;
     }
+    std::thread::spawn(move || {
+        let mut held = 0;
+        for i in 0..30 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            // SAFETY: no pointers but our own.
+            let (front, ours) = unsafe {
+                if IsWindow(window as _) == 0 {
+                    return;
+                }
+                let (w, mut pid) = (GetForegroundWindow(), 0);
+                GetWindowThreadProcessId(w, &mut pid);
+                (w as isize, pid == GetCurrentProcessId() || w.is_null())
+            };
+            if front == window {
+                held += 1;
+                // Longer than the Guide takes to close.
+                if held > 9 {
+                    return;
+                }
+            } else if held > 0 && !ours {
+                return; // the user has moved on already
+            } else {
+                go(window, i > 2);
+            }
+        }
+    });
 }
 
 #[cfg(not(windows))]
-pub fn resume(_: Front) {}
+pub fn resume(_: isize) {}
+
+#[cfg(windows)]
+fn is_desktop(window: isize) -> bool {
+    let mut b = [0u16; 64];
+    // SAFETY: the buffer is ours, and its length is given.
+    let n = unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetClassNameW(window as _, b.as_mut_ptr(), b.len() as i32) };
+    window == 0 || matches!(String::from_utf16_lossy(&b[..n.max(0) as usize]).as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd")
+}
 
 /// Whether the desktop or taskbar has the keyboard, rather than a program.
 #[cfg(windows)]
 pub fn desktop_in_front() -> bool {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetForegroundWindow};
-    let mut b = [0u16; 64];
-    // SAFETY: the buffer is ours, and its length is given.
-    let n = unsafe {
-        let w = GetForegroundWindow();
-        if w.is_null() {
-            return true;
-        }
-        GetClassNameW(w, b.as_mut_ptr(), b.len() as i32)
-    };
-    matches!(String::from_utf16_lossy(&b[..n.max(0) as usize]).as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd")
+    // SAFETY: no pointers involved.
+    is_desktop(unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() } as isize)
 }
 
 #[cfg(not(windows))]
@@ -718,18 +671,6 @@ mod tests {
         assert_eq!(super::data_dir_in(&base), new);
         assert_eq!(std::fs::read_to_string(new.join("settings.json")).unwrap(), "mine");
         std::fs::remove_dir_all(base).unwrap();
-    }
-
-    #[test]
-    fn knows_a_games_window_by_its_program() {
-        use super::belongs;
-        let steam = r"D:\Steam\steamapps\common\Portal 2";
-        assert!(belongs(r"d:\steam\steamapps\common\portal 2\bin\portal2.exe", steam, true));
-        assert!(!belongs(r"D:\Steam\steamapps\common\Portal 2 Demo\p.exe", steam, true));
-        assert!(belongs(r"C:\Games\Foo\bin\game.exe", r"C:/Games/Foo/start.exe", false), "a launcher in the same folder");
-        assert!(!belongs(r"C:\Windows\System32\cmd.exe", r"C:\Windows\System32\notepad.exe", false));
-        assert!(!belongs(r"C:\Users\me\Downloads\other.exe", r"C:\Users\me\Downloads\game.exe", false));
-        assert!(!belongs(r"C:\Other\x.exe", r"C:\game.exe", false));
     }
 
     #[test]

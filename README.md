@@ -7,7 +7,7 @@ See [Credits](#credits).
 
 ## Download
 
-[Download rx360.exe](https://github.com/Sunaez/RX360/raw/main/download/rx360.exe) (version 0.5.0, 64-bit Windows 10 or 11) and run it. There is nothing to install.
+[Download rx360.exe](https://github.com/Sunaez/RX360/raw/main/download/rx360.exe) (version 0.6.0, 64-bit Windows 10 or 11) and run it. There is nothing to install.
 
 The file is not signed, so Windows may warn about it the first time: choose More info, then Run anyway.
 It has been tested under Wine and on Linux, but not yet on a real Windows PC.
@@ -31,7 +31,7 @@ It has been tested under Wine and on Linux, but not yet on a real Windows PC.
 On the row of tabs, hold the stick left or right to run along it, and press A or Down to go in. Going
 right past the last tile enters the next tab at its left edge, and going left does the opposite.
 
-In a list, LB, RB and the right stick jump five along, and LT and RT jump to the previous or next letter.
+In a list, LB, RB and the right stick jump a few along, and LT and RT jump to the previous or next letter.
 
 On the on-screen keyboard X deletes, Y is space, pressing the left stick is capitals, LT or RT is
 symbols, and Start is done.
@@ -43,10 +43,11 @@ Switch controllers are also read. The Guide shows the battery of a wireless Xbox
 
 - **Home** shows what you opened last, games and apps together. For apps it also uses Windows' own record
   of what was opened from the Start menu. That record stays on this PC.
-- **My Games**, **My Apps** and **My Pins** have two menus under the heading: Sort by, and Show me, which
-  filters by genre or by where the game comes from. Genres come from Steam.
-- **X shows details**: Play Now or Open, Pin, Change Artwork, Hide, and for Steam games the store page,
-  achievements, properties and folder.
+- **My Games**, **My Apps** and **My Pins** have three menus under the heading: Sort by; Show me, which
+  filters by genre or by where the game comes from; and View, which is one row of large covers or a grid.
+  Each of the three remembers its own. Genres come from Steam.
+- **X shows details**: where it comes from, what it is, and Play Now or Open, Pin, Change Artwork, Hide, and
+  for Steam games the store page, achievements, properties and folder.
 - **Add a game** or **Add an app**, next to the menus, takes any installed app or any program you browse for.
 - My Apps lists what the Start menu lists, with the apps' own icons.
 - **Use another app**: on a music, video or app tile press X, then Use Another App Here, and pick any
@@ -65,6 +66,20 @@ tile is grey and shows the progress until it is ready.
 RX360 looks for a new version each time it starts. If there is one, the tile says Update, and pressing it
 asks first. You can update, keep the one you have, or skip that version.
 
+## Profile
+
+Your name and picture are those of the Steam account that is signed in on this PC. They are read from
+Steam's own files, and from your public Steam profile if they are not there. Without Steam, it is your name
+in Windows.
+
+**Settings > Profile** changes both. **Gamer picture** opens folders of pictures:
+
+- a folder for each of your Steam games that has official profile pictures, straight from Steam
+- a folder for each folder you make in `%APPDATA%\RX360\gamerpics`, with the pictures in it
+- **Custom image**, always the last one, for any picture on this PC
+
+This asks Steam with your Steam number and the app numbers of your games, and nothing else.
+
 ## Friends
 
 The Social tab and the Guide show which of your Steam friends are online and what they are playing. Steam
@@ -75,11 +90,11 @@ only to Steam.
 
 ## Starting with Windows
 
-Both are in Settings, and off at first.
+Both are in Settings > Start-Up, and off at first.
 
-- **Start With Windows** waits in the background, so that the Guide button opens the Guide over whatever
+- **Start with Windows** waits in the background, so that the Guide button opens the Guide over whatever
   you are doing. Closing the dashboard's window leaves this running; Settings > Exit ends it.
-- **Launch On Boot** opens the dashboard as soon as you sign in. It uses a Windows scheduled task, because
+- **Open the dashboard at start-up** opens the dashboard as soon as you sign in. It uses a Windows scheduled task, because
   Windows holds back ordinary startup programs for a while. If Windows does not allow the task, it becomes
   an ordinary startup program. You may have to bring it forward yourself if something else opens over it.
 
@@ -90,7 +105,8 @@ If you move `rx360.exe`, open it once from its new place to put this right.
 The Guide opens over the dashboard, or over a game or any other program. Its five sections, Games & Apps,
 Profile, Home, Music and Settings, are always all in view. Left and right change section.
 
-- **Return to Game** goes to the game that is running, even if you have switched to another window since.
+- **Return to Game** goes back to the game you were in last, even if you have opened other programs since or
+  minimised it. Its name is on the row.
 - **Music** shows what is playing with its cover, how far along it is, previous, play and next, and the
   volume. It works with players that tell Windows what they play, such as Spotify and most browsers.
 - Over a game, use Ctrl+Alt+G, or the Guide button or Back + Start on an Xbox controller. Other
@@ -113,7 +129,7 @@ Covers come from Steam's own files on this PC first. Anything missing is downloa
 store and kept in `%APPDATA%\RX360\art`. No account or key is needed.
 
 - This sends Steam the app numbers of your Steam games, and the titles of games you added that lack artwork.
-  Turn it off with Guide > Settings > Download Artwork.
+  Turn it off with Settings > Games & Apps > Download artwork.
 - **SteamGridDB** covers games and apps Steam does not sell. Press Y on one in a list, or choose Change
   Artwork in its details, to search and pick a cover. X there changes to the wide picture for the dashboard
   tiles, then the background. A picture you pick always wins.
@@ -123,15 +139,32 @@ store and kept in `%APPDATA%\RX360\art`. No account or key is needed.
   share your folder.
 - A game you added gets Steam's artwork only if Steam sells one with the same title, give or take an
   ending such as "Remastered". For the rest, use SteamGridDB, or set `cover` and `wide` in `games.json`.
-- Games with nothing found are tried again after a week, or straight away with Settings > Rescan Games.
+- Games with nothing found are tried again after a week, or straight away with Settings >
+  Games & Apps > Look for games and apps again.
 
-## Making it yours
+## Settings
 
-**Settings > Personalise** changes the background (eight colours, your own picture, or the last game you
-played), how dark a picture is made, the tile colour and style, whether apps keep their own colours, the
-clock, your gamertag and your gamer picture. Each change shows at once.
+| Menu | What is in it |
+|---|---|
+| Personalise | background (eight colours, your own picture, or the last game you played), tile colour, tile style |
+| Profile | gamer picture, name, Steam friends |
+| Sounds | style, volume, on or off, your own sounds |
+| Display | full screen, clock, frame rate, whether it hides when a game starts |
+| Games & Apps | artwork, SteamGridDB key, adding games and apps, hidden ones, looking again |
+| Start-Up | starting with Windows |
+| System | data folder, version, exit |
 
-Everything lives in `%APPDATA%\RX360` (Settings > Data Folder opens it).
+**Glass**, one of the three tile styles, bends and blurs what is behind the tiles, like a thick piece of
+glass with light on its edges.
+
+**Sounds** come in seven styles: RX360, Xbox 360, Wii, PlayStation, Switch, GameCube and 8-bit. The ones
+named after a console are new sounds in its style. They are not recordings, because those belong to the
+makers of the consoles. To use sounds of your own, choose Add my own sounds: it opens a folder with a note
+that says what to call them. WAV, MP3 and OGG files work.
+
+## Files
+
+Everything lives in `%APPDATA%\RX360` (Settings > System > Open the data folder).
 Versions before 0.4.1 were called Metro360; their folder is moved here the first time RX360 starts.
 
 - `games.json` and `apps.json` hold what you added. They can also be edited by hand:
@@ -140,10 +173,11 @@ Versions before 0.4.1 were called Metro360; their folder is moved here the first
   ```
 - `tiles\<tile id>.png` puts a picture on a tile, for example `tiles\home.steam.png`. Use `.png` or `.jpg`.
 - `library.json` holds your pins, hidden items and changed tiles.
-- `layout.json` replaces the tabs and tiles. Copy `layout.example.json`, which Data Folder writes, and edit it.
-- `settings.json` holds the settings, including `gamertag`.
+- `layout.json` replaces the tabs and tiles. Copy `layout.example.json`, which appears when you
+  open the data folder from Settings, and edit it.
+- `settings.json` holds the settings.
 
-Use Settings > Rescan Games after changing games or pictures. Restart after changing the other files.
+Use Settings > Games & Apps > Look for games and apps again after changing games or pictures. Restart after changing the other files.
 
 ## Building
 
@@ -160,8 +194,9 @@ and `rx360 --bench 540` times frames against a 540 Hz screen.
 | File | Does |
 |---|---|
 | `state.rs` | tabs, focus, settings; input in, effects out |
-| `shelf.rs`, `lists.rs` | My Games, My Apps, My Pins and details; menus, choosing an app, Personalise |
-| `guide.rs` | the Guide's sections, rows and player |
+| `shelf.rs`, `lists.rs` | My Games, My Apps, My Pins and details; choosing an app, questions |
+| `settings.rs`, `gamer.rs` | the settings menus; choosing a gamer picture |
+| `guide.rs`, `recall.rs` | the Guide's sections, rows and player; which game was in front last |
 | `friends.rs`, `tube.rs` | Steam friends; installing and updating VacuumTube |
 | `scene.rs`, `screens.rs` | state and time to quads and text |
 | `render.rs`, `shader.wgsl` | draws them with wgpu |

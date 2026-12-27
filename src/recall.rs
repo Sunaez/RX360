@@ -1,0 +1,372 @@
+//! Which game to go back to: the one that was in front last, whatever has been opened since.
+use crate::library::{Game, Source};
+
+/// An open window.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Seen {
+    pub window: isize,
+    /// The program's full path. Empty if Windows does not say, as with some protected games.
+    pub program: String,
+    pub title: String,
+    /// It covers a whole screen, or did when it was last in front.
+    pub fills: bool,
+    /// When its program was started, in Unix seconds.
+    pub born: u64,
+}
+
+/// A game started from here, and when.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Launch {
+    pub title: String,
+    pub at: u64,
+}
+
+/// A game may take this long to show its window, with an update or a launcher of its own first.
+const STARTING: u64 = 300;
+
+/// Programs that can fill the screen, or start together with a game, without being one.
+const NOT_GAMES: &[&str] = &[
+    // Browsers
+    "chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "arc", "zen", "librewolf", "waterfox", "iexplore",
+    // Films and music
+    "vlc", "mpc-hc", "mpc-hc64", "mpc-be", "mpc-be64", "mpv", "potplayermini", "potplayermini64", "wmplayer", "microsoft.media.player", "kodi", "plex",
+    "plex htpc", "stremio", "stremio-shell-ng", "jellyfinmediaplayer", "spotify", "vacuumtube", "video.ui", "microsoft.photos", "photos",
+    // Stores and launchers
+    "steam", "steamwebhelper", "gameoverlayui", "gameoverlayui64", "epicgameslauncher", "epicwebhelper", "eadesktop", "ealauncher", "origin", "upc",
+    "ubisoftconnect", "uplaywebcore", "galaxyclient", "battle.net", "riotclientservices", "riotclientux", "riotclientuxrender", "playnite.desktopapp",
+    "playnite.fullscreenapp", "heroic", "xboxpcapp", "gamebar", "gamebarftserver",
+    // Work, chat and the desktop
+    "explorer", "searchhost", "searchapp", "startmenuexperiencehost", "shellexperiencehost", "textinputhost", "lockapp", "taskmgr", "systemsettings",
+    "snippingtool", "discord", "slack", "teams", "ms-teams", "zoom", "whatsapp", "telegram", "obs64", "obs32", "code", "devenv", "powerpnt", "winword",
+    "excel", "acrobat", "mstsc", "nvidia app", "nvidia share", "nvidia overlay", "wallpaper32", "wallpaper64", "ui32", "rainmeter", "lively", "rx360",
+];
+
+/// Whether a running program is this game. Steam games go by their folder; others by the program
+/// itself, or its folder unless that is one many programs share.
+fn belongs(program: &str, place: &str, folder: bool) -> bool {
+    let tidy = |s: &str| s.replace('/', "\\").to_lowercase();
+    let (program, place) = (tidy(program), tidy(place));
+    let inside = |dir: &str| program.strip_prefix(dir.trim_end_matches('\\')).is_some_and(|r| r.starts_with('\\'));
+    if folder {
+        return inside(&place);
+    }
+    let dir = place.rsplit_once('\\').map_or("", |p| p.0);
+    let shared = dir.matches('\\').count() < 2 || dir.contains("\\windows") || ["\\desktop", "\\downloads", "\\program files", "\\program files (x86)"].iter().any(|d| dir.ends_with(d));
+    program == place || !shared && inside(dir)
+}
+
+fn stem(program: &str) -> String {
+    let name = program.rsplit(['\\', '/']).next().unwrap_or_default().to_lowercase();
+    name.strip_suffix(".exe").map_or(name.clone(), String::from)
+}
+
+/// The name of the game a window belongs to. `all` is every open window.
+fn game_of(w: &Seen, all: &[Seen], games: &[Game], launches: &[Launch]) -> Option<String> {
+    let place = |g: &Game| g.place.as_ref().map(|p| p.to_string_lossy().into_owned());
+    // Added by the user as a game, so it is one.
+    if let Some(g) = games.iter().find(|g| g.source != Source::Steam && place(g).is_some_and(|p| p.eq_ignore_ascii_case(&w.program))) {
+        return Some(g.title.clone());
+    }
+    let program = stem(&w.program);
+    if NOT_GAMES.contains(&program.as_str()) {
+        return None;
+    }
+    let mine = |w: &Seen, g: &Game| !w.program.is_empty() && place(g).is_some_and(|p| belongs(&w.program, &p, g.source == Source::Steam));
+    if let Some(g) = games.iter().find(|g| mine(w, g)) {
+        return Some(g.title.clone());
+    }
+    // The first program to appear after a game was started is that game, unless its own window is there.
+    let odd = |w: &Seen| !NOT_GAMES.contains(&stem(&w.program).as_str()) && !w.program.to_lowercase().contains(r"\windows\") && !games.iter().any(|g| mine(w, g));
+    for l in launches.iter().rev() {
+        let found = games.iter().filter(|g| g.title == l.title).any(|g| all.iter().any(|w| mine(w, g)));
+        let new = |w: &&Seen| odd(w) && (l.at..l.at + STARTING).contains(&w.born);
+        if !found && all.iter().filter(new).min_by_key(|w| w.born).is_some_and(|f| f.window == w.window) {
+            return Some(l.title.clone());
+        }
+    }
+    // Hardly anything but a game takes the whole screen.
+    w.fills.then(|| if w.title.is_empty() { program } else { w.title.clone() })
+}
+
+/// The game to go back to: the first one, with the windows in the order they were last in front.
+pub fn last_game(windows: &[Seen], games: &[Game], launches: &[Launch]) -> Option<(isize, String)> {
+    windows.iter().find_map(|w| Some((w.window, game_of(w, windows, games, launches)?)))
+}
+
+#[cfg(windows)]
+pub use watch::{open, start};
+
+/// The rest only makes sense on Windows.
+#[cfg(not(windows))]
+pub fn start() {}
+#[cfg(not(windows))]
+pub fn open() -> Vec<Seen> {
+    vec![]
+}
+
+#[cfg(windows)]
+mod watch {
+    use super::Seen;
+    use std::{sync::Mutex, time::Duration};
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, FILETIME, HWND, LPARAM, RECT},
+        Graphics::{
+            Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute},
+            Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect},
+        },
+        System::Threading::{GetCurrentProcessId, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW},
+        UI::WindowsAndMessaging::*,
+    };
+
+    #[derive(Clone, Copy)]
+    struct Past {
+        window: isize,
+        pid: u32,
+        filled: bool,
+    }
+
+    /// Windows that have been in front since this program started, the latest first.
+    static PAST: Mutex<Vec<Past>> = Mutex::new(vec![]);
+
+    /// Keep note of which windows are used.
+    pub fn start() {
+        std::thread::spawn(|| {
+            let mut last = 0;
+            loop {
+                // Windows can put one in front for a moment on the way to another. That does not count.
+                // SAFETY: no pointers involved.
+                let w = unsafe { GetForegroundWindow() } as isize;
+                if w == last {
+                    note();
+                }
+                last = w;
+                std::thread::sleep(Duration::from_millis(150));
+            }
+        });
+    }
+
+    fn note() {
+        // SAFETY: Windows checks the handle.
+        let w = unsafe { GetForegroundWindow() };
+        let Some((w, pid)) = main_window(w) else { return };
+        let mut past = PAST.lock().unwrap();
+        let old = past.iter().position(|p| p.window == w as isize && p.pid == pid).map(|i| past.remove(i));
+        // A minimised window can still have the keyboard; what matters is how it was before.
+        // SAFETY: Windows checks the handle.
+        let filled = if unsafe { IsIconic(w) } != 0 { old.map_or_else(|| fills_when_restored(w), |o| o.filled) } else { fills(w) };
+        past.insert(0, Past { window: w as isize, pid, filled });
+        past.truncate(40);
+    }
+
+    /// The window a person would name, and its process. Nothing for our own, the desktop and menus.
+    fn main_window(w: HWND) -> Option<(HWND, u32)> {
+        // SAFETY: Windows checks the handles; the buffers are ours, with their length given.
+        unsafe {
+            if w.is_null() {
+                return None;
+            }
+            let top = GetAncestor(w, GA_ROOTOWNER);
+            let w = if !top.is_null() && IsWindowVisible(top) != 0 { top } else { w };
+            let mut pid = 0;
+            GetWindowThreadProcessId(w, &mut pid);
+            let mut b = [0u16; 64];
+            let n = GetClassNameW(w, b.as_mut_ptr(), b.len() as i32).max(0) as usize;
+            const SHELL: [&str; 9] = [
+                "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "ForegroundStaging", "MultitaskingViewFrame", "XamlExplorerHostIslandWindow",
+                "Windows.UI.Core.CoreWindow", "TaskSwitcherWnd",
+            ];
+            let shell = SHELL.contains(&String::from_utf16_lossy(&b[..n]).as_str());
+            (pid != 0 && pid != GetCurrentProcessId() && !shell).then_some((w, pid))
+        }
+    }
+
+    fn covers_screen(r: &RECT) -> bool {
+        // SAFETY: the struct states its size.
+        let s = unsafe {
+            let mut m: MONITORINFO = std::mem::zeroed();
+            m.cbSize = size_of::<MONITORINFO>() as u32;
+            if GetMonitorInfoW(MonitorFromRect(r, MONITOR_DEFAULTTONEAREST), &mut m) == 0 {
+                return false;
+            }
+            m.rcMonitor
+        };
+        r.left <= s.left && r.top <= s.top && r.right >= s.right && r.bottom >= s.bottom
+    }
+
+    /// An ordinary window with a title bar, made as large as it goes, is not a game's full screen.
+    fn maximised(w: HWND) -> bool {
+        // SAFETY: Windows checks the handle.
+        unsafe { IsZoomed(w) != 0 && GetWindowLongPtrW(w, GWL_STYLE) as u32 & WS_CAPTION == WS_CAPTION }
+    }
+
+    fn fills(w: HWND) -> bool {
+        // SAFETY: fills a plain struct.
+        let r = unsafe {
+            let mut r = std::mem::zeroed();
+            if IsIconic(w) != 0 || GetWindowRect(w, &mut r) == 0 {
+                return false;
+            }
+            r
+        };
+        covers_screen(&r) && !maximised(w)
+    }
+
+    fn fills_when_restored(w: HWND) -> bool {
+        // SAFETY: the struct states its size.
+        let p = unsafe {
+            let mut p: WINDOWPLACEMENT = std::mem::zeroed();
+            p.length = size_of::<WINDOWPLACEMENT>() as u32;
+            if GetWindowPlacement(w, &mut p) == 0 {
+                return false;
+            }
+            p
+        };
+        covers_screen(&p.rcNormalPosition) && !maximised(w)
+    }
+
+    /// `filled` is whether it did when it was last in front, if that is known.
+    fn describe(w: HWND, pid: u32, filled: Option<bool>) -> Seen {
+        let (mut name, mut n, mut title, mut born) = ([0u16; 1024], 1024, [0u16; 256], 0);
+        // SAFETY: every buffer and handle is ours, with the lengths given.
+        unsafe {
+            let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if p.is_null() || QueryFullProcessImageNameW(p, 0, name.as_mut_ptr(), &mut n) == 0 {
+                n = 0;
+            }
+            if !p.is_null() {
+                let mut t: [FILETIME; 4] = std::mem::zeroed();
+                let [a, b, c, d] = &mut t;
+                if GetProcessTimes(p, a, b, c, d) != 0 {
+                    // Tenths of microseconds since 1601.
+                    born = (((a.dwHighDateTime as u64) << 32 | a.dwLowDateTime as u64) / 10_000_000).saturating_sub(11_644_473_600);
+                }
+                CloseHandle(p);
+            }
+            let k = GetWindowTextW(w, title.as_mut_ptr(), title.len() as i32).max(0) as usize;
+            Seen {
+                window: w as isize,
+                program: String::from_utf16_lossy(&name[..n as usize]),
+                title: String::from_utf16_lossy(&title[..k]).trim().into(),
+                fills: fills(w) || filled.unwrap_or_else(|| IsIconic(w) != 0 && fills_when_restored(w)),
+                born,
+            }
+        }
+    }
+
+    /// Every open window, in the order they were last in front.
+    pub fn open() -> Vec<Seen> {
+        note();
+        unsafe extern "system" fn add(w: HWND, to: LPARAM) -> i32 {
+            // SAFETY: `to` is the list below, which outlives the enumeration.
+            unsafe { (*(to as *mut Vec<HWND>)).push(w) };
+            1
+        }
+        let past = PAST.lock().unwrap().clone();
+        let alive = |p: &&Past| {
+            let mut pid = 0;
+            // SAFETY: Windows checks the handle.
+            unsafe { IsWindowVisible(p.window as _) != 0 && GetWindowThreadProcessId(p.window as _, &mut pid) != 0 && pid == p.pid }
+        };
+        let mut out: Vec<Seen> = past.iter().filter(alive).map(|p| describe(p.window as _, p.pid, Some(p.filled))).collect();
+        // Those from before this program started: front to back, and minimised ones after the rest.
+        let mut all: Vec<HWND> = vec![];
+        // SAFETY: as above.
+        unsafe {
+            EnumWindows(Some(add), &raw mut all as LPARAM);
+            all.sort_by_key(|&w| IsIconic(w) != 0);
+            for w in all {
+                let small = GetWindowLongPtrW(w, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW != 0;
+                if IsWindowVisible(w) == 0 || small || !GetWindow(w, GW_OWNER).is_null() || out.iter().any(|s| s.window == w as isize) {
+                    continue;
+                }
+                let (mut r, mut cloaked): (RECT, u32) = (std::mem::zeroed(), 0);
+                GetWindowRect(w, &mut r);
+                DwmGetWindowAttribute(w, DWMWA_CLOAKED as u32, (&raw mut cloaked).cast(), 4);
+                if cloaked != 0 || IsIconic(w) == 0 && (r.right - r.left < 200 || r.bottom - r.top < 150) {
+                    continue;
+                }
+                if let Some((m, pid)) = main_window(w).filter(|m| m.0 == w) {
+                    out.push(describe(m, pid, None));
+                }
+            }
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn game(title: &str, place: &str, source: Source) -> Game {
+        Game { title: title.into(), target: title.into(), place: (!place.is_empty()).then(|| place.into()), source, ..Default::default() }
+    }
+    fn library() -> Vec<Game> {
+        vec![
+            game("Portal 2", r"D:\Steam\steamapps\common\Portal 2", Source::Steam),
+            game("Hades", r"D:\Steam\steamapps\common\Hades", Source::Steam),
+            game("Wallpaper Engine", r"D:\Steam\steamapps\common\wallpaper_engine", Source::Steam),
+            game("Doom", r"C:\Games\Doom\doom.exe", Source::Own),
+            game("Fortnite", "", Source::Own),
+        ]
+    }
+    fn win(window: isize, program: &str) -> Seen {
+        Seen { window, program: program.into(), title: format!("window {window}"), ..Default::default() }
+    }
+    const PORTAL: &str = r"d:\steam\steamapps\common\portal 2\portal2.exe";
+    const HADES: &str = r"D:\Steam\steamapps\common\Hades\x64\Hades.exe";
+    const CHROME: &str = r"C:\Program Files\Google\Chrome\Application\chrome.exe";
+
+    #[test]
+    fn knows_a_games_window_by_its_program() {
+        let steam = r"D:\Steam\steamapps\common\Portal 2";
+        assert!(belongs(r"d:\steam\steamapps\common\portal 2\bin\portal2.exe", steam, true));
+        assert!(!belongs(r"D:\Steam\steamapps\common\Portal 2 Demo\p.exe", steam, true));
+        assert!(belongs(r"C:\Games\Foo\bin\game.exe", r"C:/Games/Foo/start.exe", false), "a launcher in the same folder");
+        assert!(!belongs(r"C:\Windows\System32\cmd.exe", r"C:\Windows\System32\notepad.exe", false));
+        assert!(!belongs(r"C:\Users\me\Downloads\other.exe", r"C:\Users\me\Downloads\game.exe", false));
+        assert!(!belongs(r"C:\Other\x.exe", r"C:\game.exe", false));
+    }
+
+    #[test]
+    fn goes_back_to_the_game_used_last() {
+        let to = |w: &[Seen]| last_game(w, &library(), &[]);
+        assert_eq!(to(&[win(1, HADES), win(2, PORTAL)]), Some((1, "Hades".into())));
+        assert_eq!(to(&[win(2, PORTAL), win(1, HADES)]), Some((2, "Portal 2".into())));
+        // Alt+Tab to other programs, one of them on the whole screen.
+        let film = Seen { fills: true, ..win(3, CHROME) };
+        assert_eq!(to(&[film.clone(), win(4, r"C:\Windows\notepad.exe"), win(2, PORTAL), win(1, HADES)]), Some((2, "Portal 2".into())));
+        assert_eq!(to(&[film, win(4, r"C:\Windows\notepad.exe")]), None);
+        // It comes from Steam and never closes, but it is no game.
+        assert_eq!(to(&[win(5, r"D:\Steam\steamapps\common\wallpaper_engine\wallpaper64.exe"), win(1, HADES)]), Some((1, "Hades".into())));
+    }
+
+    #[test]
+    fn a_game_from_anywhere_counts_when_it_fills_the_screen() {
+        let to = |w: &[Seen]| last_game(w, &library(), &[]);
+        let other = Seen { fills: true, title: "Minecraft".into(), ..win(1, r"C:\Java\javaw.exe") };
+        assert_eq!(to(&[win(9, r"C:\x\notes.exe"), other, win(2, PORTAL)]), Some((1, "Minecraft".into())));
+        // Protected games may not even say what they are.
+        assert_eq!(to(&[Seen { fills: true, title: "Secret".into(), ..win(1, "") }]), Some((1, "Secret".into())));
+        assert_eq!(to(&[win(1, "")]), None);
+    }
+
+    #[test]
+    fn a_game_started_from_here_is_known_by_when_its_window_came() {
+        let at = |born, w| Seen { born, ..w };
+        let launch = [Launch { title: "Fortnite".into(), at: 1000 }];
+        let all = [at(1200, win(1, r"C:\Notes\notes.exe")), at(1060, win(2, r"C:\Epic\Fortnite.exe")), at(1001, win(3, r"C:\Epic\EpicGamesLauncher.exe")), at(20, win(4, r"C:\Old\old.exe"))];
+        assert_eq!(last_game(&all, &library(), &launch), Some((2, "Fortnite".into())), "in a window, with something newer in front of it");
+        assert_eq!(last_game(&all[2..], &library(), &launch), None);
+        // Known by its folder, so nothing else is taken for it.
+        let launch = [Launch { title: "Doom".into(), at: 1000 }];
+        let all = [at(1005, win(1, r"C:\Notes\notes.exe")), at(1010, win(2, r"C:\Games\Doom\bin\d.exe"))];
+        assert_eq!(last_game(&all, &library(), &launch), Some((2, "Doom".into())));
+    }
+
+    #[test]
+    fn a_browser_added_as_a_game_is_one() {
+        let games = [game("Web Game", CHROME, Source::Own)];
+        assert_eq!(last_game(&[win(1, CHROME)], &games, &[]), Some((1, "Web Game".into())));
+    }
+}

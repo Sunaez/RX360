@@ -85,18 +85,14 @@
    "key": "settings",
    "title": "settings",
    "tiles": [
-    {"id": "settings.personalise", "label": "Personalise", "rect": [224, 31, 202, 131], "icon": "brush", "action": "personalise"},
-    {"id": "settings.display", "label": "Full Screen", "rect": [428, 31, 202, 131], "icon": "screen", "action": "fullscreen"},
-    {"id": "settings.sounds", "label": "Sounds", "rect": [632, 31, 202, 131], "icon": "sound", "action": "sounds"},
-    {"id": "settings.minimise", "label": "Hide On Launch", "rect": [836, 31, 202, 131], "icon": "down", "action": "minimise"},
-    {"id": "settings.startup", "label": "Start With Windows", "rect": [224, 164, 202, 131], "icon": "clock", "action": "startup"},
-    {"id": "settings.boot", "label": "Launch On Boot", "rect": [428, 164, 202, 131], "icon": "play", "action": "boot"},
-    {"id": "settings.artwork", "label": "Download Artwork", "rect": [632, 164, 202, 131], "icon": "film", "action": "artwork"},
-    {"id": "settings.rescan", "label": "Rescan Games", "rect": [836, 164, 202, 131], "icon": "refresh", "action": "rescan"},
-    {"id": "settings.folder", "label": "Data Folder", "rect": [224, 297, 202, 131], "icon": "folder", "action": "data_folder"},
-    {"id": "settings.colour", "label": "Tile Colour", "rect": [428, 297, 202, 131], "icon": "grid", "action": "accent"},
-    {"id": "settings.about", "label": "About", "rect": [632, 297, 202, 131], "icon": "info", "action": "about"},
-    {"id": "settings.exit", "label": "Exit", "rect": [836, 297, 202, 131], "icon": "power", "action": "exit"}
+    {"id": "settings.personalise", "label": "Personalise", "rect": [224, 76, 202, 148], "icon": "brush", "action": "personalise"},
+    {"id": "settings.profile", "label": "Profile", "rect": [428, 76, 202, 148], "icon": "person", "action": {"settings": "profile"}},
+    {"id": "settings.sound", "label": "Sounds", "rect": [632, 76, 202, 148], "icon": "sound", "action": {"settings": "sound"}},
+    {"id": "settings.display", "label": "Display", "rect": [836, 76, 202, 148], "icon": "screen", "action": {"settings": "display"}},
+    {"id": "settings.library", "label": "Games & Apps", "rect": [224, 226, 202, 148], "icon": "pad", "action": {"settings": "library"}},
+    {"id": "settings.startup", "label": "Start-Up", "rect": [428, 226, 202, 148], "icon": "clock", "action": {"settings": "startup"}},
+    {"id": "settings.system", "label": "System", "rect": [632, 226, 202, 148], "icon": "gear", "action": {"settings": "system"}},
+    {"id": "settings.exit", "label": "Exit", "rect": [836, 226, 202, 148], "icon": "power", "action": "exit"}
    ]
   }
  ]

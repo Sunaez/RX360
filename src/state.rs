@@ -2,7 +2,7 @@
 //! The screens that open over the dashboard are in `shelf.rs` and `lists.rs`.
 use crate::{
     anim::{Ease, Tween},
-    audio::Sound,
+    audio::{Sound, SoundSet},
     friends::Friends,
     guide::{Control, Guide, MediaKey, Player},
     library::{Book, Game, Source, Swap, unix_now},
@@ -10,6 +10,7 @@ use crate::{
     osk::Osk,
     pad::{Battery, Pads},
     picker::{Ask, Picker},
+    settings::Page,
     shelf::{Screen, Show, Which},
     tube::Tube,
 };
@@ -68,6 +69,8 @@ pub enum TileAction {
     Youtube,
     Browser,
     Personalise,
+    /// One of the menus of the settings.
+    Settings(Page),
     Startup,
     Boot,
     Fullscreen,
@@ -150,6 +153,14 @@ pub enum Sort {
     Added,
 }
 
+/// How My Games, My Apps and My Pins are laid out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum View {
+    Row,
+    Grid,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TileStyle {
@@ -163,12 +174,18 @@ pub enum TileStyle {
 pub struct Settings {
     pub fullscreen: bool,
     pub sounds: bool,
+    pub sound_set: SoundSet,
+    /// In percent.
+    pub sound_volume: u8,
     pub minimise_on_launch: bool,
     /// Look online for artwork that is not on this PC.
     pub download_artwork: bool,
     pub sort_games: Sort,
     pub sort_apps: Sort,
     pub sort_pins: Sort,
+    pub view_games: View,
+    pub view_apps: View,
+    pub view_pins: View,
     /// The user's own key for steamgriddb.com. Empty until they add one.
     pub steamgriddb_key: String,
     /// The user's own Steam Web API key, for the friends list.
@@ -191,6 +208,7 @@ pub struct Settings {
     /// Brand tiles in their own colour rather than the tile colour.
     pub brand_colours: bool,
     pub show_clock: bool,
+    pub clock_24: bool,
 }
 
 impl Default for Settings {
@@ -198,11 +216,16 @@ impl Default for Settings {
         Self {
             fullscreen: true,
             sounds: true,
+            sound_set: SoundSet::Rx360,
+            sound_volume: 100,
             minimise_on_launch: true,
             download_artwork: true,
             sort_games: Sort::Title,
             sort_apps: Sort::Title,
             sort_pins: Sort::Added,
+            view_games: View::Row,
+            view_apps: View::Row,
+            view_pins: View::Row,
             steamgriddb_key: String::new(),
             steam_key: String::new(),
             startup: false,
@@ -216,6 +239,7 @@ impl Default for Settings {
             tile_style: TileStyle::Gradient,
             brand_colours: true,
             show_clock: true,
+            clock_24: false,
         }
     }
 }
@@ -248,6 +272,20 @@ pub const THEMES: [(&str, [[u8; 3]; 3]); 8] = [
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
     Play(Sound),
+    /// The sounds to use have changed.
+    Sounds,
+    /// Play all of them.
+    Listen,
+    SoundFolder,
+    /// The clock is to be written another way.
+    Clock,
+    /// Go back to the picture of the user's Steam account.
+    SteamPicture,
+    /// Find the gamer pictures of these Steam games, and the user's own folders.
+    GamerFolders(Vec<(u32, String)>),
+    /// Fetch gamer pictures from these addresses.
+    GamerPictures(Vec<String>),
+    UseGamer(PathBuf),
     Open { target: String, args: String, game: bool },
     SaveSettings,
     SaveBook,
@@ -282,6 +320,12 @@ pub enum Effect {
     Resume,
     Media(MediaKey),
     Exit,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Profile {
+    pub name: String,
+    pub picture: Option<PathBuf>,
 }
 
 /// When the next frame is needed.
@@ -368,8 +412,13 @@ pub struct State {
     pub friends: Friends,
     pub tube: Tube,
     pub player: Player,
-    /// The title of the game that is running, if its window was found.
+    /// The Steam account of whoever uses this PC.
+    pub profile: Option<Profile>,
+    pub gamer: crate::gamer::Gamer,
+    /// The title of the game that was used last, if its window is still open.
     pub running: Option<String>,
+    /// Whether that is what the Guide was opened over.
+    pub game_in_front: bool,
     /// The F3 frame rate display.
     pub meter: Option<String>,
     pub(crate) last_guide: f64,
@@ -418,7 +467,10 @@ impl State {
             friends: Friends::default(),
             tube: Tube::default(),
             player: Player::default(),
+            profile: None,
+            gamer: Default::default(),
             running: None,
+            game_in_front: false,
             meter: None,
             last_guide: -1.0,
             clock: String::new(),
@@ -444,7 +496,11 @@ impl State {
     }
 
     pub fn gamertag(&self) -> String {
-        if self.settings.gamertag.is_empty() { crate::platform::user_name() } else { self.settings.gamertag.clone() }
+        match &self.profile {
+            _ if !self.settings.gamertag.is_empty() => self.settings.gamertag.clone(),
+            Some(p) if !p.name.is_empty() => p.name.clone(),
+            _ => crate::platform::user_name(),
+        }
     }
 
     pub fn say(&mut self, msg: impl Into<String>, now: f64) {
@@ -887,7 +943,8 @@ impl State {
             TileAction::Friend(n) => self.chat(n),
             TileAction::Youtube => self.youtube(now),
             TileAction::Browser => self.fx.push(Effect::Browser),
-            TileAction::Personalise => self.open_personalise(now),
+            TileAction::Personalise => self.open_page(Page::Personalise, now),
+            TileAction::Settings(p) => self.open_page(p, now),
             TileAction::Startup | TileAction::Boot => {
                 if action == TileAction::Startup {
                     self.flip(|s| &mut s.startup, "The Guide will be ready when Windows starts", "Will not wait in the background", now);
@@ -965,7 +1022,7 @@ impl State {
 
     /// What turning the mouse wheel does here.
     pub fn wheel(&self, up: bool) -> Option<Action> {
-        let covers = matches!(self.screens.last(), Some(Screen::Shelf(s)) if s.menu.is_none()) && self.picker.is_none();
+        let covers = matches!(self.screens.last(), Some(Screen::Shelf(s)) if s.menu.is_none() && !s.grid) && self.picker.is_none();
         let any = self.guide.is_some() || self.question.is_some() || self.picker.is_some() || !self.screens.is_empty();
         if !any || self.typing() {
             return None;

@@ -5,13 +5,21 @@ use crate::{
     library::{Game, Source},
     lists::{EntryFor, List, Purpose},
     picker::Kind,
-    state::{Action, Effect, Hit, Ref, Sort, State, YOUTUBE},
+    settings::Page,
+    state::{Action, Effect, Hit, Ref, Sort, State, View, YOUTUBE},
 };
 use std::{cmp::Reverse, collections::HashMap};
 
-pub const COVER_W: f64 = 188.0;
-pub const COVER_GAP: f64 = 8.0;
 pub const STRIP_X: f64 = 75.0;
+const STRIP_W: f64 = 1280.0 - 2.0 * STRIP_X;
+/// A cover in a row: where the row is, how big one is, and the space between two.
+const COVER: ([f64; 3], f64) = ([174.0, 188.0, 306.0], 8.0);
+/// The same in a grid.
+const CELL: ([f64; 3], f64) = ([166.0, (STRIP_W - 80.0) / 9.0, 184.0], 10.0);
+/// Covers side by side in a grid.
+pub const COLUMNS: usize = 9;
+/// How much of a grid is seen at once.
+pub const GRID_H: f64 = 474.0;
 /// Rows of an open menu that fit on the screen.
 pub const MENU_ROWS: usize = 12;
 
@@ -36,6 +44,7 @@ pub enum Show {
 
 pub struct Shelf {
     pub which: Which,
+    pub grid: bool,
     /// What is on it, in order.
     pub view: Vec<Ref>,
     pub sel: usize,
@@ -62,6 +71,7 @@ pub struct Menu {
 pub enum Drop {
     Sort,
     Show,
+    View,
     Add,
 }
 
@@ -93,7 +103,9 @@ pub enum Screen {
     Details(Details),
     Chooser(Purpose, List),
     Friends(List),
-    Personalise(List),
+    Settings(Page, List),
+    /// All the folders of gamer pictures, or one of them.
+    Gamer(Option<usize>, List),
 }
 
 /// How far along a list to start so that a row stays in view.
@@ -102,14 +114,38 @@ pub fn keep_in_view(top: usize, sel: usize, rows: usize) -> usize {
 }
 
 impl Shelf {
-    pub fn scroll_max(&self) -> f64 {
-        (self.view.len() as f64 * (COVER_W + COVER_GAP) - COVER_GAP - (1280.0 - 2.0 * STRIP_X)).max(0.0)
+    /// Where a cover is before any scrolling.
+    pub fn place(&self, i: usize) -> [f64; 4] {
+        if self.grid {
+            let ([y, w, h], gap) = CELL;
+            [STRIP_X + (i % COLUMNS) as f64 * (w + gap), y + (i / COLUMNS) as f64 * (h + gap), w, h]
+        } else {
+            let ([y, w, h], gap) = COVER;
+            [STRIP_X + i as f64 * (w + gap), y, w, h]
+        }
     }
 
-    /// Keep the selected cover near the middle of the screen.
+    /// Where it is now.
+    pub fn at(&self, i: usize, now: f64) -> [f64; 4] {
+        let ([x, y, w, h], by) = (self.place(i), self.scroll.at(now));
+        if self.grid { [x, y - by, w, h] } else { [x - by, y, w, h] }
+    }
+
+    /// The covers between two distances from where the shelf starts, along the way it scrolls.
+    pub fn between(&self, from: f64, to: f64) -> std::ops::Range<usize> {
+        let ([_, w, h], gap) = if self.grid { CELL } else { COVER };
+        let (step, n) = if self.grid { (h + gap, COLUMNS) } else { (w + gap, 1) };
+        let line = |d: f64| (d / step).max(0.0);
+        let end = (line(to).ceil() as usize * n).min(self.view.len());
+        (line(from).floor() as usize * n).min(end)..end
+    }
+
+    /// Keep the selected cover near the middle.
     fn scroll_for(&self, i: usize) -> f64 {
-        let x = i as f64 * (COVER_W + COVER_GAP);
-        (x - (1280.0 - 2.0 * STRIP_X - COVER_W) / 2.0).clamp(0.0, self.scroll_max())
+        let last = self.place(self.view.len().saturating_sub(1));
+        let ([x, y, w, h], first) = (self.place(i), self.place(0));
+        let (at, size, end, seen) = if self.grid { (y - first[1], h, last[1] - first[1], GRID_H) } else { (x - first[0], w, last[0] - first[0], STRIP_W) };
+        (at - (seen - size) / 2.0).clamp(0.0, (end + size - seen).max(0.0))
     }
 
     fn raise(&mut self, i: usize, to: f64, now: f64) {
@@ -118,7 +154,7 @@ impl Shelf {
     }
 
     pub fn drops(&self) -> &'static [Drop] {
-        if self.which == Which::Pins { &[Drop::Sort, Drop::Show] } else { &[Drop::Sort, Drop::Show, Drop::Add] }
+        if self.which == Which::Pins { &[Drop::Sort, Drop::Show, Drop::View] } else { &[Drop::Sort, Drop::Show, Drop::View, Drop::Add] }
     }
 }
 
@@ -160,7 +196,8 @@ impl State {
         let view = self.view_of(which);
         // Where it was left last time.
         let sel = self.kept.get(&which).and_then(|k| view.iter().position(|&r| self.item(r).target == *k)).unwrap_or(0);
-        let mut s = Shelf { which, view, sel, scroll: Tween::fixed(0.0), scales: HashMap::new(), bar: None, menu: None, opened: now };
+        let grid = self.layout_of(which) == View::Grid;
+        let mut s = Shelf { which, grid, view, sel, scroll: Tween::fixed(0.0), scales: HashMap::new(), bar: None, menu: None, opened: now };
         if s.view.is_empty() {
             s.bar = Some(0);
         } else {
@@ -180,6 +217,14 @@ impl State {
             Which::Games => self.settings.sort_games,
             Which::Apps => self.settings.sort_apps,
             Which::Pins => self.settings.sort_pins,
+        }
+    }
+
+    pub fn layout_of(&self, w: Which) -> View {
+        match w {
+            Which::Games => self.settings.view_games,
+            Which::Apps => self.settings.view_apps,
+            Which::Pins => self.settings.view_pins,
         }
     }
 
@@ -230,8 +275,9 @@ impl State {
         for n in 0..self.screens.len() {
             let Screen::Shelf(s) = &self.screens[n] else { continue };
             let which = s.which;
-            let view = self.view_of(which);
+            let (view, grid) = (self.view_of(which), self.layout_of(which) == View::Grid);
             let Screen::Shelf(s) = &mut self.screens[n] else { continue };
+            s.grid = grid;
             // The places in the old view may no longer mean the same, so go by what was noted.
             let keep = self.kept.get(&which).and_then(|k| view.iter().position(|&r| (if r.app { &self.apps[r.i] } else { &self.games[r.i] }).target == *k));
             s.sel = keep.unwrap_or(s.sel.min(view.len().saturating_sub(1)));
@@ -302,7 +348,7 @@ impl State {
             Drop::Add => ("", if w == Which::Games { "Add a game" } else { "Add an app" }.into()),
             _ => {
                 let rows = self.menu_rows(w, d);
-                (if d == Drop::Sort { "Sort by" } else { "Show me" }, rows.into_iter().find(|r| r.2).map_or(String::new(), |r| r.0))
+                (if d == Drop::Sort { "Sort by" } else if d == Drop::Show { "Show me" } else { "View" }, rows.into_iter().find(|r| r.2).map_or(String::new(), |r| r.0))
             }
         }
     }
@@ -312,6 +358,10 @@ impl State {
         if d == Drop::Sort {
             let now = self.sort_of(w);
             return sorts(w).iter().map(|&(n, s)| (n.into(), String::new(), s == now)).collect();
+        }
+        if d == Drop::View {
+            let now = self.layout_of(w);
+            return VIEWS.iter().map(|&(n, v)| (n.into(), String::new(), v == now)).collect();
         }
         let (now, all) = (self.show_of(w), self.all_of(w));
         self.show_choices(w, &all).into_iter().map(|(n, s)| (n, all.iter().filter(|&&r| self.matches(r, &s)).count().to_string(), s == now)).collect()
@@ -366,6 +416,18 @@ impl State {
             Action::Down => self.menu_select((sel + 1).min(len - 1)),
             Action::PrevTab | Action::JumpBack => self.menu_select(sel.saturating_sub(6)),
             Action::NextTab | Action::JumpNext => self.menu_select((sel + 6).min(len - 1)),
+            Action::Activate if of == Drop::View => {
+                let set = match which {
+                    Which::Games => &mut self.settings.view_games,
+                    Which::Apps => &mut self.settings.view_apps,
+                    Which::Pins => &mut self.settings.view_pins,
+                };
+                *set = VIEWS[sel].1;
+                self.play(Sound::Select);
+                self.fx.push(Effect::SaveSettings);
+                self.shelf_mut().unwrap().menu = None;
+                self.refresh_shelves();
+            }
             Action::Activate => {
                 if of == Drop::Sort {
                     let to = sorts(which)[sel].1;
@@ -413,6 +475,11 @@ impl State {
         }
         let (sel, last, empty) = (s.sel, s.view.len().saturating_sub(1), s.view.is_empty());
         if a == Action::Back {
+            // Hidden things are looked at once in a while; next time it is the usual ones again.
+            let w = s.which;
+            if self.show_of(w) == Show::Hidden {
+                self.shows.remove(&w);
+            }
             self.play(Sound::Back);
             return self.pop_screen(now);
         }
@@ -427,7 +494,13 @@ impl State {
             return;
         }
         let r = s.view.get(sel).copied();
+        let grid = s.grid;
+        // A few along a row, or the rows that are seen at once.
+        let far = if grid { 2 * COLUMNS } else { 5 };
         match a {
+            Action::Up if grid && sel >= COLUMNS => self.select_cover(sel - COLUMNS, true, now),
+            // From above a short last row, go to its end.
+            Action::Down if grid && sel / COLUMNS < last / COLUMNS => self.select_cover((sel + COLUMNS).min(last), true, now),
             Action::Left => self.select_cover(sel.saturating_sub(1), true, now),
             Action::Right => self.select_cover((sel + 1).min(last), true, now),
             Action::Up | Action::Caps => self.select_drop(0, now),
@@ -435,8 +508,8 @@ impl State {
                 let to = self.jump(a == Action::JumpNext);
                 self.select_cover(to, true, now);
             }
-            Action::PrevTab => self.select_cover(sel.saturating_sub(5), true, now),
-            Action::NextTab => self.select_cover((sel + 5).min(last), true, now),
+            Action::PrevTab => self.select_cover(sel.saturating_sub(far), true, now),
+            Action::NextTab => self.select_cover((sel + far).min(last), true, now),
             Action::Activate | Action::Details | Action::Search => {
                 let Some(r) = r else { return };
                 self.play(Sound::Select);
@@ -614,10 +687,12 @@ impl State {
                 now < s.opened + 0.2 || !s.scroll.done(now) || s.scales.values().any(|t| !t.done(now)) || s.menu.as_ref().is_some_and(|m| now < m.opened + 0.2)
             }
             Screen::Details(d) => now < d.opened + 0.3,
-            Screen::Chooser(_, l) | Screen::Friends(l) | Screen::Personalise(l) => now < l.opened + 0.2 || !l.scroll.done(now),
+            Screen::Chooser(_, l) | Screen::Friends(l) | Screen::Settings(_, l) | Screen::Gamer(_, l) => now < l.opened + 0.2 || !l.scroll.done(now),
         })
     }
 }
+
+const VIEWS: [(&str, View); 2] = [("Row", View::Row), ("Grid", View::Grid)];
 
 fn sorts(w: Which) -> &'static [(&'static str, Sort)] {
     match w {
@@ -638,7 +713,7 @@ fn toggle(v: &mut Vec<String>, t: &str) -> bool {
     true
 }
 
-/// Where it comes from, for showing under its title.
+/// Where it comes from, for its details.
 pub fn source_name(g: &Game) -> &'static str {
     match g.source {
         _ if g.target == YOUTUBE => "VacuumTube",
@@ -830,9 +905,64 @@ mod tests {
         for a in [Action::Down, Action::Details, Action::NextTab, Action::Search, Action::Left] {
             s.input(a, 2.0);
         }
-        s.input(Action::Right, 3.0);
-        s.input(Action::Right, 3.0);
+        for _ in 0..3 {
+            s.input(Action::Right, 3.0);
+        }
         s.input(Action::Activate, 3.0);
         assert!(matches!(s.screens.last(), Some(Screen::Chooser(Purpose::AddGame, _))));
+    }
+
+    #[test]
+    fn a_grid_moves_in_rows_and_is_remembered() {
+        let mut s = state();
+        s.set_games(games(40));
+        s.input(Action::Search, 1.0);
+        s.select_cover(3, true, 1.0);
+        choose(&mut s, 2, "Grid", 2.0);
+        assert!(s.take_effects().contains(&Effect::SaveSettings));
+        // `choose` ends with a press of Down, back onto the cover that was selected.
+        assert_eq!((title(&s).as_str(), s.shelf().unwrap().grid), ("G003", true));
+        s.input(Action::Down, 3.0);
+        assert_eq!(title(&s), "G012");
+        s.input(Action::NextTab, 4.0);
+        assert_eq!(title(&s), "G030");
+        s.input(Action::Down, 5.0);
+        assert_eq!(title(&s), "G039", "the last row is short");
+        s.input(Action::Down, 5.0);
+        assert_eq!(title(&s), "G039");
+        s.input(Action::Left, 6.0);
+        s.input(Action::Right, 6.0);
+        s.input(Action::JumpBack, 7.0);
+        s.select_cover(8, true, 8.0);
+        s.input(Action::Right, 9.0);
+        assert_eq!(title(&s), "G009", "on to the next row");
+        s.input(Action::Up, 10.0);
+        assert!(title(&s) == "G000" && s.shelf().unwrap().bar.is_none());
+        s.input(Action::Up, 11.0);
+        assert_eq!(s.shelf().unwrap().bar, Some(0));
+        s.input(Action::Back, 12.0);
+        s.input(Action::Search, 13.0);
+        assert!(s.shelf().unwrap().grid);
+        choose(&mut s, 2, "Row", 14.0);
+        assert!(!s.shelf().unwrap().grid && s.layout_of(Which::Apps) == View::Row);
+    }
+
+    /// Whatever is selected is on the screen, whole, once the scrolling is over.
+    #[test]
+    fn the_selected_cover_is_always_in_view() {
+        for grid in [View::Row, View::Grid] {
+            let mut s = state();
+            s.settings.view_games = grid;
+            s.set_games(games(77));
+            s.input(Action::Search, 1.0);
+            for i in (0..77).chain((0..77).rev()) {
+                s.select_cover(i, true, 2.0);
+                let v = s.shelf().unwrap();
+                let [x, y, w, h] = v.at(v.sel, 9.0);
+                assert!(x >= STRIP_X - 0.01 && x + w <= 1280.0 - STRIP_X + 0.01 && y >= 166.0 - 0.01 && y + h <= 166.0 + GRID_H + 0.01, "{grid:?} {i}");
+                let to = v.scroll.at(9.0);
+                assert!(v.between(to, to + if v.grid { GRID_H } else { STRIP_W }).contains(&v.sel));
+            }
+        }
     }
 }

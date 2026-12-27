@@ -6,6 +6,7 @@ mod art;
 mod audio;
 mod brands;
 mod friends;
+mod gamer;
 mod guide;
 mod images;
 mod input;
@@ -17,9 +18,11 @@ mod pace;
 mod pad;
 mod picker;
 mod platform;
+mod recall;
 mod render;
 mod scene;
 mod screens;
+mod settings;
 mod shelf;
 mod shot;
 mod state;
@@ -63,6 +66,8 @@ pub enum Msg {
     Info(Vec<(String, Arc<library::Info>)>),
     Hero(String, PathBuf),
     Friends(friends::Reply),
+    Profile(state::Profile),
+    Gamer(gamer::Reply),
     Tube(tube::Event),
     Media(media::Now),
     /// The user picked a file; for a program, with what is known of it.
@@ -158,7 +163,7 @@ struct App {
     state: State,
     pictures: HashMap<String, String>,
     proxy: EventLoopProxy<Msg>,
-    sounds: mpsc::Sender<audio::Sound>,
+    sounds: mpsc::Sender<audio::Order>,
     /// Whether controllers should steer the launcher.
     live: Arc<AtomicBool>,
     pacer: pace::Pacer,
@@ -177,8 +182,10 @@ struct App {
     away: bool,
     /// Started by Windows, and still making sure of being in front.
     booting: bool,
-    /// The window of the game that is running.
-    game: Option<platform::Front>,
+    /// The window of the game that was used last.
+    game: Option<isize>,
+    /// Games started from here.
+    launches: Vec<recall::Launch>,
     media: mpsc::Sender<media::Ask>,
     startup: mpsc::Sender<(bool, bool)>,
     clock_due: f64,
@@ -230,8 +237,46 @@ fn scan_apps(dir: PathBuf, proxy: Proxy) {
     });
 }
 
+/// The user's name and picture on Steam, as far as they are on this PC.
+fn local_profile() -> Option<(u64, state::Profile)> {
+    let user = platform::steam_user()?;
+    Some((user, library::steam_profile(&platform::steam_dir()?, user)))
+}
+
+/// Look again at who uses Steam here, and ask Steam for what is not on this PC.
+fn find_profile(dir: PathBuf, proxy: Proxy, download: bool) {
+    std::thread::spawn(move || {
+        let Some((user, here)) = local_profile() else { return };
+        let _ = proxy.send_event(Msg::Profile(here.clone()));
+        if download && (here.picture.is_none() || here.name.is_empty()) {
+            let _ = proxy.send_event(Msg::Profile(art::profile(art::Sites::default(), user, here, &dir.join("art/avatars"))));
+        }
+    });
+}
+
 fn check_tube(proxy: Proxy) {
     std::thread::spawn(move || tube::check(|e| proxy.send_event(Msg::Tube(e)).is_ok()));
+}
+
+/// Whether a picture is one of those that can be chosen again at any time.
+fn is_fetched(p: &std::path::Path, dir: &std::path::Path) -> bool {
+    let size = |p: &std::path::Path| p.metadata().map(|m| m.len()).ok();
+    let mut same = fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|q| size(q) == size(p));
+    same.any(|q| fs::read(q).ok() == fs::read(p).ok())
+}
+
+/// Keep a picture the user chose earlier under another name.
+fn put_aside(dir: &std::path::Path, name: &str) -> Result<(), String> {
+    for e in ["png", "jpg", "jpeg", "bmp", "webp"] {
+        let old = dir.join(format!("{name}.{e}"));
+        if old.is_file() && is_fetched(&old, &dir.join("art/gamer")) {
+            // It must not take the place of one that was the user's own.
+            fs::remove_file(&old).map_err(|e| e.to_string())?;
+        } else if old.is_file() {
+            fs::rename(&old, dir.join(format!("{name}-before.{e}"))).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
 }
 
 /// Put a picture the user chose where their own pictures are. One that was there already is kept
@@ -241,12 +286,7 @@ fn keep_picture(from: &std::path::Path, dir: &std::path::Path, name: &str) -> Re
     let ext = format.extensions_str()[0];
     let tmp = dir.join(format!("{name}.new"));
     fs::copy(from, &tmp).map_err(|e| e.to_string())?;
-    for e in ["png", "jpg", "jpeg", "bmp", "webp"] {
-        let old = dir.join(format!("{name}.{e}"));
-        if old.is_file() {
-            fs::rename(&old, dir.join(format!("{name}-before.{e}"))).map_err(|e| e.to_string())?;
-        }
-    }
+    put_aside(dir, name)?;
     fs::rename(tmp, dir.join(format!("{name}.{ext}"))).map_err(|e| e.to_string())
 }
 
@@ -258,6 +298,10 @@ impl App {
     fn scan(&self) {
         let s = &self.state.settings;
         scan_games(self.dir.clone(), self.proxy.clone(), s.download_artwork, s.steamgriddb_key.clone());
+    }
+
+    fn find_profile(&self) {
+        find_profile(self.dir.clone(), self.proxy.clone(), self.state.settings.download_artwork);
     }
 
     /// Do something slow on a thread of its own.
@@ -287,6 +331,8 @@ impl App {
             }
             w.set_visible(true);
             self.state.entrance.start = now;
+            // Steam may have started, or someone else signed in, since this program did.
+            find_profile(self.dir.clone(), self.proxy.clone(), self.state.settings.download_artwork);
         }
         w.set_minimized(false);
         w.focus_window();
@@ -347,8 +393,37 @@ impl App {
         for e in self.state.take_effects() {
             let now = self.now();
             match e {
-                Effect::Play(s) => drop(self.sounds.send(s)),
+                Effect::Play(s) => drop(self.sounds.send(audio::Order::Play(s))),
+                Effect::Listen => drop(self.sounds.send(audio::Order::Listen)),
+                Effect::Sounds => {
+                    let s = &self.state.settings;
+                    let _ = self.sounds.send(audio::Order::Use(s.sound_set, s.sound_volume as f32 / 100.0, self.dir.join("sounds")));
+                }
+                Effect::SoundFolder => {
+                    let dir = self.dir.join("sounds");
+                    let r = audio::explain(&dir).and_then(|()| platform::open(&dir.to_string_lossy(), ""));
+                    self.check("Could not open the folder", r);
+                }
+                Effect::Clock => self.state.clock = platform::clock(self.state.settings.clock_24),
+                Effect::SteamPicture => {
+                    let r = put_aside(&self.dir, "gamer");
+                    self.check("Could not change the picture", r);
+                    self.load_pictures();
+                }
+                Effect::GamerFolders(games) => self.away(move |dir, proxy| {
+                    let own = dir.join("gamerpics");
+                    let _ = fs::create_dir_all(&own);
+                    let _ = proxy.send_event(Msg::Gamer(gamer::Reply::Folders(gamer::own_folders(&own))));
+                    let _ = proxy.send_event(Msg::Gamer(gamer::Reply::Folders(art::gamer_folders(art::Sites::default(), &games))));
+                }),
+                Effect::GamerPictures(want) => {
+                    self.away(|dir, proxy| art::gamer_pictures(&dir.join("art/gamer"), want, |a, p| proxy.send_event(Msg::Gamer(gamer::Reply::Picture(a, p))).is_ok()));
+                }
+                Effect::UseGamer(p) => self.chosen(File::GamerPicture, p, None),
                 Effect::Open { target, args, game } => {
+                    if game && let Some(g) = self.state.find(&target).map(|r| self.state.item(r)) {
+                        self.launches.push(recall::Launch { title: g.title.clone(), at: library::unix_now() });
+                    }
                     let r = platform::open(&target, &args);
                     if self.check("Could not open that", r) && game && self.state.settings.minimise_on_launch && !self.away {
                         if let Some(g) = &self.gfx {
@@ -370,12 +445,10 @@ impl App {
                     }
                 }
                 Effect::Rescan => {
-                    self.pictures = find_pictures(&self.dir);
-                    if let Some(g) = &mut self.gfx {
-                        g.renderer.forget_pictures();
-                    }
+                    self.load_pictures();
                     art::retry_all(&self.dir.join("art"));
                     self.scan();
+                    self.find_profile();
                     scan_apps(self.dir.clone(), self.proxy.clone());
                     check_tube(self.proxy.clone());
                 }
@@ -470,14 +543,16 @@ impl App {
                     }
                 }
                 Effect::GuideShown { over_game } => {
-                    let found = platform::running(&self.state.games);
-                    (self.state.running, self.game) = found.map_or((None, None), |(n, f)| (Some(n), Some(f)));
-                    self.state.clock = platform::clock();
+                    self.front = platform::front().filter(|_| over_game);
+                    let found = recall::last_game(&recall::open(), &self.state.games, &self.launches);
+                    self.game = found.as_ref().map(|f| f.0);
+                    self.state.game_in_front = self.game.is_some() && self.game == self.front.map(|f| f.window);
+                    self.state.running = found.map(|f| f.1);
+                    self.state.clock = platform::clock(self.state.settings.clock_24);
                     let _ = self.media.send(media::Ask::Watch(true));
                     if over_game {
                         // Even if Windows keeps the game in front, the controller belongs to the Guide now.
                         self.live.store(true, Ordering::Relaxed);
-                        self.front = platform::front();
                         if let Err(e) = self.open_overlay(el) {
                             eprintln!("guide window: {e}");
                             self.state.guide = None;
@@ -488,7 +563,7 @@ impl App {
                     let _ = self.media.send(media::Ask::Watch(false));
                     let front = self.front.take();
                     if back_to_game && let Some(f) = front {
-                        platform::give_back(f);
+                        platform::resume(f.window);
                     }
                     if let Some(g) = &mut self.gfx {
                         g.overlay = None;
@@ -497,8 +572,8 @@ impl App {
                 }
                 Effect::ShowLauncher => self.show(),
                 Effect::Resume => {
-                    if let Some(f) = self.game {
-                        platform::resume(f);
+                    if let Some(w) = self.game {
+                        platform::resume(w);
                     }
                 }
                 Effect::Media(k) => drop(self.media.send(media::Ask::Press(k))),
@@ -534,16 +609,27 @@ impl App {
                 self.state.settings.background = "picture".into();
                 self.check_save();
             }
-            self.pictures = find_pictures(&self.dir);
-            if let Some(g) = &mut self.gfx {
-                g.renderer.forget_pictures();
+            self.load_pictures();
+            if name == "gamer" {
+                self.state.gamer_done(now);
             }
+        }
+    }
+
+    /// Read the user's own pictures again. The one of their Steam account stands in for a gamer picture.
+    fn load_pictures(&mut self) {
+        self.pictures = find_pictures(&self.dir);
+        let steam = self.state.profile.as_ref().and_then(|p| p.picture.as_ref());
+        if let Some(p) = steam.filter(|_| !self.pictures.contains_key("gamer")) {
+            self.pictures.insert("gamer".into(), p.to_string_lossy().into_owned());
+        }
+        if let Some(g) = &mut self.gfx {
+            g.renderer.forget_pictures();
         }
     }
 
     /// A borderless, see-through window above everything on the game's screen.
     fn open_overlay(&mut self, el: &ActiveEventLoop) -> Result<(), String> {
-        let now = self.now();
         let Some(g) = &mut self.gfx else { return Ok(()) };
         let screen = self
             .front
@@ -576,16 +662,22 @@ impl App {
             return Err("the two windows need different colour formats".into());
         }
         g.overlay = Some(view);
-        // Making the window took a moment: play the opening from its first frame.
-        if let Some(gd) = &mut self.state.guide {
-            gd.opened = now;
-        }
         self.pointer = None;
+        self.restart_guide();
         self.paint(window.id());
         window.set_visible(true);
         window.focus_window();
         platform::take_front(&window);
+        self.restart_guide();
         Ok(())
+    }
+
+    /// Making its window took a moment: play the opening from its first frame.
+    fn restart_guide(&mut self) {
+        let now = self.now();
+        if let Some(g) = &mut self.state.guide {
+            g.opened = now;
+        }
     }
 
     fn key(&mut self, ev: KeyEvent, el: &ActiveEventLoop) {
@@ -873,6 +965,22 @@ impl ApplicationHandler<Msg> for App {
                 self.state.friends_reply(f, now);
                 self.after(el);
             }
+            Msg::Profile(p) => {
+                // A name or picture that came from Steam's website stays until there is a newer one.
+                let old = self.state.profile.take().unwrap_or_default();
+                let new = state::Profile { name: if p.name.is_empty() { old.name.clone() } else { p.name }, picture: p.picture.or(old.picture.clone()) };
+                let same = new == old;
+                self.state.profile = Some(new);
+                if !same {
+                    self.load_pictures();
+                }
+                self.redraw();
+            }
+            Msg::Gamer(r) => {
+                let now = self.now();
+                self.state.gamer_reply(r, now);
+                self.after(el);
+            }
             Msg::Tube(e) => {
                 let now = self.now();
                 self.state.tube_event(e, now);
@@ -1021,7 +1129,7 @@ impl ApplicationHandler<Msg> for App {
         }
         if seen && now >= self.clock_due {
             self.clock_due = now + (60 - library::unix_now() % 60) as f64 + 0.05;
-            let clock = platform::clock();
+            let clock = platform::clock(self.state.settings.clock_24);
             if clock != self.state.clock {
                 self.state.clock = clock;
                 self.redraw();
@@ -1116,6 +1224,9 @@ fn main() {
         }
         Err(_) => {}
     }
+    // What is on this PC is there from the first frame.
+    state.profile = local_profile().map(|p| p.1);
+    find_profile(dir.clone(), proxy.clone(), state.settings.download_artwork);
     state.first_friends(0.0);
     // The program was moved since Windows was told where it is.
     let s = &state.settings;
@@ -1128,13 +1239,15 @@ fn main() {
     if has("--windowed") {
         state.settings.fullscreen = false;
     }
+    recall::start();
+    let sounds = audio::start(state.settings.sound_set, state.settings.sound_volume as f32 / 100.0, dir.join("sounds"));
     let mut app = App {
-        pictures: find_pictures(&dir),
+        pictures: HashMap::new(),
         dir,
         t0: Instant::now(),
         state,
         proxy,
-        sounds: audio::start(),
+        sounds,
         live,
         pacer: Default::default(),
         meter: Default::default(),
@@ -1148,6 +1261,7 @@ fn main() {
         away: background,
         booting: has("--boot"),
         game: None,
+        launches: vec![],
         media,
         startup,
         clock_due: 0.0,
@@ -1157,5 +1271,6 @@ fn main() {
         ctrl: false,
         gfx: None,
     };
+    app.load_pictures();
     el.run_app(&mut app).expect("event loop");
 }

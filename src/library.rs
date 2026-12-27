@@ -1,4 +1,5 @@
 //! The games on this PC: Steam's from its own files, and the user's. No network access.
+use crate::state::Profile;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -123,6 +124,21 @@ pub fn last_user(text: &str) -> Option<u64> {
         first = first.or(id);
     }
     first
+}
+
+/// The name and picture of an account, as Steam keeps them on this PC.
+pub fn steam_profile(steam: &Path, user: u64) -> Profile {
+    let (id, mut here) = (user.to_string(), false);
+    let mut name = String::new();
+    for l in fs::read_to_string(steam.join("config/loginusers.vdf")).unwrap_or_default().lines() {
+        match &tokens(l)[..] {
+            [one] => here = *one == id,
+            [k, v] if here && k.eq_ignore_ascii_case("PersonaName") => name = v.clone(),
+            _ => {}
+        }
+    }
+    let picture = Some(steam.join(format!("config/avatarcache/{id}.png"))).filter(|p| p.is_file());
+    Profile { name, picture }
 }
 
 fn library_roots(steam: &Path) -> Vec<PathBuf> {
@@ -287,6 +303,20 @@ mod tests {
         let all = |r: [u8; 2]| format!("\"users\"\n{{\n{}{}}}", user(76561197960265729, r[0]), user(76561197960265730, r[1]));
         assert_eq!(last_user(&all([0, 1])), Some(76561197960265730));
         assert_eq!(last_user(&all([0, 0])), Some(76561197960265729));
+    }
+
+    #[test]
+    fn reads_the_name_and_picture_of_the_right_account() {
+        let d = std::env::temp_dir().join(format!("rx360-profile-{}", std::process::id()));
+        fs::create_dir_all(d.join("config/avatarcache")).unwrap();
+        let one = |id: u64, name: &str| format!("\t\"{id}\"\n\t{{\n\t\t\"AccountName\"\t\"login{id}\"\n\t\t\"PersonaName\"\t\t\"{name}\"\n\t}}\n");
+        fs::write(d.join("config/loginusers.vdf"), format!("\"users\"\n{{\n{}{}}}\n", one(76561197960265729, "Other"), one(76561197960265730, r#"Zoë \"Z\""#))).unwrap();
+        fs::write(d.join("config/avatarcache/76561197960265730.png"), "").unwrap();
+        let p = steam_profile(&d, 76561197960265730);
+        assert_eq!((p.name.as_str(), p.picture.is_some()), ("Zoë \"Z\"", true));
+        assert_eq!(steam_profile(&d, 76561197960265729).picture, None);
+        assert_eq!(steam_profile(&d, 5), Profile::default());
+        fs::remove_dir_all(d).unwrap();
     }
 
     #[test]

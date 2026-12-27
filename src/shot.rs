@@ -7,7 +7,7 @@ use crate::{
     library::{Game, Info, Source, unix_now},
     render::{Fit, Renderer},
     scene,
-    state::{Action, Layout, Settings, State},
+    state::{Action, Layout, Settings, State, TileStyle},
 };
 use std::{error::Error, sync::Arc, time::Instant};
 
@@ -139,14 +139,16 @@ pub fn run(args: &[String]) -> Res<()> {
         println!("preparing ahead took {:.1} ms", start.elapsed().as_secs_f64() * 1000.0);
         r.cpu_only = true;
         let mut t = 10.0;
-        for round in ["first", "again"] {
+        for round in ["first", "again", "glass"] {
             for (name, script) in [
                 ("tab slide", vec![Action::NextTab; 7]),
                 ("focus move", vec![Action::Left, Action::Up, Action::Right, Action::Down, Action::Left]),
                 ("My Games", vec![Action::Right; 12]),
                 ("guide", vec![Action::Guide, Action::Down, Action::Right, Action::Guide]),
             ] {
-                s = State::new(Layout::built_in(), Settings::default(), 0.0);
+                let tile_style = if round == "glass" { TileStyle::Glass } else { TileStyle::Gradient };
+                s = State::new(Layout::built_in(), Settings { tile_style, ..Default::default() }, 0.0);
+                s.window = Fit::new(w, h).window();
                 s.set_games(demo(500));
                 if name == "focus move" {
                     s.tab = s.layout.tabs.len() - 1;
@@ -206,6 +208,15 @@ pub fn run(args: &[String]) -> Res<()> {
             "pins" => {
                 s.book.pins = s.games.iter().step_by(3).take(5).chain(s.apps.iter().take(1)).map(|g| g.target.clone()).collect();
                 s.refresh();
+                continue;
+            }
+            // Gamer pictures, from the picture folder.
+            "faces" => {
+                use crate::gamer::{Folder, Reply};
+                let pic = |i: usize| format!("{}/cover{}.png", arg(6).unwrap_or("."), i % 8);
+                s.profile = Some(crate::state::Profile { name: "Player One".into(), picture: Some(pic(3).into()) });
+                let one = |(n, name): (usize, &str)| Folder { name: name.into(), pics: (0..9 + n * 5).map(|i| pic(i + n)).collect() };
+                s.gamer_reply(Reply::Folders(["Ember Coast", "Hollow Atlas", "Mine", "Quiet Orbit"].into_iter().enumerate().map(one).collect()), t);
                 continue;
             }
             "running" => {

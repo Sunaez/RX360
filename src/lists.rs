@@ -1,13 +1,12 @@
-//! Screens made of rows: choosing an app, friends, personalising. Also questions and text boxes.
+//! Screens made of rows: choosing an app, friends, settings. Also questions and text boxes.
 use crate::{
     anim::{Ease, Tween},
     audio::Sound,
     library::{Game, Source, Swap},
     osk::Osk,
     shelf::{Screen, Which, keep_in_view},
-    state::{ACCENTS, Action, Effect, Ref, State, THEMES, TileStyle, YOUTUBE},
+    state::{Action, Effect, Ref, State, YOUTUBE},
 };
-use std::path::PathBuf;
 
 /// Rows on screen in a plain list.
 pub const ROWS: usize = 10;
@@ -74,25 +73,6 @@ pub struct Question {
     pub opened: f64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Look {
-    Background,
-    Picture,
-    Dim,
-    Accent,
-    Style,
-    Brands,
-    Clock,
-    Gamertag,
-    GamerPicture,
-    Reset,
-}
-
-pub const LOOKS: [Look; 10] =
-    [Look::Background, Look::Picture, Look::Dim, Look::Accent, Look::Style, Look::Brands, Look::Clock, Look::Gamertag, Look::GamerPicture, Look::Reset];
-
-const STYLES: [(&str, TileStyle); 3] = [("Gradient", TileStyle::Gradient), ("Flat", TileStyle::Flat), ("Glass", TileStyle::Glass)];
-
 pub struct Choice {
     pub label: String,
     pub note: &'static str,
@@ -107,12 +87,6 @@ pub enum Pick {
     App(Ref),
 }
 
-fn step<T: PartialEq>(all: &[T], now: &T, forward: bool) -> usize {
-    let n = all.len();
-    let i = all.iter().position(|x| x == now).unwrap_or(0);
-    if forward { (i + 1) % n } else { (i + n - 1) % n }
-}
-
 /// A target in lower case, for telling whether two are the same program.
 fn same(a: &str, b: &str) -> bool {
     a.eq_ignore_ascii_case(b)
@@ -121,17 +95,13 @@ fn same(a: &str, b: &str) -> bool {
 impl State {
     fn list(&mut self) -> Option<&mut List> {
         match self.screens.last_mut()? {
-            Screen::Chooser(_, l) | Screen::Friends(l) | Screen::Personalise(l) => Some(l),
+            Screen::Chooser(_, l) | Screen::Friends(l) | Screen::Settings(_, l) | Screen::Gamer(_, l) => Some(l),
             _ => None,
         }
     }
 
     pub(crate) fn open_chooser(&mut self, p: Purpose, now: f64) {
         self.push_screen(Screen::Chooser(p, List { sel: 0, scroll: Tween::fixed(0.0), opened: now }), now);
-    }
-
-    pub(crate) fn open_personalise(&mut self, now: f64) {
-        self.push_screen(Screen::Personalise(List { sel: 0, scroll: Tween::fixed(0.0), opened: now }), now);
     }
 
     pub(crate) fn open_friends(&mut self, now: f64) {
@@ -166,18 +136,28 @@ impl State {
         v
     }
 
+    /// How many are side by side, and how many rows of them are on screen.
+    fn list_shape(&self) -> (usize, usize) {
+        match self.screens.last() {
+            Some(Screen::Friends(_)) => FRIENDS,
+            Some(Screen::Gamer(at, _)) => crate::gamer::shape(*at),
+            _ => (1, ROWS),
+        }
+    }
+
     fn list_len(&self) -> usize {
         match self.screens.last() {
             Some(Screen::Chooser(p, _)) => self.choices(p).len(),
             Some(Screen::Friends(_)) => self.friends.online.len(),
-            Some(Screen::Personalise(_)) => LOOKS.len(),
+            Some(Screen::Settings(p, _)) => p.items().len(),
+            Some(Screen::Gamer(at, _)) => self.gamer_cells(*at).len(),
             _ => 0,
         }
     }
 
     pub(crate) fn list_select(&mut self, i: usize, scroll: bool, now: f64) {
         let len = self.list_len();
-        let (cols, rows) = if matches!(self.screens.last(), Some(Screen::Friends(_))) { FRIENDS } else { (1, ROWS) };
+        let (cols, rows) = self.list_shape();
         let Some(l) = self.list().filter(|l| i < len && i != l.sel) else { return };
         l.sel = i;
         if scroll {
@@ -193,26 +173,33 @@ impl State {
         let len = self.list_len();
         let Some(sel) = self.list().map(|l| l.sel) else { return };
         let friends = matches!(self.screens.last(), Some(Screen::Friends(_)));
-        let looks = matches!(self.screens.last(), Some(Screen::Personalise(_)));
-        let cols = if friends { FRIENDS.0 } else { 1 };
+        let item = if let Some(Screen::Settings(p, _)) = self.screens.last() { p.items().get(sel).copied() } else { None };
+        let gamer = matches!(self.screens.last(), Some(Screen::Gamer(..)));
+        let (cols, rows) = self.list_shape();
+        let far = if cols > 1 { cols * rows } else { 5 };
         let last = len.saturating_sub(1);
         match a {
             Action::Up if sel >= cols => self.list_select(sel - cols, true, now),
             // From above a short last row, go to its end.
             Action::Down if sel / cols < last / cols => self.list_select((sel + cols).min(last), true, now),
-            Action::Left if friends => self.list_select(sel.saturating_sub(1), true, now),
-            Action::Right if friends => self.list_select(sel + 1, true, now),
-            Action::Left | Action::Right if looks => self.change_look(LOOKS[sel], a == Action::Right, now),
-            Action::PrevTab => self.list_select(sel.saturating_sub(cols * 5), true, now),
-            Action::NextTab => self.list_select((sel + cols * 5).min(last), true, now),
+            Action::Left if cols > 1 => self.list_select(sel.saturating_sub(1), true, now),
+            Action::Right if cols > 1 => self.list_select(sel + 1, true, now),
+            Action::Left | Action::Right if item.is_some_and(|i| self.show_item(i).steps) => self.change_item(item.unwrap(), a == Action::Right, now),
+            Action::PrevTab => self.list_select(sel.saturating_sub(far), true, now),
+            Action::NextTab => self.list_select((sel + far).min(last), true, now),
             Action::JumpBack => self.list_select(0, true, now),
             Action::JumpNext => self.list_select(last, true, now),
             Action::Back => {
                 self.play(Sound::Back);
-                self.pop_screen(now);
+                if !self.leave_folder(now) {
+                    self.pop_screen(now);
+                }
             }
-            Action::Activate if looks => self.use_look(LOOKS[sel], now),
-            Action::Activate if !friends => self.choose(sel, now),
+            Action::Activate if gamer => self.use_cell(sel, now),
+            Action::Activate if !friends => match item {
+                Some(i) => self.use_item(i, now),
+                None => self.choose(sel, now),
+            },
             _ if friends => self.friends_input(a, sel, now),
             _ => {}
         }
@@ -373,102 +360,6 @@ impl State {
             }
         }
     }
-
-    /// Every background to choose from: its key in the settings, and its name.
-    fn backgrounds() -> Vec<(String, &'static str)> {
-        let own = [("picture".to_string(), "My picture"), ("game".to_string(), "Last game played")];
-        THEMES.iter().map(|t| (t.0.to_lowercase(), t.0)).chain(own).collect()
-    }
-
-    pub fn look(&self, l: Look) -> (&'static str, String) {
-        let s = &self.settings;
-        let on = |b: bool| if b { "On" } else { "Off" }.to_string();
-        match l {
-            Look::Background => {
-                let name = Self::backgrounds().into_iter().find(|b| b.0 == s.background).map_or(THEMES[0].0, |b| b.1);
-                ("Background", name.into())
-            }
-            Look::Picture => ("Choose my picture", String::new()),
-            Look::Dim => ("Darken pictures", format!("{}%", s.background_dim)),
-            Look::Accent => ("Tile colour", self.accent_index().map_or("Custom", |i| ACCENTS[i].0).into()),
-            Look::Style => ("Tile style", STYLES.iter().find(|x| x.1 == s.tile_style).unwrap().0.into()),
-            Look::Brands => ("Apps in their own colours", on(s.brand_colours)),
-            Look::Clock => ("Clock", on(s.show_clock)),
-            Look::Gamertag => ("Gamertag", self.gamertag()),
-            Look::GamerPicture => ("Choose gamer picture", String::new()),
-            Look::Reset => ("Back to the original look", String::new()),
-        }
-    }
-
-    fn change_look(&mut self, l: Look, forward: bool, _now: f64) {
-        let s = &mut self.settings;
-        match l {
-            Look::Background => {
-                let all = Self::backgrounds();
-                let keys: Vec<&String> = all.iter().map(|b| &b.0).collect();
-                s.background = keys[step(&keys, &&s.background, forward)].clone();
-            }
-            Look::Dim => {
-                let all = [0, 20, 40, 60, 80];
-                s.background_dim = all[step(&all, &s.background_dim, forward)];
-            }
-            Look::Accent => {
-                let all = ACCENTS.map(|a| a.1);
-                s.accent = all[step(&all, &s.accent, forward)];
-            }
-            Look::Style => {
-                let all = STYLES.map(|x| x.1);
-                s.tile_style = all[step(&all, &s.tile_style, forward)];
-            }
-            Look::Brands => s.brand_colours = !s.brand_colours,
-            Look::Clock => s.show_clock = !s.show_clock,
-            Look::Picture | Look::Gamertag | Look::GamerPicture | Look::Reset => return,
-        }
-        self.play(Sound::Focus);
-        self.fx.push(Effect::SaveSettings);
-    }
-
-    fn use_look(&mut self, l: Look, now: f64) {
-        match l {
-            Look::Picture => {
-                self.play(Sound::Select);
-                self.fx.push(Effect::Choose(File::Background));
-            }
-            Look::GamerPicture => {
-                self.play(Sound::Select);
-                self.fx.push(Effect::Choose(File::GamerPicture));
-            }
-            Look::Gamertag => {
-                self.play(Sound::Select);
-                let g = self.gamertag();
-                self.open_entry(EntryFor::Gamertag, g, now);
-            }
-            Look::Reset => {
-                self.play(Sound::Select);
-                let d = crate::state::Settings::default();
-                let s = &mut self.settings;
-                (s.background, s.background_dim, s.accent) = (THEMES[0].0.to_lowercase(), d.background_dim, d.accent);
-                (s.tile_style, s.brand_colours, s.show_clock) = (d.tile_style, d.brand_colours, d.show_clock);
-                self.say("The original look is back", now);
-                self.fx.push(Effect::SaveSettings);
-            }
-            _ => self.change_look(l, true, now),
-        }
-    }
-
-    /// The file behind the dashboard, if it is a picture, and otherwise the colours.
-    pub fn backdrop(&self, own: Option<String>) -> Result<String, [[u8; 3]; 3]> {
-        let s = &self.settings.background;
-        let picture = match s.as_str() {
-            "" | "picture" => own,
-            "game" => self.recent_of(false, 0).and_then(|r| {
-                let g = self.item(r);
-                g.hero.as_ref().or(g.wide.as_ref()).map(|p: &PathBuf| p.to_string_lossy().into_owned())
-            }),
-            _ => None,
-        };
-        picture.ok_or_else(|| THEMES.iter().find(|t| t.0.eq_ignore_ascii_case(s)).unwrap_or(&THEMES[0]).1)
-    }
 }
 
 #[cfg(test)]
@@ -560,33 +451,5 @@ mod tests {
         s.input(Action::Activate, 7.0);
         assert!(s.games.len() == 1 && s.take_effects().contains(&Effect::RemoveOwn { app: false, target: "doom.exe".into() }));
         assert!(matches!(s.screens.last(), Some(Screen::Shelf(_))));
-    }
-
-    #[test]
-    fn the_look_changes_at_once_and_can_be_reset() {
-        let mut s = state();
-        go(&mut s, "settings.personalise", 1.0);
-        s.input(Action::Activate, 1.0);
-        assert_eq!(s.backdrop(None), Err(THEMES[0].1));
-        assert_eq!(s.backdrop(Some("mine.png".into())), Ok("mine.png".into()), "a picture from before 0.5 still shows");
-        s.input(Action::Right, 2.0);
-        assert_eq!(s.backdrop(Some("mine.png".into())), Err(THEMES[1].1));
-        s.input(Action::Left, 3.0);
-        s.input(Action::Left, 3.0);
-        assert_eq!(s.look(Look::Background).1, "Last game played");
-        let mut g = games(2);
-        g[1].wide = Some("wide.jpg".into());
-        s.set_games(g);
-        assert_eq!(s.backdrop(None), Ok("wide.jpg".into()));
-        for l in [Look::Accent, Look::Style, Look::Brands, Look::Clock, Look::Dim] {
-            let before = s.look(l).1;
-            s.change_look(l, true, 4.0);
-            assert_ne!(s.look(l).1, before);
-        }
-        s.input(Action::JumpNext, 5.0);
-        s.input(Action::Activate, 5.0);
-        let d = crate::state::Settings::default();
-        assert_eq!((s.settings.accent, s.settings.tile_style, s.settings.show_clock, s.settings.brand_colours), (d.accent, d.tile_style, true, true));
-        assert_eq!(s.backdrop(None), Err(THEMES[0].1));
     }
 }

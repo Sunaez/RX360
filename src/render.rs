@@ -15,7 +15,7 @@ use std::collections::HashMap;
 const BUDGET: usize = 96 << 20;
 
 #[repr(C)]
-#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+#[derive(Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 struct Instance {
     rect: [f32; 4],
     clip: [f32; 4],
@@ -32,6 +32,25 @@ enum Picture {
 
 #[derive(PartialEq, Eq, Hash)]
 struct TextKey(String, u32, u16, u32, usize);
+
+/// What a run of quads is drawn with.
+#[derive(PartialEq)]
+enum Paint {
+    Plain(Option<Key>),
+    Glass,
+}
+
+/// Copies of what lies behind the glass. They are only drawn again when that changes, so glass
+/// costs little more than any other tile.
+struct Behind {
+    size: (u32, u32),
+    /// Half size, a quarter while being blurred, and a quarter blurred both ways.
+    sharp: (wgpu::TextureView, wgpu::BindGroup),
+    half_way: (wgpu::TextureView, wgpu::BindGroup),
+    soft: (wgpu::TextureView, wgpu::BindGroup),
+    shows: Vec<Instance>,
+    pictures: Vec<Option<Key>>,
+}
 
 /// Where the 1280x720 design space sits inside the window.
 #[derive(Clone, Copy)]
@@ -60,6 +79,11 @@ pub struct Renderer {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
     pipeline: wgpu::RenderPipeline,
+    glass: wgpu::RenderPipeline,
+    across: wgpu::RenderPipeline,
+    down: wgpu::RenderPipeline,
+    format: wgpu::TextureFormat,
+    behind: Option<Behind>,
     view_buf: wgpu::Buffer,
     view_bind: wgpu::BindGroup,
     tex_layout: wgpu::BindGroupLayout,
@@ -121,7 +145,7 @@ impl Renderer {
             entries: &[
                 wgpu::BindGroupLayoutEntry {
                     binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
                     count: None,
                 },
@@ -146,41 +170,44 @@ impl Renderer {
                 count: None,
             }],
         });
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: None,
-            bind_group_layouts: &[Some(&view_layout), Some(&tex_layout)],
-            immediate_size: 0,
-        });
         let attrs = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4];
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("quads"),
-            layout: Some(&layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs"),
-                compilation_options: Default::default(),
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: size_of::<Instance>() as u64,
-                    step_mode: wgpu::VertexStepMode::Instance,
-                    attributes: &attrs,
-                })],
-            },
-            primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleStrip, ..Default::default() },
-            depth_stencil: None,
-            multisample: Default::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format,
-                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+        // Quads one by one, or a single triangle over the whole target.
+        let pipeline = |vs: &str, fs: &str, groups: &[Option<&wgpu::BindGroupLayout>]| {
+            let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: groups, immediate_size: 0 });
+            let quads = [Some(wgpu::VertexBufferLayout {
+                array_stride: size_of::<Instance>() as u64,
+                step_mode: wgpu::VertexStepMode::Instance,
+                attributes: &attrs,
+            })];
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(fs),
+                layout: Some(&layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some(vs),
+                    compilation_options: Default::default(),
+                    buffers: if vs == "vs" { &quads } else { &[] },
+                },
+                primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleStrip, ..Default::default() },
+                depth_stencil: None,
+                multisample: Default::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some(fs),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let (one, two) = ([Some(&view_layout), Some(&tex_layout)], [Some(&view_layout), Some(&tex_layout), Some(&tex_layout)]);
+        let (quads, glass) = (pipeline("vs", "fs", &one), pipeline("vs", "fs_glass", &two));
+        let (across, down) = (pipeline("vs_all", "fs_across", &one), pipeline("vs_all", "fs_down", &one));
         let view_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
             size: 16,
@@ -214,7 +241,12 @@ impl Renderer {
         let text = (0..3).map(|_| TextRenderer::new(&mut atlas, &device, Default::default(), None)).collect();
         Self {
             instances: instance_buffer(&device, 256),
-            pipeline,
+            pipeline: quads,
+            glass,
+            across,
+            down,
+            format,
+            behind: None,
             view_buf,
             view_bind,
             tex_layout,
@@ -396,9 +428,10 @@ impl Renderer {
 
         // Quads, grouped into runs that share a picture.
         let mut inst: Vec<Instance> = vec![];
-        let mut runs: [Vec<(Option<Key>, std::ops::Range<u32>)>; 3] = Default::default();
-        for (layer, runs) in layers.iter().zip(&mut runs) {
-            for q in &layer.quads {
+        let mut runs: [Vec<(Paint, std::ops::Range<u32>)>; 3] = Default::default();
+        let (mut glass, mut backdrop) = (false, 0);
+        for (li, (layer, runs)) in layers.iter().zip(&mut runs).enumerate() {
+            for (qi, q) in layer.quads.iter().enumerate() {
                 let key = Self::key(q, fit.scale);
                 if let Some(k) = &key {
                     if k.path.starts_with("side:") && !self.pictures.contains_key(k) {
@@ -421,15 +454,27 @@ impl Renderer {
                     clip: fit.rect(q.clip),
                     c0: q.from,
                     c1: q.to,
-                    params: [q.dir[0], q.dir[1], (q.radius * fit.scale) as f32, match q.kind {
+                    params: [if q.kind == Kind::Light { q.dir[0] * fit.scale as f32 } else { q.dir[0] }, q.dir[1], (q.radius * fit.scale) as f32, match q.kind {
                         Kind::Fill => 0.0,
                         Kind::Image => 1.0,
                         Kind::Shadow => 2.0,
+                        Kind::Glass => 3.0,
+                        Kind::Rim => 4.0,
+                        Kind::Light => 5.0,
                     }],
                 });
+                let paint = if matches!(q.kind, Kind::Glass | Kind::Rim) { Paint::Glass } else { Paint::Plain(key) };
+                if paint == Paint::Glass {
+                    glass = true;
+                    // The size of a design unit there, which a zoomed group changes as well.
+                    inst[n as usize].params[0] *= fit.scale as f32;
+                }
+                if li == 0 && qi < layer.backdrop {
+                    backdrop = n + 1;
+                }
                 match runs.last_mut() {
-                    Some((k, r)) if *k == key => r.end = n + 1,
-                    _ => runs.push((key, n..n + 1)),
+                    Some((p, r)) if *p == paint => r.end = n + 1,
+                    _ => runs.push((paint, n..n + 1)),
                 }
             }
         }
@@ -452,6 +497,9 @@ impl Renderer {
         self.place_text(layers, fit, 0.0);
 
         let mut enc = self.device.create_command_encoder(&Default::default());
+        if glass {
+            self.copy_behind(&mut enc, &inst[..backdrop as usize], &runs[0], w, h);
+        }
         {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: None,
@@ -470,15 +518,21 @@ impl Renderer {
                 pass.set_scissor_rect(0, 0, 4, 4);
             }
             for (runs, text) in runs.iter().zip(&self.text) {
-                pass.set_pipeline(&self.pipeline);
                 pass.set_bind_group(0, &self.view_bind, &[]);
                 pass.set_vertex_buffer(0, self.instances.slice(..));
-                for (k, r) in runs {
-                    let bind = match k.as_ref().map(|k| &self.pictures[k]) {
-                        Some(Picture::Ready { bind, .. }) => bind,
-                        _ => &self.white,
-                    };
-                    pass.set_bind_group(1, bind, &[]);
+                for (p, r) in runs {
+                    match (p, &self.behind) {
+                        (Paint::Glass, Some(b)) => {
+                            pass.set_pipeline(&self.glass);
+                            pass.set_bind_group(1, &b.sharp.1, &[]);
+                            pass.set_bind_group(2, &b.soft.1, &[]);
+                        }
+                        (Paint::Glass, None) => continue,
+                        (Paint::Plain(k), _) => {
+                            pass.set_pipeline(&self.pipeline);
+                            pass.set_bind_group(1, self.bind(k), &[]);
+                        }
+                    }
                     pass.draw(0..4, r.clone());
                 }
                 if let Err(e) = text.render(&self.atlas, &self.viewport, &mut pass) {
@@ -488,6 +542,79 @@ impl Renderer {
         }
         self.queue.submit([enc.finish()]);
         self.trim();
+    }
+
+    fn bind(&self, k: &Option<Key>) -> &wgpu::BindGroup {
+        match k.as_ref().map(|k| &self.pictures[k]) {
+            Some(Picture::Ready { bind, .. }) => bind,
+            _ => &self.white,
+        }
+    }
+
+    /// Draw the first few quads once more, smaller and blurred, for the glass to look through.
+    fn copy_behind(&mut self, enc: &mut wgpu::CommandEncoder, shows: &[Instance], runs: &[(Paint, std::ops::Range<u32>)], w: u32, h: u32) {
+        let runs = || runs.iter().take_while(|(_, r)| r.start < shows.len() as u32);
+        let pictures = || runs().filter_map(|(p, _)| if let Paint::Plain(k) = p { Some(k) } else { None });
+        if self.behind.as_ref().is_some_and(|b| b.size == (w, h) && b.shows == shows && b.pictures.iter().eq(pictures())) {
+            return;
+        }
+        let mut b = match self.behind.take().filter(|b| b.size == (w, h)) {
+            Some(b) => b,
+            None => {
+                let make = |by: u32| {
+                    let t = self.device.create_texture(&wgpu::TextureDescriptor {
+                        label: Some("behind"),
+                        size: wgpu::Extent3d { width: (w / by).max(1), height: (h / by).max(1), depth_or_array_layers: 1 },
+                        mip_level_count: 1,
+                        sample_count: 1,
+                        dimension: wgpu::TextureDimension::D2,
+                        format: self.format,
+                        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                        view_formats: &[],
+                    });
+                    let v = t.create_view(&Default::default());
+                    let entries = [wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&v) }];
+                    let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &self.tex_layout, entries: &entries });
+                    (v, bind)
+                };
+                Behind { size: (w, h), sharp: make(2), half_way: make(4), soft: make(4), shows: vec![], pictures: vec![] }
+            }
+        };
+        (b.shows, b.pictures) = (shows.to_vec(), pictures().cloned().collect());
+        let begin = |enc: &mut wgpu::CommandEncoder, view: &wgpu::TextureView| {
+            enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("behind"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            })
+            .forget_lifetime()
+        };
+        let mut pass = begin(enc, &b.sharp.0);
+        pass.set_bind_group(0, &self.view_bind, &[]);
+        pass.set_vertex_buffer(0, self.instances.slice(..));
+        pass.set_pipeline(&self.pipeline);
+        for (p, r) in runs() {
+            let Paint::Plain(k) = p else { continue };
+            pass.set_bind_group(1, self.bind(k), &[]);
+            pass.draw(0..4, r.start..r.end.min(shows.len() as u32));
+        }
+        drop(pass);
+        for (from, to, how) in [(&b.sharp, &b.half_way, &self.across), (&b.half_way, &b.soft, &self.down)] {
+            let mut pass = begin(enc, &to.0);
+            pass.set_pipeline(how);
+            pass.set_bind_group(0, &self.view_bind, &[]);
+            pass.set_bind_group(1, &from.1, &[]);
+            pass.draw(0..3, 0..1);
+        }
+        self.behind = Some(b);
     }
 
     fn trim(&mut self) {

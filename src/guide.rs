@@ -3,8 +3,9 @@ use crate::{
     anim::{Ease, Tween},
     audio::Sound,
     friends::Stage,
+    settings::{Item, Page},
     shelf::keep_in_view,
-    state::{ACCENTS, Action, Effect, Ref, State, TileAction},
+    state::{Action, Effect, Ref, State, TileAction},
 };
 use std::path::PathBuf;
 
@@ -13,8 +14,7 @@ pub const HOME: usize = 2;
 pub const MUSIC: usize = 3;
 /// Rows that fit in the Guide.
 pub const ROWS: usize = 7;
-/// Until the side pages have faded in.
-pub const OPENING: f64 = 0.575;
+pub const OPENING: f64 = 0.220;
 const CLOSING: f64 = 0.190;
 /// One press can arrive twice, from the controller and from the system. Count it once.
 const DEBOUNCE: f64 = 0.350;
@@ -81,6 +81,9 @@ pub enum Cmd {
     Friends,
     Friend(usize),
     Nothing,
+    /// The settings section of the dashboard.
+    Settings,
+    SoundSet,
     /// Something the dashboard's tiles can do too.
     Tile(TileAction),
 }
@@ -197,20 +200,18 @@ impl State {
             // The player is drawn instead.
             MUSIC => vec![],
             _ => {
-                let accent = self.accent_index().map_or("Custom", |i| ACCENTS[i].0);
-                let mut v = vec![];
+                let sounds = self.settings.sound_set.name();
+                let mut v = vec![
+                    tile("Personalise", "brush", TileAction::Personalise),
+                    tile("Profile", "person", TileAction::Settings(Page::Profile)),
+                    set("Sounds", "sound", TileAction::Sounds),
+                    row("Sound Style", sounds.into(), "note", Cmd::SoundSet),
+                ];
                 // Changing this would pull the launcher in front of the game.
                 if !over_game {
                     v.push(set("Full Screen", "screen", TileAction::Fullscreen));
                 }
-                v.extend([
-                    tile("Personalise", "brush", TileAction::Personalise),
-                    row("Tile Colour", accent.into(), "grid", Cmd::Tile(TileAction::Accent)),
-                    set("Sounds", "sound", TileAction::Sounds),
-                    set("Start With Windows", "clock", TileAction::Startup),
-                    set("Launch On Boot", "play", TileAction::Boot),
-                    tile("Turn Off Launcher", "power", TileAction::Exit),
-                ]);
+                v.extend([row("All Settings", String::new(), "gear", Cmd::Settings), tile("Turn Off Launcher", "power", TileAction::Exit)]);
                 v
             }
         }
@@ -384,17 +385,19 @@ impl State {
                 self.close_guide(false, now);
                 self.launch(r, now);
             }
-            Cmd::Home => {
+            Cmd::SoundSet => self.change_item(Item::SoundSet, true, now),
+            Cmd::Home | Cmd::Settings => {
                 self.close_guide(false, now);
                 self.fx.push(Effect::ShowLauncher);
                 self.leave_screens(now);
-                if let Some(i) = self.layout.tabs.iter().position(|t| t.key == "home") {
+                let key = if cmd == Cmd::Home { "home" } else { "settings" };
+                if let Some(i) = self.layout.tabs.iter().position(|t| t.key == key) {
                     self.go_tab(i, now);
                 }
             }
             Cmd::Tile(a) => {
                 use TileAction as T;
-                if matches!(a, T::MyGames | T::MyApps | T::MyPins | T::Friends | T::Personalise) {
+                if matches!(a, T::MyGames | T::MyApps | T::MyPins | T::Friends | T::Personalise | T::Settings(_)) {
                     self.leave_screens(now);
                     self.fx.push(Effect::ShowLauncher);
                 }

@@ -3,7 +3,7 @@
 use crate::{
     anim::Ease,
     brands::brand,
-    guide::{Control, MUSIC, PAGES, ROWS as GUIDE_ROWS},
+    guide::{Control, MUSIC, OPENING, PAGES, ROWS as GUIDE_ROWS},
     library::Game,
     osk::Osk,
     pad::Battery,
@@ -25,6 +25,12 @@ pub enum Kind {
     Fill,
     Image,
     Shadow,
+    /// A piece of glass that bends and blurs whatever is behind it.
+    Glass,
+    /// Only the light on its rim.
+    Rim,
+    /// Like a fill, with an edge that is soft for as far as the first number of `dir`.
+    Light,
 }
 
 /// `path` is a file, `icon:name` or `logo:name` for a built-in one, or `side:size:text` for text turned to read downwards. The size is in design units.
@@ -75,6 +81,8 @@ pub struct Text {
 pub struct Layer {
     pub quads: Vec<Quad>,
     pub texts: Vec<Text>,
+    /// How many of the first quads make up the background that glass shows.
+    pub backdrop: usize,
     /// Pictures about to scroll into view.
     pub soon: Vec<ImageRef>,
 }
@@ -118,9 +126,24 @@ impl Layer {
     pub(crate) fn round(&mut self, g: &Group, r: [f64; 4], c: Rgba, radius: f64) {
         self.push(g, r, c, c, [0.0, 1.0], radius, Kind::Fill, None);
     }
+    /// Glass tinted with a pair of colours, their opacity being how strong the tint is.
+    pub(crate) fn glass(&mut self, g: &Group, rect: [f64; 4], a: Rgba, b: Rgba, radius: f64, lit: f64) {
+        self.push_glass(g, rect, a, [b[0], b[1], b[2], lit as f32], radius, Kind::Glass);
+    }
+    pub(crate) fn rim(&mut self, g: &Group, rect: [f64; 4], radius: f64, lit: f64) {
+        self.push_glass(g, rect, [0.0; 4], [0.0, 0.0, 0.0, lit as f32], radius, Kind::Rim);
+    }
+    fn push_glass(&mut self, g: &Group, rect: [f64; 4], from: Rgba, to: Rgba, radius: f64, kind: Kind) {
+        self.quads.push(Quad { rect: g.rect(rect), clip: g.clip, from, to, dir: [g.s as f32, g.a as f32], radius: radius * g.s, kind, image: None });
+    }
     pub(crate) fn tinted(&mut self, g: &Group, r: [f64; 4], path: String, c: Rgba) {
         let image = ImageRef { path, w: r[2].round() as u32, h: r[3].round() as u32 };
         self.push(g, r, c, c, [0.0, 1.0], 0.0, Kind::Image, Some(image));
+    }
+    /// A picture with rounded corners.
+    pub(crate) fn photo(&mut self, g: &Group, r: [f64; 4], path: String, radius: f64) {
+        self.image(g, r, path);
+        self.quads.last_mut().unwrap().radius = radius * g.s;
     }
     pub(crate) fn image(&mut self, g: &Group, r: [f64; 4], path: String) {
         self.tinted(g, r, path, WHITE);
@@ -180,7 +203,42 @@ pub(crate) fn styled(s: &State, (a, b): (Rgba, Rgba)) -> (Rgba, Rgba) {
             let m = std::array::from_fn(|i| (a[i] + b[i]) / 2.0);
             (m, m)
         }
-        TileStyle::Glass => ([a[0], a[1], a[2], 0.62], [b[0], b[1], b[2], 0.44]),
+        TileStyle::Glass => ([a[0], a[1], a[2], 0.44], [b[0], b[1], b[2], 0.34]),
+    }
+}
+
+/// The user's picture, or a person on the tile colour.
+pub(crate) fn gamer(l: &mut Layer, s: &State, g: &Group, r: [f64; 4], picture: Option<String>) {
+    l.grad(g, r, rgb(s.settings.accent, 28), rgb(s.settings.accent, -16), [1.0, 1.0]);
+    let [x, y, k, _] = r;
+    match picture {
+        Some(p) => l.image(g, r, p),
+        None => l.image(g, [x + k * 0.16, y + k * 0.16, k * 0.68, k * 0.68], "icon:person".into()),
+    }
+}
+
+pub(crate) fn glassy(s: &State) -> bool {
+    s.settings.tile_style == TileStyle::Glass
+}
+
+/// Pieces of glass stand a little apart, so that each has a rim of its own.
+const APART: f64 = 3.0;
+const ROUND: f64 = 20.0;
+
+/// A tile without anything on it.
+fn slab(l: &mut Layer, s: &State, g: &Group, r: [f64; 4], colours: (Rgba, Rgba), focus: f64) {
+    let (a, b) = styled(s, colours);
+    if glassy(s) { l.glass(g, r, a, b, ROUND, focus) } else { l.grad(g, r, a, b, [1.0, 1.0]) }
+}
+
+/// The background of a button or a row in a list, in the tile style the user chose.
+pub(crate) fn panel(l: &mut Layer, s: &State, g: &Group, r: [f64; 4], on: bool, dark: f32) {
+    let c = rgb(s.settings.accent, 0);
+    if glassy(s) {
+        let c = if on { [c[0], c[1], c[2], 0.62] } else { [0.0, 0.0, 0.0, dark * 0.62] };
+        l.glass(g, r, c, c, (r[3] / 2.0).min(14.0), if on { 1.0 } else { 0.0 });
+    } else {
+        l.fill(g, r, if on { c } else { [0.0, 0.0, 0.0, dark] });
     }
 }
 
@@ -208,18 +266,21 @@ pub(crate) fn tile(l: &mut Layer, s: &State, pics: Pictures, t: &Tile, g: &Group
     if !s.shown(t) {
         return;
     }
-    let r = t.rect;
+    let glass = glassy(s);
+    let [x, y, w, h] = t.rect;
+    let r = if glass { [x + APART, y + APART, w - 2.0 * APART, h - 2.0 * APART] } else { t.rect };
     let [x, y, w, h] = r;
     let z = 1.0 + 0.07 * focus;
     let g = &g.zoomed(z, x + w / 2.0, y + h / 2.0);
-    if focus > 0.0 {
+    if glass {
+        l.shadow(g, [x + 1.0, y + 5.0, w - 2.0, h], 14.0, 0.20 + 0.22 * focus as f32);
+    } else if focus > 0.0 {
         l.shadow(g, [x + 6.0, y + 6.0, w, h], 18.0, 0.42 * focus as f32);
     }
     let accent = || (rgb(s.settings.accent, 28), rgb(s.settings.accent, -16));
     if let TileAction::Friend(n) = t.action {
         let f = &s.friends.online[n];
-        let (a, b) = styled(s, accent());
-        l.grad(g, r, a, b, [1.0, 1.0]);
+        slab(l, s, g, r, accent(), focus);
         let k = h - 24.0;
         l.fill(g, [x + 12.0, y + 12.0, k, k], [0.0, 0.0, 0.0, 0.25]);
         l.image(g, [x + 12.0, y + 12.0, k, k], f.avatar.as_ref().map_or("icon:person".into(), |p| file(p)));
@@ -253,14 +314,22 @@ pub(crate) fn tile(l: &mut Layer, s: &State, pics: Pictures, t: &Tile, g: &Group
         (_, None, None) if recent => (grey(0.36, 1.0), grey(0.24, 1.0)),
         _ => t.logo.as_deref().and_then(brand).map_or_else(accent, |b| brand_colours(s, b.colour)),
     };
-    let (a, b) = styled(s, colours);
-    l.grad(g, r, a, b, [1.0, 1.0]);
+    slab(l, s, g, r, colours, focus);
     let label = match (swap, item) {
         (Some(w), i) => i.map_or(w.label.as_str(), |i| i.1.title.as_str()),
         (None, Some((_, i))) if recent && t.label.is_empty() => i.title.as_str(),
         _ => &t.label,
     };
     if let Some(p) = picture.filter(|_| job.is_none()) {
+        if glass {
+            l.photo(g, r, p, ROUND);
+            if !label.is_empty() {
+                l.round(g, [x + 7.0, y + h - 37.0, w - 14.0, 30.0], [0.0, 0.0, 0.0, 0.58], 15.0);
+                l.rim(g, [x + 7.0, y + h - 37.0, w - 14.0, 30.0], 15.0, 0.0);
+                l.text(g, label, 17.0, 400, WHITE, x + 21.0, y + h - 34.0, Align::Left, w - 42.0, 1);
+            }
+            return l.rim(g, r, ROUND, focus);
+        }
         l.image(g, r, p);
         if !label.is_empty() {
             l.fill(g, [x, y + h - 30.0, w, 30.0], [0.0, 0.0, 0.0, 0.79]);
@@ -465,7 +534,10 @@ pub fn build(s: &State, pics: Pictures, now: f64) -> [Layer; 3] {
     if let Ok(p) = behind {
         base.image(&full, s.window, p);
         base.fill(&full, s.window, [0.0, 0.0, 0.0, s.settings.background_dim as f32 / 100.0]);
+    } else if glassy(s) {
+        lights(base, s, &full, b);
     }
+    base.backdrop = base.quads.len();
 
     let e = s.entrance.at(now);
     let open = s.screens_anim.at(now);
@@ -487,11 +559,7 @@ pub fn build(s: &State, pics: Pictures, now: f64) -> [Layer; 3] {
             base.text(g, &t.title, 27.0, 300, grey(1.0, alpha), x - 40.0, 110.0, Align::Centre, w + 80.0, 1);
         }
         base.text(g, &s.gamertag(), 19.0, 400, grey(1.0, 0.94), 784.0, 48.0, Align::Right, 360.0, 1);
-        base.grad(g, [1153.0, 46.0, 31.0, 31.0], rgb(s.settings.accent, 28), rgb(s.settings.accent, -16), [1.0, 1.0]);
-        match pics("gamer") {
-            Some(p) => base.image(g, [1153.0, 46.0, 31.0, 31.0], p),
-            None => base.image(g, [1158.0, 51.0, 21.0, 21.0], "icon:person".into()),
-        }
+        gamer(base, s, g, [1153.0, 46.0, 31.0, 31.0], pics("gamer"));
         if s.settings.show_clock {
             base.text(g, &s.clock, 19.0, 400, grey(1.0, 0.8), 224.0, 48.0, Align::Left, 200.0, 1);
         }
@@ -561,6 +629,24 @@ pub fn build(s: &State, pics: Pictures, now: f64) -> [Layer; 3] {
         over.text(&full, m, 14.0, 400, WHITE, 16.0, 11.0, Align::Left, 604.0, 1);
     }
     out
+}
+
+/// Large soft lights over a plain background. Glass needs something to bend.
+fn lights(l: &mut Layer, s: &State, g: &Group, c: Rgba) {
+    let towards = |to: Rgba, k: f32, a: f32| [c[0] + (to[0] - c[0]) * k, c[1] + (to[1] - c[1]) * k, c[2] + (to[2] - c[2]) * k, a];
+    let accent = rgb(s.settings.accent, 40);
+    // Middle, radius, how soft the edge is, and the colour.
+    for (x, y, r, soft, c) in [
+        (190.0, 600.0, 330.0, 150.0, towards(accent, 0.85, 0.55)),
+        (1150.0, 150.0, 300.0, 170.0, towards(accent, 0.55, 0.45)),
+        (700.0, 330.0, 250.0, 60.0, towards(WHITE, 0.55, 0.16)),
+        (430.0, 210.0, 130.0, 14.0, towards(WHITE, 0.8, 0.13)),
+        (905.0, 520.0, 170.0, 18.0, towards(WHITE, 0.8, 0.13)),
+        (1010.0, 300.0, 70.0, 8.0, towards(WHITE, 0.9, 0.14)),
+        (300.0, 440.0, 58.0, 7.0, towards(WHITE, 0.9, 0.12)),
+    ] {
+        l.push(g, [x - r, y - r, 2.0 * r, 2.0 * r], c, c, [soft as f32, 1.0], r, Kind::Light, None);
+    }
 }
 
 /// The Guide alone, for its own see-through window over a game.
@@ -712,22 +798,19 @@ pub(crate) fn hex(c: u32) -> Rgba {
     rgb([(c >> 16) as u8, (c >> 8) as u8, c as u8], 0)
 }
 
-fn guide(l: &mut Layer, s: &State, gamer: Option<String>, now: f64) {
+fn guide(l: &mut Layer, s: &State, picture: Option<String>, now: f64) {
     let Some(gd) = &s.guide else { return };
     let t = now - gd.opened;
     let gone = gd.closing.map_or(0.0, |c| now - c);
-    let full = Group { x: 0.0, y: 0.0, s: 1.0, a: Ease::CubicOut.at(t / 0.070) * (1.0 - Ease::SineIn.at(gone / 0.165)), clip: HUGE };
+    // Everything is there from the first frame and opens out from the middle as one piece.
+    let full = Group { x: 0.0, y: 0.0, s: 1.0, a: Ease::CubicOut.at(t / 0.110) * (1.0 - Ease::SineIn.at(gone / 0.165)), clip: HUGE };
     l.fill(&full, HUGE, [0.0, 0.0, 0.0, 0.90]);
-    let g = &full.zoomed(0.84 + 0.16 * Ease::CubicOut.at(t / 0.210), 640.0, 360.0).moved(0.0, -10.0 * Ease::CubicIn.at(gone / 0.190));
+    let g = &full.zoomed(0.72 + 0.28 * Ease::CubicOut.at(t / OPENING), 640.0, 360.0).moved(0.0, -10.0 * Ease::CubicIn.at(gone / 0.190));
 
     let light = hex(0xE8EAEB);
     l.text(g, "Guide", 23.0, 300, light, 305.0, 163.0, Align::Left, 70.0, 1);
     l.text(g, if gd.friends { "Friends" } else { s.guide_title(gd.page) }, 23.0, 600, light, 378.0, 163.0, Align::Left, 220.0, 1);
-    l.grad(g, [607.0, 146.0, 48.0, 48.0], rgb(s.settings.accent, 28), rgb(s.settings.accent, -16), [1.0, 1.0]);
-    match gamer {
-        Some(p) => l.image(g, [607.0, 146.0, 48.0, 48.0], p),
-        None => l.image(g, [614.0, 153.0, 34.0, 34.0], "icon:person".into()),
-    }
+    gamer(l, s, g, [616.0, 146.0, 48.0, 48.0], picture);
     l.text(g, &s.clock, 21.0, 600, light, 790.0, 164.0, Align::Left, 180.0, 1);
 
     if let Some(Battery::Level(n)) = s.pads.iter().flatten().flatten().next() {
@@ -740,13 +823,9 @@ fn guide(l: &mut Layer, s: &State, gamer: Option<String>, now: f64) {
         }
     }
 
-    // The parts arrive one after another: labels, rows, then the outer pages.
-    let part = |at: f64, dur: f64| Ease::SineOut.at((t - at) / dur);
     let x = gd.shift.at(now);
     let body = g.moved(x, 0.0);
     let body = &Group { a: g.a * (1.0 - 0.28 * Ease::SineIn.at(gone / 0.115)) * (1.0 - 0.08 * (x / 26.0).abs()), ..body };
-    let fade = |a: f64| Group { a: body.a * a, ..*body };
-    let (side, labels, rows) = (fade(part(0.430, 0.145)), fade(part(0.250, 0.120)), fade(part(0.285, 0.145)));
 
     for p in 0..PAGES {
         let (x, w) = guide_column(p, gd.page);
@@ -758,28 +837,27 @@ fn guide(l: &mut Layer, s: &State, gamer: Option<String>, now: f64) {
             1 => (0x47545D, 0xDDE2E4),
             _ => (0xBBC6CC, 0x4A555D),
         };
-        let column = if p <= gd.page { body } else { &side };
-        l.fill(column, r, hex(back));
+        l.fill(body, r, hex(back));
         if p != gd.page {
-            l.fill(column, [x + w - 1.0, GUIDE_Y, 1.0, GUIDE_H], hex(0xA9B3B8));
-            l.tinted(if p < gd.page { &labels } else { &side }, r, format!("side:20:{}", s.guide_title(p)), hex(ink));
+            l.fill(body, [x + w - 1.0, GUIDE_Y, 1.0, GUIDE_H], hex(0xA9B3B8));
+            l.tinted(body, r, format!("side:20:{}", s.guide_title(p)), hex(ink));
         }
     }
 
     let (x, w) = guide_column(gd.page, gd.page);
     if gd.page == MUSIC {
-        player(l, s, &rows, gd.control, now);
+        player(l, s, body, gd.control, now);
     }
     let all = s.guide_rows();
     for (i, r) in all.iter().enumerate().skip(gd.top).take(GUIDE_ROWS) {
         let y = GUIDE_Y + (i - gd.top) as f64 * GUIDE_ROW;
         let on = i == gd.row();
         if on {
-            l.fill(&rows, [x, y, w, GUIDE_ROW], rgb(s.settings.accent, 0));
+            l.fill(body, [x, y, w, GUIDE_ROW], rgb(s.settings.accent, 0));
         }
-        l.fill(&rows, [x, y + GUIDE_ROW - 1.0, w, 1.0], hex(0xC0C8CA));
+        l.fill(body, [x, y + GUIDE_ROW - 1.0, w, 1.0], hex(0xC0C8CA));
         let ink = if on { WHITE } else { hex(0x333638) };
-        let g = &rows.moved(if on { gd.nudge.at(now) } else { 0.0 }, 0.0);
+        let g = &body.moved(if on { gd.nudge.at(now) } else { 0.0 }, 0.0);
         let room = if r.value.is_empty() { 420.0 } else { 270.0 };
         l.text(g, &r.label, 20.0, 600, ink, x + 18.0, y + 7.0, Align::Left, room, 1);
         l.text(g, &r.value, 20.0, 400, ink, x + 285.0, y + 7.0, Align::Right, 160.0, 1);
@@ -792,11 +870,11 @@ fn guide(l: &mut Layer, s: &State, gamer: Option<String>, now: f64) {
     if all.len() > GUIDE_ROWS {
         // How much of a long list is in view.
         let (h, n) = (GUIDE_ROW * GUIDE_ROWS as f64, all.len() as f64);
-        l.fill(&rows, [x + w - 4.0, GUIDE_Y + h * gd.top as f64 / n, 3.0, h * GUIDE_ROWS as f64 / n], hex(0x7B878D));
+        l.fill(body, [x + w - 4.0, GUIDE_Y + h * gd.top as f64 / n, 3.0, h * GUIDE_ROWS as f64 / n], hex(0x7B878D));
     }
-    let foot = &rows.moved(0.0, 537.0 - 675.0);
+    let foot = &body.moved(0.0, 537.0 - 675.0);
     let x = button(l, foot, 305.0, "A", A, "Select");
-    let back = if gd.friends { "Back" } else if gd.over_game { "Back to game" } else { "Close" };
+    let back = if gd.friends { "Back" } else if gd.over_game && s.game_in_front { "Back to game" } else { "Close" };
     button(l, foot, x, "B", B, back);
 }
 
@@ -920,6 +998,22 @@ mod tests {
             let [x, y, w, h] = control_rect(c);
             assert_eq!(hit(&s, x + w / 2.0, y + h / 2.0, 6.0), Some(Hit::Control(c)));
         }
+    }
+
+    #[test]
+    fn the_guide_opens_all_together_from_the_middle() {
+        let mut s = state(10);
+        s.guide_press(true, 10.0);
+        for ms in [8, 40, 90, 150, 219, 400] {
+            let drawn = build_overlay(&s, &|_| None, 10.0 + ms as f64 / 1000.0);
+            let strips: Vec<&Quad> = drawn[0].quads.iter().filter(|q| q.image.as_ref().is_some_and(|i| i.path.starts_with("side:"))).collect();
+            let row = drawn[0].texts.iter().find(|t| t.s == "Home" && t.size == 20.0).unwrap();
+            assert_eq!(strips.len(), PAGES - 1, "all of it is there after {ms} ms");
+            assert!(strips.iter().all(|q| q.from[3] == row.colour[3]), "and equally visible");
+            let (l, r) = (strips[0].rect, strips[PAGES - 2].rect);
+            assert!((l[0] + r[0] + r[2] - 1280.0).abs() < 0.01, "centred");
+        }
+        assert!(!s.guide_moving(10.3), "and done soon");
     }
 
     #[test]

@@ -1,26 +1,52 @@
 # RX360
 
-A Rust launcher in the style of the Xbox 360 Metro dashboard. Layout, timings and focus rules follow
-[DashX360](https://github.com/ZivvoZ/dashx360) by zivvoz. The code and sounds are new, and no Xbox or
-game artwork is included. YouTube runs in [VacuumTube](https://github.com/shy1132/VacuumTube) by shy1132.
-See [Credits](#credits).
+A fast launcher for your PC games and apps in the style of the Xbox 360 Metro dashboard, written in Rust. It works
+with a controller, has a Guide that opens over games, and runs at the full refresh rate of your screen.
 
-## Download
+| | |
+|---|---|
+| ![The dashboard, with a game that is running](docs/dashboard.png) | ![The Guide with the music player](docs/guide.png) |
+| ![My Games](docs/games.png) | ![Personalise, with glass tiles](docs/personalise.png) |
 
-[Download rx360.exe](https://github.com/Sunaez/RX360/raw/main/download/rx360.exe) (version 0.6.2, 64-bit Windows 10 or 11) and run it. There is nothing to install.
+Layout, timings and focus rules follow [DashX360](https://github.com/ZivvoZ/dashx360) by zivvoz. The code is new,
+and no Xbox or game artwork is included. YouTube runs in [VacuumTube](https://github.com/shy1132/VacuumTube) by
+shy1132. See [Credits](#credits).
 
-It has been tested under Wine and on Linux, but not yet on a real Windows PC.
+## Install
+
+For 64-bit Windows 10 or 11, version 0.7.0:
+
+- **[RX360.msi](https://github.com/Sunaez/RX360/raw/main/download/RX360.msi)**, the installer. It puts RX360 in the
+  Start menu, and on the desktop if you like. It is for your user only and asks for no administrator rights.
+- [rx360.exe](https://github.com/Sunaez/RX360/raw/main/download/rx360.exe), only the program, if you would rather
+  not install anything. Keep it in a folder of its own, not in Downloads, where other files could get next to it.
+
+Versions with their notes are on the [Releases](https://github.com/Sunaez/RX360/releases) page. What is new is in
+[CHANGELOG.md](CHANGELOG.md).
+
+| To | Do this |
+|---|---|
+| Change the shortcuts, or repair it | Windows Settings > Apps > Installed apps > RX360 > Modify |
+| Update it | run the installer of the newer version. Your shortcuts and settings stay |
+| Uninstall it | Windows Settings > Apps > Installed apps > RX360 > Uninstall |
+
+Uninstalling keeps your settings, pins and pictures. To remove them too, delete the folder `%APPDATA%\RX360`.
+
+If you used `rx360.exe` on its own before, your settings are found by the installed one. Delete the old file, and if
+RX360 started with Windows, open the installed one and answer its question about that.
 
 ### Is it safe?
 
-The file is not signed, because that needs a paid certificate, so Windows does not know who made it and may
-warn about it. Version 0.6.1 was stopped by Microsoft Defender as `Behavior:Win32/Execution.A!ml`, which is a
-guess by a computer model from what a program does. Version 0.6.2 no longer does the things most like it:
+The files are not signed, because that needs a paid certificate, so Windows does not know who made them and may
+warn about them. Version 0.6.1 was stopped by Microsoft Defender as `Behavior:Win32/Execution.A!ml`, which is a
+guess by a computer model from what a program does. Versions from 0.6.2 on do not do the things most like it:
 
 - It **never downloads or runs an installer**, and never starts hidden commands.
 - It **never changes what starts with Windows** unless you say so, and then only through the ordinary list
   of startup apps in Task Manager.
 - It does not read Windows' record of the programs you open, and does not make up key presses.
+- The installer only copies the program and makes the shortcuts. It contains no program of its own.
+- It ends another program only if you choose "End it now", after that program did not close when asked.
 - It does not ask for administrator rights, and takes the controller and DirectX 12 libraries only from the
   Windows folder.
 
@@ -28,13 +54,15 @@ What it does do: read which games and apps are installed and which windows are o
 and Ctrl+Alt+G, start what you choose, and fetch pictures and names from Steam, SteamGridDB, Microsoft and
 GitHub over a secure connection.
 
+Each version is installed, started, updated and uninstalled on a Windows machine at GitHub, where Microsoft Defender
+also scans the files ([see the results](https://github.com/Sunaez/RX360/actions)). That scan looks at the files only. What
+stopped 0.6.1 was how it behaved while running, which such a scan does not show.
+
 Please leave your antivirus on. If it stops RX360, leave the file blocked and
 [open an issue](https://github.com/Sunaez/RX360/issues) with the name it gives. You can check that a download
-is the file published here by comparing the output of `certutil -hashfile rx360.exe SHA256` with
-[rx360.exe.sha256](download/rx360.exe.sha256), ask
+is the file published here by comparing the output of `certutil -hashfile RX360.msi SHA256` with
+[SHA256SUMS.txt](download/SHA256SUMS.txt), ask
 [Microsoft to look at it](https://www.microsoft.com/en-us/wdsi/filesubmission), or build it yourself.
-
-Keep `rx360.exe` in a folder of its own, not in Downloads, where other files could get next to it.
 
 ## Controls
 
@@ -69,14 +97,26 @@ Switch controllers are also read. The Guide shows the battery of a wireless Xbox
 - **My Games**, **My Apps** and **My Pins** have three menus under the heading: Sort by; Show me, which
   filters by genre or by where the game comes from; and View, which is one row of large covers or a grid.
   Each of the three remembers its own. Genres come from Steam.
-- **X shows details**: where it comes from, what it is, and Play Now or Open, Pin, Change Artwork, Hide, and
-  for Steam games the store page, achievements, properties and folder.
+- **X shows details**: where it comes from, what it is, and Play Now or Open, Pin, Change Artwork, Remove from
+  Recent, Hide, and for Steam games the store page, achievements, properties and folder.
 - **Add a game** or **Add an app**, next to the menus, takes any installed app or any program you browse for.
 - My Apps lists what the Start menu lists, with the apps' own icons.
 - **Use another app**: on a music, video or app tile press X, then Use Another App Here, and pick any
   installed app. The same screen can put the original back.
 - If you have the app of a service such as Spotify or Discord installed, its tile opens the app and not
   the website.
+
+## Playing
+
+- A **launch screen** shows the game while it loads. B goes back to the dashboard, and the game still opens.
+- What is open is marked **Running**. Choosing it again goes back to it.
+- **Close** a game, app or website from the Guide, or from its details. RX360 asks it to close, as its own close
+  button would. If it is still open after a few seconds, you can go to it, leave it, or end it.
+- A website opens in a new window of your own browser, so that closing it leaves your other tabs alone.
+- The dashboard **comes back** when a game closes. That takes a second or two, and up to five if the game was open
+  only briefly, because some games close their first window and open another.
+
+All of this can be changed under Settings > Launching.
 
 ## YouTube
 
@@ -106,6 +146,10 @@ in Windows.
 RX360 contains none of these pictures. It knows their addresses, and your PC fetches them from Microsoft's
 and Steam's own servers when you look at a folder. They belong to Microsoft and the makers of the games, and
 they will be gone if those servers ever stop. The one you choose is kept on your PC.
+
+**Several people** can each have a profile, with pins, a history, a theme, a name and a picture of their own: Settings
+> Profile > Switch profile. RX360 can ask who is playing when it starts. Profiles have no passwords. Removing one moves
+its files to `%APPDATA%\RX360\profiles\removed`.
 
 Steam is asked with your Steam number and the app numbers of your games. Microsoft
 only sees which pictures are fetched.
@@ -177,21 +221,36 @@ store and kept in `%APPDATA%\RX360\art`. No account or key is needed.
 
 | Menu | What is in it |
 |---|---|
-| Personalise | background (eight colours, your own picture, or the last game you played), tile colour, tile style |
-| Profile | gamer picture, name, Steam friends |
+| Personalise | theme, background, pattern, colours, tile style, corners, gaps, what is selected, names, dark Guide |
+| Profile | gamer picture, name, Steam friends, switching profile |
 | Sounds | style, volume, on or off, your own sounds |
-| Display | full screen, clock, frame rate, whether it hides when a game starts |
-| Games & Apps | artwork, SteamGridDB key, adding games and apps, hidden ones, looking again |
+| Display | full screen, which screen, clock, date, button names, first tab, frame rate |
+| Accessibility | language, text size, high contrast, animations |
+| Games & Apps | artwork, SteamGridDB key, adding games and apps, hidden ones, history, looking again |
+| Launching | launch screen, whether it hides and comes back, websites |
 | Start-Up | starting with Windows |
 | System | data folder, version, exit |
+
+**Themes** set everything in Personalise at once. Save as my theme writes yours to `%APPDATA%\RX360\themes` as a
+small file, and files from others work when you put them there.
+
+**Languages** are English, Spanish, French, German, Italian and Brazilian Portuguese. The translations have not been
+checked by native speakers yet, so corrections are welcome. Add a language opens a folder with a note on how to make
+one, or how to change a text.
 
 **Glass**, one of the three tile styles, bends and blurs what is behind the tiles, like a thick piece of
 glass with light on its edges.
 
-**Sounds** come in seven styles: RX360, Xbox 360, Wii, PlayStation, Switch, GameCube and 8-bit. The ones
-named after a console are new sounds in its style. They are not recordings, because those belong to the
-makers of the consoles. To use sounds of your own, choose Add my own sounds: it opens a folder with a note
-that says what to call them. WAV, MP3 and OGG files work.
+**Sounds** come in twelve styles:
+
+- RX360, and new sounds in the style of the Xbox 360, Wii, PlayStation, Switch, GameCube and 8-bit games. These are
+  not recordings, because those belong to the makers of the consoles.
+- The real sounds of Android, Ubuntu and KDE, which are free to share.
+- The real sounds of the Steam Deck and of Windows, played from the copies that Steam and Windows have on your PC.
+  They are only offered if they are there.
+
+To use sounds of your own, choose Add my own sounds: it opens a folder with a note that says what to call them.
+WAV, MP3 and OGG files work. Each folder you make in there becomes a style with that folder's name.
 
 ## Files
 
@@ -203,7 +262,9 @@ Versions before 0.4.1 were called Metro360; their folder is moved here the first
   [{ "title": "My Game", "target": "D:\\Games\\MyGame\\game.exe", "args": "", "cover": "D:\\Art\\mygame.png", "wide": "D:\\Art\\mygame-wide.png" }]
   ```
 - `tiles\<tile id>.png` puts a picture on a tile, for example `tiles\home.steam.png`. Use `.png` or `.jpg`.
-- `library.json` holds your pins, hidden items and changed tiles.
+- `library.json` holds your pins, history, hidden items and changed tiles.
+- `profiles.json` lists the profiles, and `profiles` has the settings and pins of every one but the first.
+- `themes`, `languages`, `sounds` and `gamerpics` hold what you add.
 - `layout.json` replaces the tabs and tiles. Copy `layout.example.json`, which appears when you
   open the data folder from Settings, and edit it.
 - `settings.json` holds the settings.
@@ -217,8 +278,23 @@ On Windows, with Rust installed: `cargo build --release`.
 From Linux: `rustup target add x86_64-pc-windows-gnu`, install mingw-w64, then
 `cargo build --release --target x86_64-pc-windows-gnu`.
 
+The installer is made on Linux, with `wixl` and `msitools`: `installer/build.sh rx360.exe RX360.msi`.
+
 `cargo test` runs the tests. `rx360 --shot out.png "rb rb"` draws a scene to a file without a window,
 and `rx360 --bench 540` times frames against a 540 Hz screen.
+
+### Making a release
+
+[The workflow](.github/workflows/build.yml) tests every change, and tries the installer on Windows. To make a
+release, raise the version in `Cargo.toml`, run `cargo build` so that `Cargo.lock` follows, describe it in
+`CHANGELOG.md`, commit, and push a tag with that version:
+
+```bash
+git tag v0.7.0
+git push origin v0.7.0
+```
+
+The release then appears by itself, with the installer, the program and their checksums.
 
 ## Code
 
@@ -228,6 +304,8 @@ and `rx360 --bench 540` times frames against a 540 Hz screen.
 | `shelf.rs`, `lists.rs` | My Games, My Apps, My Pins and details; choosing an app, questions |
 | `settings.rs`, `gamer.rs` | the settings menus; choosing a gamer picture |
 | `guide.rs`, `recall.rs` | the Guide's sections, rows and player; which game was in front last |
+| `play.rs` | starting, resuming, closing and coming back |
+| `people.rs`, `looks.rs`, `lang.rs` | profiles; themes, colours and patterns; languages, clock and date |
 | `friends.rs`, `tube.rs` | Steam friends; finding VacuumTube |
 | `scene.rs`, `screens.rs` | state and time to quads and text |
 | `render.rs`, `shader.wgsl` | draws them with wgpu |
@@ -245,6 +323,7 @@ and `rx360 --bench 540` times frames against a 540 Hz screen.
 - [VacuumTube](https://github.com/shy1132/VacuumTube) by shy1132, MIT licence: YouTube.
 - [Simple Icons](https://simpleicons.org), CC0: the logos of services.
 - [Tabler Icons](https://tabler.io/icons), MIT licence, copyright (c) 2020-2026 Paweł Kuna: the Disney+ logo.
+- Sounds: [KDE Ocean](https://invent.kde.org/plasma/ocean-sound-theme) (CC BY-SA 4.0), [Ubuntu Yaru](https://github.com/ubuntu/yaru) (CC BY-SA 4.0) and Android (Apache 2.0).
 - Artwork from Steam and [SteamGridDB](https://www.steamgriddb.com), and gamer pictures from Xbox and Steam, downloaded on your PC.
 - [x360db](https://github.com/xenia-manager/x360db): the numbers of Xbox 360 games, used to find their gamer pictures.
 

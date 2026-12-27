@@ -243,10 +243,6 @@ pub fn run(args: &[String]) -> Res<()> {
                 s.set_player(Some(song), Some((0.45, false)), t);
                 continue;
             }
-            "download" => {
-                s.tube_event(crate::tube::Event::Progress(97, 230), t);
-                continue;
-            }
             "update" => {
                 s.tube_event(crate::tube::Event::Installed(Some(("/".into(), "2.0.0".into()))), t);
                 s.tube_event(crate::tube::Event::Latest("2.1.1".into()), t);

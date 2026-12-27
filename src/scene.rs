@@ -306,12 +306,10 @@ pub(crate) fn tile(l: &mut Layer, s: &State, pics: Pictures, t: &Tile, g: &Group
         (None, None) if recent => if matches!(t.action, TileAction::RecentApp(_)) { "icon:grid" } else { "icon:pad" }.into(),
         _ => t.logo.as_ref().map(|n| format!("logo:{n}")).or(t.icon.as_ref().map(|n| format!("icon:{n}"))).unwrap_or_default(),
     };
-    let job = s.tube.job.filter(|_| item.is_some_and(|i| i.1.target == YOUTUBE));
-    let colours = match (&job, item, swap) {
-        (Some(_), ..) => (grey(0.34, 1.0), grey(0.22, 1.0)),
-        (_, Some((r, i)), _) if recent || swap.is_some() => item_colours(s, i, r.app),
-        (_, None, Some(_)) => (rgb([66, 74, 82], 0), rgb([38, 43, 48], 0)),
-        (_, None, None) if recent => (grey(0.36, 1.0), grey(0.24, 1.0)),
+    let colours = match (item, swap) {
+        (Some((r, i)), _) if recent || swap.is_some() => item_colours(s, i, r.app),
+        (None, Some(_)) => (rgb([66, 74, 82], 0), rgb([38, 43, 48], 0)),
+        (None, None) if recent => (grey(0.36, 1.0), grey(0.24, 1.0)),
         _ => t.logo.as_deref().and_then(brand).map_or_else(accent, |b| brand_colours(s, b.colour)),
     };
     slab(l, s, g, r, colours, focus);
@@ -320,7 +318,7 @@ pub(crate) fn tile(l: &mut Layer, s: &State, pics: Pictures, t: &Tile, g: &Group
         (None, Some((_, i))) if recent && t.label.is_empty() => i.title.as_str(),
         _ => &t.label,
     };
-    if let Some(p) = picture.filter(|_| job.is_none()) {
+    if let Some(p) = picture {
         if glass {
             l.photo(g, r, p, ROUND);
             if !label.is_empty() {
@@ -339,15 +337,7 @@ pub(crate) fn tile(l: &mut Layer, s: &State, pics: Pictures, t: &Tile, g: &Group
     }
     if !icon.is_empty() {
         let k = (w.min(h) * if icon.starts_with("icon:") { 0.38 } else { 0.42 }).round().min(112.0);
-        let faint = if job.is_some() { 0.35 } else { 1.0 };
-        l.tinted(g, [x + (w - k) / 2.0, y + (h - k) / 2.0 - 10.0, k, k], icon, grey(1.0, faint));
-    }
-    if let Some(j) = &job {
-        let bar = [x + 13.0, y + h - 14.0, w - 26.0, 5.0];
-        l.fill(g, bar, [0.0, 0.0, 0.0, 0.45]);
-        l.fill(g, [bar[0], bar[1], bar[2] * j.part(), bar[3]], WHITE);
-        l.text(g, &j.text(), 15.0, 400, WHITE, x + 13.0, y + h - 38.0, Align::Left, w - 22.0, 1);
-        return;
+        l.tinted(g, [x + (w - k) / 2.0, y + (h - k) / 2.0 - 10.0, k, k], icon, WHITE);
     }
     if t.action == TileAction::Youtube && swap.is_none() && s.tube.update().is_some_and(|v| v != s.settings.tube_skip) {
         l.round(g, [x + w - 70.0, y + 8.0, 62.0, 20.0], [0.0, 0.0, 0.0, 0.55], 10.0);

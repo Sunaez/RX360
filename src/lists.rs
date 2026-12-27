@@ -59,10 +59,14 @@ pub struct Entry {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Answer {
     Nothing,
-    Update,
+    /// VacuumTube's own page.
+    TubePage,
+    TubeSite,
     OpenYoutube,
     SkipUpdate,
     Remove { app: bool, target: String },
+    /// Whether this copy of the program is to start with Windows.
+    StartHere(bool),
 }
 
 pub struct Question {
@@ -309,7 +313,19 @@ impl State {
                 self.play(Sound::Select);
                 match what {
                     Answer::Nothing => {}
-                    Answer::Update => self.install_youtube(now),
+                    Answer::TubePage => self.youtube_page(now),
+                    Answer::TubeSite => {
+                        self.remember(YOUTUBE);
+                        self.fx.push(Effect::Open { target: "https://www.youtube.com".into(), args: String::new(), game: false });
+                    }
+                    Answer::StartHere(yes) => {
+                        if !yes {
+                            (self.settings.startup, self.settings.boot) = (false, false);
+                            self.fx.push(Effect::SaveSettings);
+                        }
+                        self.say(if yes { "This copy will start with Windows" } else { "RX360 will not start with Windows" }, now);
+                        self.fx.push(Effect::Startup);
+                    }
                     Answer::OpenYoutube => self.open_youtube(now),
                     Answer::SkipUpdate => {
                         self.settings.tube_skip = self.tube.latest.clone().unwrap_or_default();
@@ -360,6 +376,29 @@ impl State {
                 self.fx.push(Effect::RenameOwn { app, target, old, title: text });
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod startup_tests {
+    use super::*;
+    use crate::state::tests::state;
+
+    #[test]
+    fn what_starts_with_windows_changes_only_when_told_to() {
+        let ask = |presses: &[Action]| {
+            let mut s = state();
+            (s.settings.startup, s.settings.boot) = (true, true);
+            s.take_effects();
+            s.ask_startup(0.0);
+            presses.iter().for_each(|a| s.input(*a, 1.0));
+            assert!(s.question.is_none());
+            (s.take_effects().contains(&Effect::Startup), s.settings.startup, s.settings.boot)
+        };
+        assert_eq!(ask(&[Action::Activate]), (false, true, true), "pressing A without looking changes nothing");
+        assert_eq!(ask(&[Action::Back]), (false, true, true));
+        assert_eq!(ask(&[Action::Up, Action::Activate]), (true, false, false), "no");
+        assert_eq!(ask(&[Action::Up, Action::Up, Action::Activate]), (true, true, true), "yes");
     }
 }
 

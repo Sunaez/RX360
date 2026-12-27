@@ -14,24 +14,6 @@ fn junk(name: &str, target: &str) -> bool {
     n.is_empty() || WORDS.iter().any(|w| n.contains(w)) || t.starts_with("http") || t.starts_with("steam:") || FILES.iter().any(|f| t.ends_with(f)) || t.contains("unins")
 }
 
-/// The names in Windows' record of opened programs have their letters moved along by thirteen.
-#[cfg_attr(not(windows), allow(dead_code))]
-fn rot13(s: &str) -> String {
-    s.chars()
-        .map(|c| match c {
-            'a'..='z' => ((c as u8 - b'a' + 13) % 26 + b'a') as char,
-            'A'..='Z' => ((c as u8 - b'A' + 13) % 26 + b'A') as char,
-            c => c,
-        })
-        .collect()
-}
-
-/// Windows counts 100 ns steps from 1601.
-#[cfg_attr(not(windows), allow(dead_code))]
-fn unix(filetime: u64) -> u64 {
-    (filetime / 10_000_000).saturating_sub(11_644_473_600)
-}
-
 /// A file name for an app's icon.
 pub fn icon_file(dir: &Path, target: &str) -> PathBuf {
     let hash = target.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3));
@@ -104,7 +86,6 @@ pub fn saved_icons(dir: &Path, items: &mut [Game]) {
 #[cfg(windows)]
 mod win {
     use super::*;
-    use std::collections::HashMap;
     use windows::{
         Win32::{
             Foundation::{PROPERTYKEY, SIZE},
@@ -137,17 +118,8 @@ mod win {
 
     pub fn list() -> Vec<Game> {
         ready();
-        let mut v = apps_folder().unwrap_or_default();
-        if v.is_empty() {
-            v = start_menu();
-        }
-        let opened = opened();
-        for g in &mut v {
-            let id = g.target.strip_prefix(APPS).unwrap_or("").to_lowercase();
-            let place = g.place.as_ref().map(|p| p.to_string_lossy().to_lowercase()).unwrap_or_default();
-            g.last_played = [&id, &place].iter().filter(|k| !k.is_empty()).filter_map(|k| opened.get(*k)).copied().max().unwrap_or(0);
-        }
-        v
+        let v = apps_folder().unwrap_or_default();
+        if v.is_empty() { start_menu() } else { v }
     }
 
     /// What the Start menu shows, including apps from the Microsoft Store.
@@ -218,32 +190,6 @@ mod win {
         }
         let text = |b: &[u16]| String::from_utf16_lossy(b.split(|c| *c == 0).next().unwrap_or(&[]));
         Some((text(&path), text(&args)))
-    }
-
-    /// When programs were last opened, by the id or path Windows knows them by, in lower case.
-    fn opened() -> HashMap<String, u64> {
-        const LIST: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\UserAssist\{CEBFF5CD-ACE2-4F4F-9178-9926F41749EA}\Count";
-        // Paths begin with the id of a well-known folder.
-        let folders: Vec<(&str, String)> = [
-            ("{6d809377-6af0-444b-8957-a3773f02200e}", "ProgramFiles", ""),
-            ("{7c5a40ef-a0fb-4bfc-874a-c0f2e0b9fa8e}", "ProgramFiles(x86)", ""),
-            ("{1ac14e77-02e7-4e5d-b744-2eb1ae5198b7}", "WINDIR", r"\system32"),
-            ("{f38bf404-1d43-42f2-9305-67de0b28fc23}", "WINDIR", ""),
-        ]
-        .iter()
-        .filter_map(|(id, var, more)| Some((*id, format!("{}{more}", std::env::var(var).ok()?).to_lowercase())))
-        .collect();
-        let mut out = HashMap::new();
-        let Ok(key) = windows_registry::CURRENT_USER.open(LIST) else { return out };
-        for (name, value) in key.values().into_iter().flatten() {
-            let Some(time) = value.get(60..68).map(|b| unix(u64::from_le_bytes(b.try_into().unwrap()))).filter(|t| *t > 0) else { continue };
-            let name = rot13(&name).to_lowercase();
-            if let Some((id, dir)) = folders.iter().find(|(id, _)| name.starts_with(id)) {
-                out.insert(format!("{dir}{}", &name[id.len()..]), time);
-            }
-            out.insert(name, time);
-        }
-        out
     }
 
     /// Save an app's icon as a picture, as large as it comes.
@@ -345,12 +291,6 @@ mod tests {
     fn leaves_out_what_is_not_an_app() {
         assert!(junk("Uninstall Foo", "a.exe") && junk("Foo Help", "foo.chm") && junk("Foo on the web", "https://foo") && junk("Portal 2", "steam://rungameid/620"));
         assert!(!junk("Spotify", r"C:\Users\me\AppData\Roaming\Spotify\Spotify.exe") && !junk("Calculator", "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"));
-    }
-
-    #[test]
-    fn reads_windows_names_and_times() {
-        assert_eq!(rot13("P:\\Tnzrf\\Nccyr.rkr"), "C:\\Games\\Apple.exe");
-        assert_eq!(unix(133_485_408_000_000_000), 1_704_067_200, "the start of 2024");
     }
 
     #[test]

@@ -187,7 +187,7 @@ struct App {
     /// Games started from here.
     launches: Vec<recall::Launch>,
     media: mpsc::Sender<media::Ask>,
-    startup: mpsc::Sender<(bool, bool)>,
+    startup: mpsc::Sender<platform::AtStart>,
     clock_due: f64,
     pointer: Option<(f64, f64)>,
     /// The window the pointer was last in.
@@ -335,7 +335,6 @@ impl App {
             find_profile(self.dir.clone(), self.proxy.clone(), self.state.settings.download_artwork);
         }
         w.set_minimized(false);
-        w.focus_window();
         platform::take_front(w);
         w.request_redraw();
     }
@@ -529,13 +528,17 @@ impl App {
                 }
                 Effect::Startup => {
                     let exe = std::env::current_exe().unwrap_or_default().to_string_lossy().into_owned();
-                    if self.state.settings.startup_exe != exe {
-                        self.state.settings.startup_exe = exe;
+                    let s = &mut self.state.settings;
+                    // Versions before 0.6.2 used a scheduled task for this.
+                    let old_task = !std::mem::replace(&mut s.startup_listed, true);
+                    if s.startup_exe != exe || old_task {
+                        s.startup_exe = exe;
                         self.check_save();
                     }
-                    let _ = self.startup.send((self.state.settings.startup, self.state.settings.boot));
+                    let s = &self.state.settings;
+                    let _ = self.startup.send(platform::AtStart { background: s.startup, boot: s.boot, old_task });
                 }
-                Effect::TubeInstall => self.away(|dir, proxy| tube::install(&dir, |e| proxy.send_event(Msg::Tube(e)).is_ok())),
+                Effect::TubeLook => check_tube(self.proxy.clone()),
                 Effect::DataFolder => {
                     let _ = fs::write(self.dir.join("layout.example.json"), include_str!("../assets/layout.json"));
                     if let Err(e) = platform::open(&self.dir.to_string_lossy(), "") {
@@ -666,7 +669,6 @@ impl App {
         self.restart_guide();
         self.paint(window.id());
         window.set_visible(true);
-        window.focus_window();
         platform::take_front(&window);
         self.restart_guide();
         Ok(())
@@ -862,9 +864,15 @@ impl App {
             .with_visible(false) // until there is something to show
             .with_inner_size(LogicalSize::new(1280.0, 720.0))
             .with_min_inner_size(LogicalSize::new(480.0, 270.0))
-            // Going full screen also takes the front, so it has to wait when starting in the background.
-            .with_fullscreen((self.state.settings.fullscreen && !self.away).then_some(Fullscreen::Borderless(None)));
+            .with_window_icon(platform::icon());
+        // Going full screen also takes the front, so it has to wait when starting in the background.
+        let full = (self.state.settings.fullscreen && !self.away).then_some(Fullscreen::Borderless(None));
+        // On Windows, a window made in full screen presses the Alt key to get to the front.
+        let attrs = if cfg!(windows) { attrs } else { attrs.with_fullscreen(full.clone()) };
         let window = Arc::new(el.create_window(attrs)?);
+        if cfg!(windows) && full.is_some() {
+            window.set_fullscreen(full);
+        }
         let mut desc = wgpu::InstanceDescriptor { backends, ..wgpu::InstanceDescriptor::new_without_display_handle() };
         // The only DirectX 12 mode in which a window can be see-through, which the Guide needs.
         desc.backend_options.dx12.presentation_system = wgpu::Dx12SwapchainKind::DxgiFromVisual;
@@ -877,6 +885,9 @@ impl App {
         let loader = images::Loader::new(move || drop(proxy.send_event(Msg::Picture)));
         let renderer = Renderer::new(gpu.device.clone(), queue, main.config.format, loader);
         main.window.set_visible(!self.away);
+        if !self.away {
+            platform::take_front(&main.window);
+        }
         Ok(Gfx { gpu, main, overlay: None, renderer })
     }
 }
@@ -1166,6 +1177,7 @@ fn main() {
         }
         return;
     }
+    platform::load_system_libraries();
     let has = |a: &str| args.iter().any(|b| b == a);
     let background = has("--background");
     // The window code is not there yet, so keep calls from later copies until it is.
@@ -1205,12 +1217,12 @@ fn main() {
     art::clear_previews(&dir.join("art"));
     let song = proxy.clone();
     let media = media::start(dir.join("art/previews"), move |n| song.send_event(Msg::Media(n)).is_ok());
-    let (startup, wanted) = mpsc::channel::<(bool, bool)>();
-    let (home, say) = (dir.clone(), proxy.clone());
+    let (startup, wanted) = mpsc::channel::<platform::AtStart>();
+    let say = proxy.clone();
     std::thread::spawn(move || {
-        for (background, boot) in wanted {
-            if let Err(e) = platform::start_with_windows(background, boot, &home) {
-                let _ = say.send_event(Msg::Say(format!("Windows did not accept that: {e}")));
+        for w in wanted {
+            if let Err(e) = platform::start_with_windows(w) {
+                let _ = say.send_event(Msg::Say(e));
             }
         }
     });
@@ -1228,10 +1240,11 @@ fn main() {
     state.profile = local_profile().map(|p| p.1);
     find_profile(dir.clone(), proxy.clone(), state.settings.download_artwork);
     state.first_friends(0.0);
-    // The program was moved since Windows was told where it is.
+    // This is not the copy that Windows was told to start, or it was told so in the old way.
     let s = &state.settings;
-    if (s.startup || s.boot) && std::env::current_exe().is_ok_and(|e| *e.to_string_lossy() != *s.startup_exe) {
-        state.again_startup();
+    let moved = std::env::current_exe().is_ok_and(|e| *e.to_string_lossy() != *s.startup_exe);
+    if !background && ((s.startup || s.boot) && moved || s.boot && !s.startup_listed) {
+        state.ask_startup(0.0);
     }
     if let Some(p) = problem {
         state.say(p, 0.0);

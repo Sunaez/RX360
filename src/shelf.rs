@@ -540,12 +540,10 @@ impl State {
         let what = if r.app { "App" } else { "Game" };
         let mut v = vec![row(if r.app { "Open" } else { "Play Now" }, "resume", Do::Launch)];
         if g.target == YOUTUBE {
-            if self.tube.job.is_some() {
-                v[0].0 = "Installing".into();
-            } else if self.tube.installed.is_none() && crate::tube::CAN_INSTALL {
-                v[0] = row("Install", "down", Do::Launch);
+            if self.tube.installed.is_none() && crate::tube::CAN_INSTALL {
+                v[0] = row("Get VacuumTube", "down", Do::Launch);
             } else if let Some(n) = self.tube.update() {
-                v.push(row(&format!("Update to {n}"), "refresh", Do::Update));
+                v.push(row(&format!("Get version {n}"), "refresh", Do::Update));
             }
         }
         let pinned = self.book.pins.contains(&g.target);
@@ -600,7 +598,7 @@ impl State {
                 let g = self.item(r).clone();
                 match rows.swap_remove(sel.min(last)).2 {
                     Do::Launch => self.launch(r, now),
-                    Do::Update => self.install_youtube(now),
+                    Do::Update => self.youtube_page(now),
                     Do::Pin => {
                         let on = toggle(&mut self.book.pins, &target);
                         self.say(format!("{} {}", g.title, if on { "is in My Pins" } else { "is no longer pinned" }), now);

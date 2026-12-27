@@ -1,6 +1,4 @@
 //! The few things that differ per operating system.
-#[cfg(windows)]
-use crate::guide::MediaKey;
 use std::{io, path::PathBuf};
 
 #[cfg(windows)]
@@ -139,25 +137,6 @@ fn clock_text(h: u32, m: u32) -> String {
     format!("{}:{m:02} {}", (h + 11) % 12 + 1, if h < 12 { "AM" } else { "PM" })
 }
 
-/// Press a media key, which whatever is playing music will answer.
-#[cfg(windows)]
-pub fn media(k: MediaKey) {
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
-    let vk = match k {
-        MediaKey::PlayPause => VK_MEDIA_PLAY_PAUSE,
-        MediaKey::Next => VK_MEDIA_NEXT_TRACK,
-        MediaKey::Previous => VK_MEDIA_PREV_TRACK,
-        MediaKey::VolumeUp => VK_VOLUME_UP,
-        MediaKey::VolumeDown => VK_VOLUME_DOWN,
-        MediaKey::Mute => VK_VOLUME_MUTE,
-    };
-    // SAFETY: no pointers involved.
-    unsafe {
-        keybd_event(vk as u8, 0, KEYEVENTF_EXTENDEDKEY, 0);
-        keybd_event(vk as u8, 0, KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP, 0);
-    }
-}
-
 /// The window in front, so the Guide can cover its screen and give control back.
 #[derive(Clone, Copy, Debug)]
 pub struct Front {
@@ -252,11 +231,38 @@ pub fn watch_hotkey(press: impl Fn() -> bool + Send + 'static) {
 #[cfg(not(windows))]
 pub fn watch_hotkey(_: impl Fn() -> bool + Send + 'static) {}
 
+/// The icon inside this program, for its window.
+pub fn icon() -> Option<winit::window::Icon> {
+    #[cfg(windows)]
+    return winit::platform::windows::IconExtWindows::from_resource(1, None).ok();
+    #[cfg(not(windows))]
+    None
+}
+
+/// Load a library that belongs to Windows from the folder of Windows, and from nowhere else. By its
+/// name alone, one that something had left next to this program would be taken first.
+#[cfg(windows)]
+fn system_library(name: &str) -> Option<windows_sys::Win32::Foundation::HMODULE> {
+    use windows_sys::Win32::System::LibraryLoader::{LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};
+    let n: Vec<u16> = name.encode_utf16().chain([0]).collect();
+    // SAFETY: the name is NUL-terminated, and the second value has to be null.
+    let l = unsafe { LoadLibraryExW(n.as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32) };
+    (!l.is_null()).then_some(l)
+}
+
+/// The graphics code asks for these by name, and gets the ones that are loaded already.
+pub fn load_system_libraries() {
+    #[cfg(windows)]
+    for n in ["d3d12.dll", "dcomp.dll", "d3dcompiler_47.dll"] {
+        system_library(n);
+    }
+}
+
 #[cfg(windows)]
 mod xinput {
     use crate::pad::{Battery, Snap};
     use windows_sys::Win32::{
-        System::LibraryLoader::{GetProcAddress, LoadLibraryW},
+        System::LibraryLoader::GetProcAddress,
         UI::Input::XboxController::*,
     };
 
@@ -274,12 +280,7 @@ mod xinput {
     impl XInput {
         pub fn load() -> Option<Self> {
             // The first is part of Windows 8 and later, the others come with older games.
-            let lib = ["xinput1_4.dll", "xinput1_3.dll", "xinput9_1_0.dll"].iter().find_map(|n| {
-                let n: Vec<u16> = n.encode_utf16().chain([0]).collect();
-                // SAFETY: the name is NUL-terminated.
-                let l = unsafe { LoadLibraryW(n.as_ptr()) };
-                (!l.is_null()).then_some(l)
-            })?;
+            let lib = ["xinput1_4.dll", "xinput1_3.dll", "xinput9_1_0.dll"].into_iter().find_map(super::system_library)?;
             // SAFETY: these are the documented signatures. Ordinal 100 is XInputGetState plus the Guide
             // button; it is undocumented, so fall back to the public function.
             unsafe {
@@ -522,63 +523,59 @@ pub fn handle(_: &winit::window::Window) -> isize {
     0
 }
 
-/// The task that opens the dashboard as soon as this user signs in. Programs in the ordinary
-/// start-up list have to wait until Windows has finished with the desktop.
+/// What Windows is to do when this user signs in.
+#[derive(Clone, Copy)]
 #[cfg_attr(not(windows), allow(dead_code))]
-fn boot_task(exe: &str, user: &str) -> String {
-    let x = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
-    let (exe, user) = (x(exe), x(user));
-    format!(
-        r#"<?xml version="1.0" encoding="UTF-16"?>
-<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <RegistrationInfo><Description>Opens RX360 when you sign in. Turn it off in RX360, under Settings.</Description></RegistrationInfo>
-  <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>{user}</UserId></LogonTrigger></Triggers>
-  <Principals><Principal id="Author"><UserId>{user}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
-  <Settings>
-    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
-    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
-    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
-    <IdleSettings><StopOnIdleEnd>false</StopOnIdleEnd><RestartOnIdle>false</RestartOnIdle></IdleSettings>
-    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
-    <Priority>4</Priority>
-  </Settings>
-  <Actions Context="Author"><Exec><Command>{exe}</Command><Arguments>--boot</Arguments></Exec></Actions>
-</Task>
-"#
-    )
+pub struct AtStart {
+    pub background: bool,
+    pub boot: bool,
+    /// Look for the scheduled task that versions before 0.6.2 made, and remove it.
+    pub old_task: bool,
 }
 
-/// Tell Windows whether to start this program: in the background, or with the dashboard open.
+/// Put this program on the list of startup apps, which Task Manager shows, or take it off.
 #[cfg(windows)]
-pub fn start_with_windows(background: bool, boot: bool, dir: &std::path::Path) -> Result<(), String> {
-    use std::os::windows::process::CommandExt;
+pub fn start_with_windows(w: AtStart) -> Result<(), String> {
     const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-    const NO_WINDOW: u32 = 0x0800_0000;
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?.to_string_lossy().into_owned();
-    let task = |args: &[&str]| std::process::Command::new("schtasks.exe").args(args).creation_flags(NO_WINDOW).output().is_ok_and(|o| o.status.success());
-    let run = windows_registry::CURRENT_USER.create(RUN).map_err(|e| e.to_string())?;
-    let mut quick = false;
-    if boot {
-        let var = |v: &str| std::env::var(v).unwrap_or_default();
-        let file = dir.join("boot-task.xml");
-        let xml: Vec<u8> = [0xFEFF].into_iter().chain(boot_task(&exe, &format!("{}\\{}", var("USERDOMAIN"), var("USERNAME"))).encode_utf16()).flat_map(u16::to_le_bytes).collect();
-        quick = std::fs::write(&file, xml).is_ok() && task(&["/Create", "/TN", "RX360", "/XML", &file.to_string_lossy(), "/F"]);
-        let _ = std::fs::remove_file(file);
-    } else {
-        task(&["/Delete", "/TN", "RX360", "/F"]);
-    }
-    if background && !boot || boot && !quick {
-        run.set_string("RX360", format!("\"{exe}\" {}", if boot { "--boot" } else { "--background" })).map_err(|e| e.to_string())
+    let no = |e: String| format!("Windows did not accept that: {e}");
+    let run = windows_registry::CURRENT_USER.create(RUN).map_err(|e| no(e.to_string()))?;
+    if w.boot || w.background {
+        let exe = std::env::current_exe().map_err(|e| no(e.to_string()))?;
+        run.set_string("RX360", format!("\"{}\" {}", exe.display(), if w.boot { "--boot" } else { "--background" })).map_err(|e| no(e.to_string()))?;
     } else {
         // It may not be there, which is just as good.
         let _ = run.remove_value("RX360");
-        Ok(())
+    }
+    if w.old_task {
+        remove_old_task().map_err(|_| "An older version left a task called RX360 in Task Scheduler. Please delete it there")?;
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn remove_old_task() -> windows::core::Result<()> {
+    use windows::{
+        Win32::System::{Com::*, TaskScheduler::*, Variant::VARIANT},
+        core::BSTR,
+    };
+    let name = BSTR::from("RX360");
+    // SAFETY: plain COM calls on objects that live for this function, on a thread that shares none of them.
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let service: ITaskService = CoCreateInstance(&TaskScheduler, None, CLSCTX_INPROC_SERVER)?;
+        let none = VARIANT::default();
+        service.Connect(&none, &none, &none, &none)?;
+        let folder = service.GetFolder(&BSTR::from("\\"))?;
+        if folder.GetTask(&name).is_err() {
+            return Ok(());
+        }
+        folder.DeleteTask(&name, 0)
     }
 }
 
 #[cfg(not(windows))]
-pub fn start_with_windows(_: bool, _: bool, _: &std::path::Path) -> Result<(), String> {
-    Err("only Windows can do this".into())
+pub fn start_with_windows(_: AtStart) -> Result<(), String> {
+    Err("Only Windows can do this".into())
 }
 
 /// Only one copy runs at a time. Returns false if there is one already, after telling it to show
@@ -671,12 +668,6 @@ mod tests {
         assert_eq!(super::data_dir_in(&base), new);
         assert_eq!(std::fs::read_to_string(new.join("settings.json")).unwrap(), "mine");
         std::fs::remove_dir_all(base).unwrap();
-    }
-
-    #[test]
-    fn the_start_up_task_survives_odd_names() {
-        let t = super::boot_task(r"C:\R&D\rx360.exe", r"PC\me");
-        assert!(t.contains(r"<Command>C:\R&amp;D\rx360.exe</Command><Arguments>--boot</Arguments>") && t.contains(r"<UserId>PC\me</UserId>"));
     }
 
     #[test]

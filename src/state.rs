@@ -6,7 +6,7 @@ use crate::{
     friends::Friends,
     guide::{Control, Guide, MediaKey, Player},
     library::{Book, Game, Source, Swap, unix_now},
-    lists::{Entry, Keys, Question},
+    lists::{Answer, Entry, Keys, Question},
     osk::Osk,
     pad::{Battery, Pads},
     picker::{Ask, Picker},
@@ -196,6 +196,8 @@ pub struct Settings {
     pub boot: bool,
     /// Where this program was when Windows was last told to start it.
     pub startup_exe: String,
+    /// The scheduled task of versions before 0.6.2 is gone.
+    pub startup_listed: bool,
     /// A version of VacuumTube the user does not want to be asked about.
     pub tube_skip: String,
     pub accent: [u8; 3],
@@ -231,6 +233,7 @@ impl Default for Settings {
             startup: false,
             boot: false,
             startup_exe: String::new(),
+            startup_listed: false,
             tube_skip: String::new(),
             accent: ACCENTS[0].1,
             gamertag: String::new(),
@@ -311,7 +314,8 @@ pub enum Effect {
     /// Tell Windows whether to start this program.
     Startup,
     Browser,
-    TubeInstall,
+    /// Look for VacuumTube on this PC.
+    TubeLook,
     /// The Guide opened: give it a window of its own if a game is in front.
     GuideShown { over_game: bool },
     GuideGone { back_to_game: bool },
@@ -1003,9 +1007,15 @@ impl State {
         Some(if on { "On" } else { "Off" })
     }
 
-    /// This program was moved, so tell Windows again where it is.
-    pub fn again_startup(&mut self) {
-        self.fx.push(Effect::Startup);
+    /// Windows was told to start another copy of this program. Nothing about that changes unless the user says so.
+    pub fn ask_startup(&mut self, now: f64) {
+        self.question = Some(Question {
+            title: "Start this copy with Windows?".into(),
+            text: "You had RX360 start with Windows, but this copy is new or was moved. If you say yes, it is listed under Startup apps in Task Manager.".into(),
+            answers: vec![("Yes, start this copy", Answer::StartHere(true)), ("No, do not start with Windows", Answer::StartHere(false)), ("Ask me next time", Answer::Nothing)],
+            sel: 2,
+            opened: now,
+        });
     }
 
     /// Whether pasting would hand over a key that is being asked for.

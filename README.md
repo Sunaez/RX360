@@ -7,10 +7,33 @@ See [Credits](#credits).
 
 ## Download
 
-[Download rx360.exe](https://github.com/Sunaez/RX360/raw/main/download/rx360.exe) (version 0.6.1, 64-bit Windows 10 or 11) and run it. There is nothing to install.
+[Download rx360.exe](https://github.com/Sunaez/RX360/raw/main/download/rx360.exe) (version 0.6.2, 64-bit Windows 10 or 11) and run it. There is nothing to install.
 
-The file is not signed, so Windows may warn about it the first time: choose More info, then Run anyway.
 It has been tested under Wine and on Linux, but not yet on a real Windows PC.
+
+### Is it safe?
+
+The file is not signed, because that needs a paid certificate, so Windows does not know who made it and may
+warn about it. Version 0.6.1 was stopped by Microsoft Defender as `Behavior:Win32/Execution.A!ml`, which is a
+guess by a computer model from what a program does. Version 0.6.2 no longer does the things most like it:
+
+- It **never downloads or runs an installer**, and never starts hidden commands.
+- It **never changes what starts with Windows** unless you say so, and then only through the ordinary list
+  of startup apps in Task Manager.
+- It does not read Windows' record of the programs you open, and does not make up key presses.
+- It does not ask for administrator rights, and takes Windows' own libraries only from the Windows folder.
+
+What it does do: read which games and apps are installed and which windows are open, listen for the controller
+and Ctrl+Alt+G, start what you choose, and fetch pictures and names from Steam, SteamGridDB, Microsoft and
+GitHub over a secure connection.
+
+Please leave your antivirus on. If it stops RX360, leave the file blocked and
+[open an issue](https://github.com/Sunaez/RX360/issues) with the name it gives. You can check that a download
+is the file published here by comparing the output of `certutil -hashfile rx360.exe SHA256` with
+[rx360.exe.sha256](download/rx360.exe.sha256), ask
+[Microsoft to look at it](https://www.microsoft.com/en-us/wdsi/filesubmission), or build it yourself.
+
+Keep `rx360.exe` in a folder of its own, not in Downloads, where other files could get next to it.
 
 ## Controls
 
@@ -41,8 +64,7 @@ Switch controllers are also read. The Guide shows the battery of a wireless Xbox
 
 ## Games, apps and pins
 
-- **Home** shows what you opened last, games and apps together. For apps it also uses Windows' own record
-  of what was opened from the Start menu. That record stays on this PC.
+- **Home** shows what you opened last, games and apps together. Only what you open from RX360 counts for apps.
 - **My Games**, **My Apps** and **My Pins** have three menus under the heading: Sort by; Show me, which
   filters by genre or by where the game comes from; and View, which is one row of large covers or a grid.
   Each of the three remembers its own. Genres come from Steam.
@@ -59,12 +81,12 @@ Switch controllers are also read. The Guide shows the battery of a wireless Xbox
 
 The YouTube tile opens [VacuumTube](https://github.com/shy1132/VacuumTube), which shows YouTube's
 television layout and works with a controller. It is a separate program by shy1132 under the MIT licence.
-RX360 does not contain it. If you do not have it, pressing the tile downloads its installer (about
-230 MB) from its GitHub releases, checks that it arrived whole, and installs it for your user only. The
-tile is grey and shows the progress until it is ready.
+RX360 does not contain it and does not install it. If you do not have it, pressing the tile asks whether to
+open its download page on GitHub in your browser, or YouTube's website. Once you have installed it, press the
+tile again.
 
-RX360 looks for a new version each time it starts. If there is one, the tile says Update, and pressing it
-asks first. You can update, keep the one you have, or skip that version.
+If you have it, RX360 looks for a newer version each time it starts. If there is one, pressing the tile offers
+its download page. You can also keep the one you have, or skip that version.
 
 ## Profile
 
@@ -101,11 +123,12 @@ Both are in Settings > Start-Up, and off at first.
 
 - **Start with Windows** waits in the background, so that the Guide button opens the Guide over whatever
   you are doing. Closing the dashboard's window leaves this running; Settings > Exit ends it.
-- **Open the dashboard at start-up** opens the dashboard as soon as you sign in. It uses a Windows scheduled task, because
-  Windows holds back ordinary startup programs for a while. If Windows does not allow the task, it becomes
-  an ordinary startup program. You may have to bring it forward yourself if something else opens over it.
+- **Open the dashboard at start-up** opens the dashboard after you sign in. Windows starts such programs a few
+  seconds after the desktop. You may have to bring it forward yourself if something else opens over it.
 
-If you move `rx360.exe`, open it once from its new place to put this right.
+Both use the ordinary list of startup apps, where Task Manager can also turn them off. If you move `rx360.exe`
+or use a new copy, it asks before anything changes. Versions before 0.6.2 used a scheduled task, which is
+removed when you answer yes or no.
 
 ## Guide
 
@@ -204,7 +227,7 @@ and `rx360 --bench 540` times frames against a 540 Hz screen.
 | `shelf.rs`, `lists.rs` | My Games, My Apps, My Pins and details; choosing an app, questions |
 | `settings.rs`, `gamer.rs` | the settings menus; choosing a gamer picture |
 | `guide.rs`, `recall.rs` | the Guide's sections, rows and player; which game was in front last |
-| `friends.rs`, `tube.rs` | Steam friends; installing and updating VacuumTube |
+| `friends.rs`, `tube.rs` | Steam friends; finding VacuumTube |
 | `scene.rs`, `screens.rs` | state and time to quads and text |
 | `render.rs`, `shader.wgsl` | draws them with wgpu |
 | `images.rs`, `brands.rs` | decodes pictures on worker threads; service logos |

@@ -89,8 +89,8 @@ mod win {
             match ask {
                 Some(Ask::Watch(on)) => watched = on,
                 Some(Ask::Press(k)) => {
-                    if press(k, session.as_ref()).is_err() {
-                        crate::platform::media(k);
+                    if let Err(e) = press(k, session.as_ref()) {
+                        eprintln!("media: {e}");
                     }
                     // Give the app a moment to react before looking.
                     std::thread::sleep(Duration::from_millis(60));
@@ -170,7 +170,7 @@ mod win {
         unsafe { Ok((s.GetMasterVolumeLevelScalar()?, s.GetMute()?.as_bool())) }
     }
 
-    /// An error means the key itself should be pressed instead.
+    /// Ask the app that plays, or Windows for the volume. No key presses are made up.
     fn press(k: MediaKey, s: Option<&Session>) -> Result<()> {
         let none = || windows::core::Error::from(windows::Win32::Foundation::E_FAIL);
         let done = |b: bool| if b { Ok(()) } else { Err(none()) };

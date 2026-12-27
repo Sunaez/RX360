@@ -167,7 +167,7 @@ impl State {
             Item::Hidden => ("hide", "Hidden games and apps", self.book.hidden.len().to_string(), "Shows what you have hidden, so that you can bring it back."),
             Item::Rescan => ("refresh", "Look for games and apps again", none(), "After installing something, or to fetch artwork that is missing."),
             Item::Startup => ("clock", "Start with Windows", on(s.startup), "Waits in the background from the moment you sign in, so that the Guide button works right away."),
-            Item::Boot => ("play", "Open the dashboard at start-up", on(s.boot), "Opens the dashboard as soon as you sign in to Windows."),
+            Item::Boot => ("play", "Open the dashboard at start-up", on(s.boot), "Opens the dashboard a few seconds after you sign in to Windows."),
             Item::DataFolder => ("folder", "Open the data folder", none(), "Settings, artwork and pictures of your own are kept there."),
             Item::Website => ("globe", "RX360 on GitHub", none(), "New versions, help and the source code."),
             Item::About => ("info", "Version", env!("CARGO_PKG_VERSION").into(), "RX360, after DashX360 by zivvoz."),

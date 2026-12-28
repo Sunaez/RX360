@@ -3,6 +3,11 @@
 What is under a version here is what its release says on GitHub. A version without a section here lists its commits
 there instead.
 
+## 0.8.4
+
+- Nothing changes in RX360 itself. A build that gets stuck now stops after 20 minutes, so it cannot hold up the
+  releases after it.
+
 ## 0.8.2
 
 - New animations for starting, signing in, putting the dashboard away and turning the launcher off. At the

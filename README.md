@@ -164,9 +164,10 @@ only to Steam.
 
 ## Achievements
 
-Press X on a Steam game and choose Achievements. It shows each one with its picture and description from Steam,
-and when you unlocked it, newest first. It uses the same Steam key as Friends. Y opens Steam's own page. Secret
-achievements stay secret until you unlock them.
+Press X on a Steam game and choose Achievements. Each has its picture and description from Steam, how many of all
+players have it, and when you unlocked it. Yours come first, the newest at the top. Then come the locked ones, from
+what most players have to what fewest have. Rare means that fewer than one player in ten has it. Secret achievements
+stay secret until you unlock them. It uses the same Steam key as Friends. Y opens Steam's own page.
 
 To show this, Steam is sent your key, your Steam number and the game's app number.
 

@@ -452,12 +452,15 @@ fn achievements(l: &mut Layer, s: &State, v: &List, g: &Group, now: f64) {
         let hide = one.secret && !got;
         let ink = if got || on { WHITE } else { grey(1.0, 0.62) };
         let (name, about) = if hide { (tr("Secret achievement"), tr("Keep playing to unlock it.")) } else { (one.name.as_str().into(), one.about.as_str().into()) };
-        l.raw(clip, &name, 19.0, 600, ink, x + h + 10.0, y + 7.0, Align::Left, w - h - 240.0, 1);
-        l.raw(clip, &about, 16.0, 400, ink, x + h + 10.0, y + 32.0, Align::Left, w - h - 240.0, 1);
-        // Steam does not know when for some old ones.
-        if let Some(t) = one.unlocked.filter(|t| *t > 0) {
-            l.raw(clip, &ago(t, today), 16.0, 400, ink, x + w - 216.0, y + 20.0, Align::Right, 200.0, 1);
+        l.raw(clip, &name, 19.0, 600, ink, x + h + 10.0, y + 7.0, Align::Left, w - h - 260.0, 1);
+        l.raw(clip, &about, 16.0, 400, ink, x + h + 10.0, y + 32.0, Align::Left, w - h - 260.0, 1);
+        if let Some(p) = one.players {
+            l.raw(clip, &t!("{}.{}% of players", p / 10, p % 10), 16.0, 600, ink, x + w - 236.0, y + 9.0, Align::Right, 220.0, 1);
         }
+        // Steam does not know when for some old ones.
+        let when = one.unlocked.filter(|t| *t > 0).map(|t| ago(t, today));
+        let more: Vec<String> = one.rare().then(|| tr("Rare").into_owned()).into_iter().chain(when).collect();
+        l.raw(clip, &more.join("   |   "), 16.0, 400, ink, x + w - 236.0, y + 32.0, Align::Right, 220.0, 1);
     }
     let x = button(l, g, 112.0, "Y", Y, "Open in Steam");
     button(l, g, x, "B", B, "Back");

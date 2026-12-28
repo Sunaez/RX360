@@ -1416,7 +1416,7 @@ mod tests {
             draw(&s, t + 0.5);
             s.achievements_reply(Reply::Failed(1, "This game has no achievements."));
             draw(&s, t + 0.5);
-            let list = vec![Achievement { secret: true, ..Default::default() }, Achievement { unlocked: Some(1), ..Default::default() }];
+            let list = vec![Achievement { secret: true, ..Default::default() }, Achievement { unlocked: Some(1), players: Some(13), ..Default::default() }];
             s.achievements_reply(Reply::List { app: 1, list });
             draw(&s, t + 0.5);
         }

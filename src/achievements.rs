@@ -26,6 +26,15 @@ pub struct Achievement {
     /// The colour picture if unlocked, else the grey one.
     pub picture: String,
     pub icon: Option<PathBuf>,
+    /// How many of all who play the game have it, in tenths of a percent.
+    pub players: Option<u16>,
+}
+
+impl Achievement {
+    /// Fewer than one player in ten has it.
+    pub fn rare(&self) -> bool {
+        self.players.is_some_and(|p| p < 100)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -52,9 +61,9 @@ pub enum Reply {
     Failed(u32, &'static str),
 }
 
-/// The newest unlocked first, then the locked ones as Steam lists them.
+/// The newest unlocked first, then the locked ones from what most players have to what fewest have.
 pub fn order(v: &mut [Achievement]) {
-    v.sort_by_key(|a| std::cmp::Reverse((a.unlocked.is_some(), a.unlocked)));
+    v.sort_by_key(|a| std::cmp::Reverse((a.unlocked, a.players)));
 }
 
 impl State {
@@ -117,6 +126,15 @@ mod tests {
 
     fn one(name: &str, unlocked: Option<u64>) -> Achievement {
         Achievement { id: name.into(), name: name.into(), unlocked, ..Default::default() }
+    }
+
+    #[test]
+    fn locked_ones_go_from_common_to_rare() {
+        let has = |name: &str, unlocked, players| Achievement { players, ..one(name, unlocked) };
+        let mut v = [has("unknown", None, None), has("rare", None, Some(13)), has("had", Some(5), Some(1)), has("common", None, Some(739)), has("no date", Some(0), Some(900)), has("some", None, Some(100))];
+        order(&mut v);
+        assert_eq!(v.each_ref().map(|a| &*a.name), ["had", "no date", "common", "some", "rare", "unknown"]);
+        assert_eq!(v.map(|a| a.rare()), [true, false, false, false, true, false]);
     }
 
     #[test]

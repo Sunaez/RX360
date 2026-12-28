@@ -4,7 +4,8 @@ What is under a version here is what its release says on GitHub.
 
 ## Not released yet
 
-- A Steam game's achievements are shown in RX360, with their pictures, descriptions and when you unlocked them.
+- A Steam game's achievements are shown in RX360, with their pictures, descriptions, how many players have
+  them and when you unlocked them.
 
 ## 0.7.1
 

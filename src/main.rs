@@ -765,9 +765,10 @@ impl App {
                 }
                 Effect::Achievements(app) => {
                     let key = self.state.settings.steam_key.clone();
+                    let language = lang::code(&self.state.settings.language);
                     self.away(move |dir, proxy| {
                         let send = |r| proxy.send_event(Msg::Achievements(r)).is_ok();
-                        art::achievements(art::Sites::default(), &key, platform::steam_user(), app, &dir.join("art/achievements"), send);
+                        art::achievements(art::Sites::default(), &key, platform::steam_user(), app, &language, &dir.join("art/achievements"), send);
                     });
                 }
                 Effect::ShowFile(p) => {

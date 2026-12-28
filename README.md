@@ -162,6 +162,16 @@ Steam's key page, register one, copy it, then press X. Your friends list must be
 and Steam must have been signed in on this PC. The key is kept as plain text in `settings.json` and is sent
 only to Steam.
 
+## Achievements
+
+Press X on a Steam game and choose Achievements. It shows what you have unlocked, newest first, with the same
+Steam key as Friends. Y opens Steam's own page. Secret achievements stay secret until you unlock them.
+
+Gamerscore is meant to come from the Xbox list of the same game, matched by name or else by description. RX360
+has no source for Xbox lists yet, so it says that gamerscore is unavailable. It never makes numbers up.
+
+To show this, Steam is sent your key, your Steam number and the game's app number.
+
 ## Starting with Windows
 
 Both are in Settings > Start-Up, and off at first.

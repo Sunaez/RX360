@@ -2,6 +2,10 @@
 
 What is under a version here is what its release says on GitHub.
 
+## Not released yet
+
+- A Steam game's achievements are shown in RX360, in the style of the Xbox 360. Gamerscore is not shown yet.
+
 ## 0.7.1
 
 - The Guide is light or dark like the apps in Windows, and changes along with them. To always have one of the two,

@@ -95,6 +95,7 @@ pub enum Do {
     Pin,
     Artwork,
     Open(&'static str),
+    Achievements,
     Update,
     Rename,
     ShowFile,
@@ -109,6 +110,8 @@ pub enum Screen {
     Details(Details),
     Chooser(Purpose, List),
     Friends(List),
+    /// One Steam game's.
+    Achievements(List),
     Settings(Page, List),
     /// All the folders of gamer pictures, or one of them.
     Gamer(Option<usize>, List),
@@ -573,7 +576,7 @@ impl State {
         v.push(row("Change Artwork", "brush", Do::Artwork));
         if g.source == Source::Steam {
             v.push(row("Store Page", "bag", Do::Open("steam://store/")));
-            v.push(row("Achievements", "trophy", Do::Open("steam://url/SteamIDAchievementsPage/")));
+            v.push(row("Achievements", "trophy", Do::Achievements));
             v.push(row("Steam Properties", "gear", Do::Open("steam://gameproperties/")));
         }
         if g.source == Source::Own {
@@ -647,6 +650,11 @@ impl State {
                         let id = target.rsplit('/').next().unwrap_or_default();
                         self.fx.push(Effect::Open { target: format!("{url}{id}"), args: String::new(), what: What::Link });
                     }
+                    Do::Achievements => {
+                        if let Some(app) = target.rsplit('/').next().and_then(|id| id.parse().ok()) {
+                            self.open_achievements(app, g.title, now);
+                        }
+                    }
                     Do::Rename => self.open_entry(EntryFor::Rename { app: r.app, target }, g.title, now),
                     Do::ShowFile => self.fx.extend(g.place.map(Effect::ShowFile)),
                     Do::Remove => self.ask_remove(r, now),
@@ -717,7 +725,7 @@ impl State {
                 now < s.opened + 0.2 || !s.scroll.done(now) || s.scales.values().any(|t| !t.done(now)) || s.menu.as_ref().is_some_and(|m| now < m.opened + 0.2)
             }
             Screen::Details(d) => now < d.opened + 0.3,
-            Screen::Chooser(_, l) | Screen::Friends(l) | Screen::Settings(_, l) | Screen::Gamer(_, l) | Screen::People(l) => now < l.opened + 0.2 || !l.scroll.done(now),
+            Screen::Chooser(_, l) | Screen::Friends(l) | Screen::Achievements(l) | Screen::Settings(_, l) | Screen::Gamer(_, l) | Screen::People(l) => now < l.opened + 0.2 || !l.scroll.done(now),
         })
     }
 }

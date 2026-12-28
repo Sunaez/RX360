@@ -48,6 +48,7 @@ pub fn draw([l, top, over]: [&mut Layer; 3], s: &State, screen: &Screen, pics: P
         Screen::Details(d) => details(l, s, d, g, now),
         Screen::Chooser(p, v) => chooser(l, s, p, v, &rise(g, v.opened, now), now),
         Screen::Friends(v) => friends(l, s, v, &rise(g, v.opened, now), now),
+        Screen::Achievements(v) => achievements(l, s, v, &rise(g, v.opened, now), now),
         Screen::Gamer(at, v) => pictures(l, s, *at, v, &rise(g, v.opened, now), now),
         Screen::People(v) => people(l, s, v, pics, &rise(g, v.opened, now)),
         Screen::Settings(p, v) => settings(l, s, *p, v, pics, &rise(g, v.opened, now), now),
@@ -386,6 +387,99 @@ fn friends(l: &mut Layer, s: &State, v: &List, g: &Group, now: f64) {
         x = button(l, g, x, "X", X, "Join game");
     }
     x = button(l, g, x, "Y", Y, "Profile");
+    button(l, g, x, "B", B, "Back");
+}
+
+const ACH_ROW: f64 = 68.0;
+/// The green of the Xbox 360, for what is unlocked.
+const UNLOCKED: u32 = 0x5DC21E;
+
+fn achievement_rect(i: usize, up: f64) -> [f64; 4] {
+    [LIST_X, LIST_Y + (i as f64 - up) * ACH_ROW, LIST_W, ACH_ROW - 6.0]
+}
+
+/// The G in a circle that gamerscore is written after.
+fn gamerscore_mark(l: &mut Layer, g: &Group, x: f64, y: f64, k: f64, lit: bool) {
+    l.round(g, [x, y, k, k], if lit { WHITE } else { grey(1.0, 0.45) }, k / 2.0);
+    l.raw(g, "G", k * 0.68, 700, grey(0.12, 1.0), x, y + k * 0.04, Align::Centre, k, 1);
+}
+
+fn achievements(l: &mut Layer, s: &State, v: &List, g: &Group, now: f64) {
+    let a = &s.achievements;
+    l.text(g, "achievements", 44.0, 300, WHITE, LIST_X, 40.0, Align::Left, 500.0, 1);
+    l.raw(g, &a.title, 19.0, 600, grey(1.0, 0.85), LIST_X, 106.0, Align::Left, 440.0, 1);
+    let line = |l: &mut Layer, n: usize, t: &str| l.text(g, t, 22.0, if n == 0 { 400 } else { 300 }, WHITE, LIST_X, 200.0 + n as f64 * 40.0, Align::Left, 1110.0, 1);
+    match a.stage {
+        crate::achievements::Stage::NoKey => {
+            line(l, 0, "To show achievements, Steam needs a key of your own. It is free.");
+            line(l, 1, "1.  Press A to open Steam's website, and sign in.");
+            line(l, 2, "2.  Register a key there. Any domain name will do, such as localhost.");
+            line(l, 3, "3.  Copy the key, come back here and press X, or Ctrl+V.");
+            line(l, 4, "The key stays on this PC. Do not show it to anyone.");
+            let x = button(l, g, 112.0, "A", A, "Open website");
+            let x = button(l, g, x, "X", X, "Paste key");
+            button(l, g, x, "B", B, "Back");
+            return;
+        }
+        crate::achievements::Stage::Busy => line(l, 0, "Asking Steam about achievements"),
+        crate::achievements::Stage::Failed(why) => line(l, 0, why),
+        crate::achievements::Stage::Ready => {}
+    }
+    if a.stage != crate::achievements::Stage::Ready {
+        let mut x = 112.0;
+        if matches!(a.stage, crate::achievements::Stage::Failed(_)) {
+            x = button(l, g, x, "X", X, "Try again");
+        }
+        button(l, g, x, "B", B, "Back");
+        return;
+    }
+
+    let done = a.list.iter().filter(|x| x.unlocked.is_some()).count();
+    let right = LIST_X + LIST_W;
+    l.raw(g, &t!("{} of {} unlocked", done, a.list.len()), 19.0, 300, WHITE, 540.0, 106.0, Align::Left, 300.0, 1);
+    let bar = [540.0, 134.0, 300.0, 6.0];
+    l.fill(g, bar, grey(1.0, 0.18));
+    l.fill(g, [bar[0], bar[1], bar[2] * done as f64 / a.list.len().max(1) as f64, bar[3]], hex(UNLOCKED));
+    match a.score {
+        Some(score) => {
+            gamerscore_mark(l, g, right - 340.0, 58.0, 34.0, true);
+            l.raw(g, &format!("{} / {}", score.earned, score.total), 34.0, 300, WHITE, right - 296.0, 52.0, Align::Left, 296.0, 1);
+            if score.unmatched > 0 {
+                l.raw(g, &t!("{} only on Xbox", score.unmatched), 15.0, 400, grey(1.0, 0.7), right - 300.0, 106.0, Align::Right, 300.0, 1);
+            }
+        }
+        None => l.text(g, "Xbox gamerscore unavailable", 19.0, 400, grey(1.0, 0.7), right - 360.0, 60.0, Align::Right, 360.0, 1),
+    }
+
+    let up = v.scroll.at(now);
+    let clip = &Group { clip: g.rect([0.0, LIST_Y - 4.0, 1280.0, ACH_ROW * crate::achievements::ROWS as f64]), ..*g };
+    for (i, one) in a.list.iter().enumerate().skip(up as usize).take(crate::achievements::ROWS + 1) {
+        let r = achievement_rect(i, up);
+        let [x, y, w, h] = r;
+        let got = one.unlocked.is_some();
+        let on = i == v.sel;
+        panel(l, s, clip, r, on, if got { 0.46 } else { 0.3 });
+        let pic = [x + 6.0, y + 6.0, h - 12.0, h - 12.0];
+        match &one.icon {
+            Some(p) => l.photo(clip, pic, file(p), 0.0),
+            None => l.image(clip, pic, "icon:trophy".into()),
+        }
+        if got {
+            l.fill(clip, [x + h - 2.0, y + 8.0, 3.0, h - 16.0], hex(UNLOCKED));
+        }
+        let hide = one.secret && !got;
+        let ink = if got || on { WHITE } else { grey(1.0, 0.62) };
+        let (name, about) = if hide { (tr("Secret achievement"), tr("Keep playing to unlock it.")) } else { (one.name.as_str().into(), one.about.as_str().into()) };
+        l.raw(clip, &name, 19.0, 600, ink, x + h + 10.0, y + 7.0, Align::Left, w - h - 190.0, 1);
+        l.raw(clip, &about, 15.0, 400, ink, x + h + 10.0, y + 34.0, Align::Left, w - h - 190.0, 1);
+        if let Some(n) = one.score {
+            gamerscore_mark(l, clip, x + w - 106.0, y + 18.0, 26.0, got);
+            l.raw(clip, &n.to_string(), 24.0, 300, ink, x + w - 72.0, y + 13.0, Align::Left, 64.0, 1);
+        } else {
+            l.raw(clip, "–", 24.0, 300, grey(1.0, 0.45), x + w - 72.0, y + 13.0, Align::Left, 64.0, 1);
+        }
+    }
+    let x = button(l, g, 112.0, "Y", Y, "Open in Steam");
     button(l, g, x, "B", B, "Back");
 }
 
@@ -750,6 +844,7 @@ pub fn hit(s: &State, screen: &Screen, x: f64, y: f64, now: f64) -> Option<Hit> 
         }
         Screen::Details(d) => (0..s.details_rows(d).len()).find(|&i| inside(detail_rect(i))).map(Hit::Row),
         Screen::Chooser(p, v) => row(v, LIST_W, s.choices(p).len()),
+        Screen::Achievements(v) => (0..s.achievements.list.len()).find(|&i| inside(achievement_rect(i, v.scroll.at(now)))).filter(|_| y >= LIST_Y).map(Hit::Row),
         Screen::Settings(p, v) => row(v, LOOK_W, p.items().len()),
         Screen::Gamer(at, v) => (0..s.gamer_cells(*at).len()).find(|&i| inside(cell_rect(*at, i, v.scroll.at(now)))).filter(|_| y >= LIST_Y).map(Hit::Row),
         Screen::People(_) => (0..(s.people.list.len() + 1).min(MOST)).find(|&i| inside(person_rect(i))).map(Hit::Row),

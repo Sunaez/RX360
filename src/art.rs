@@ -3,7 +3,7 @@
 //! Steam games are looked up by number. Other games are looked up by title, and only the same title,
 //! give or take an edition such as "Remastered", is used, because a wrong cover is worse than none.
 use crate::{
-    friends,
+    achievements, friends,
     gamer::Folder,
     library::{Game, Info},
     picker::{Ask, Kind, Match, Pic, Reply},
@@ -724,6 +724,64 @@ pub fn gamer_pictures(dir: &Path, want: Vec<String>, send: impl Fn(String, Optio
             });
         }
     });
+}
+
+/// Ask Steam what a game's achievements are and which the user has, then get their pictures.
+pub fn achievements(sites: Sites, key: &str, user: Option<u64>, app: u32, dir: &Path, send: impl Fn(achievements::Reply) -> bool) {
+    use achievements::Reply as R;
+    const DOWN: &str = "Steam cannot be reached. Press X to try again.";
+    let fail = |why| {
+        send(R::Failed(app, why));
+    };
+    let Some(user) = user else { return fail("Open Steam on this PC and sign in first.") };
+    let c = Client::new(sites, "");
+    let ask = |path: &str, more: (&str, &str)| c.json(&format!("{}/ISteamUserStats/{path}/", c.sites.api), &[("key", key), ("appid", &app.to_string()), more]);
+    let schema = match ask("GetSchemaForGame/v2", ("l", "english")) {
+        Ok(v) => v,
+        Err(Fail::Trouble) => return fail(DOWN),
+        Err(_) => return fail("Steam did not give this game's achievements. Check your key under Friends."),
+    };
+    let text = |v: &Value, k: &str| v[k].as_str().unwrap_or_default().to_string();
+    let all = schema["game"]["availableGameStats"]["achievements"].as_array();
+    let Some(all) = all.filter(|a| !a.is_empty()) else { return fail("This game has no achievements.") };
+    let mine = match ask("GetPlayerAchievements/v0001", ("steamid", &user.to_string())) {
+        Ok(v) => v,
+        Err(Fail::Trouble) => return fail(DOWN),
+        Err(_) => return fail("Steam keeps your game details private. Change that in Steam, under Profile > Privacy."),
+    };
+    let when: HashMap<&str, u64> = mine["playerstats"]["achievements"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|a| a["achieved"].as_u64() == Some(1))
+        .filter_map(|a| Some((a["apiname"].as_str()?, a["unlocktime"].as_u64().unwrap_or(0))))
+        .collect();
+    let list: Vec<achievements::Achievement> = all
+        .iter()
+        .map(|a| {
+            let id = text(a, "name");
+            let unlocked = when.get(id.as_str()).copied();
+            let picture = text(a, if unlocked.is_some() { "icon" } else { "icongray" });
+            let secret = a["hidden"].as_u64() == Some(1);
+            achievements::Achievement { name: text(a, "displayName"), about: text(a, "description"), secret, unlocked, picture, id, ..Default::default() }
+        })
+        .collect();
+    // There is no source of Xbox lists yet, so there is no gamerscore. It is never made up.
+    let pictures: Vec<(String, String)> = list.iter().map(|a| (a.id.clone(), a.picture.clone())).collect();
+    let dir = dir.join(app.to_string());
+    if !send(R::List { app, list, xbox: None }) || fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    for (id, picture) in pictures.into_iter().filter(|p| !p.1.is_empty()) {
+        let name: String = picture.rsplit('/').next().unwrap_or_default().chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
+        let to = dir.join(format!("{name}.x"));
+        let have = ["jpg", "png"].iter().map(|e| to.with_extension(e)).find(|p| p.is_file());
+        if let Some(p) = have.or_else(|| c.save(&[picture], &to).ok())
+            && !send(R::Icon(app, id, p))
+        {
+            return;
+        }
+    }
 }
 
 /// Ask Steam who is online, then get their pictures. `send` returns false to stop.

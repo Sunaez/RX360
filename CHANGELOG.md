@@ -4,6 +4,10 @@ What is under a version here is what its release says on GitHub.
 
 ## Unreleased
 
+- New animations for starting, signing in, putting the dashboard away and turning the launcher off.
+- The Guide opens more slowly, fanning out its sections and bringing in the rows one after another.
+- The Steam profile has the Steam logo.
+
 - X in the Guide signs out of your profile, after asking. Signed out, the Guide has Sign In and Create Profile, and
   X signs in. Y in the Guide goes to Home.
 - The Guide shows the number, from 1 to 8, of the controller you are using.

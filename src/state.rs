@@ -527,6 +527,8 @@ pub struct State {
     /// What is open, and what is being opened or closed.
     pub live: Play,
     pub people: People,
+    /// What is shown over everything for a moment.
+    pub interlude: Option<crate::interlude::Interlude>,
     /// The screen with the profiles is the one of the very first start.
     pub welcome: bool,
     /// Nobody is playing, until someone is chosen.
@@ -602,6 +604,7 @@ impl State {
             gamer: Default::default(),
             live: Play::default(),
             people: People::default(),
+            interlude: None,
             welcome: false,
             signed_out: false,
             pad_used: None,
@@ -991,6 +994,9 @@ impl State {
         if self.guide.is_some() {
             return self.guide_input(a, now);
         }
+        if self.interlude.is_some() {
+            return self.interlude_input(a, now);
+        }
         if self.live.starting.is_some() {
             return self.starting_input(a, now);
         }
@@ -1156,7 +1162,14 @@ impl State {
             }
             TileAction::DataFolder => self.fx.push(Effect::DataFolder),
             TileAction::About => self.say(concat!("RX360 ", env!("CARGO_PKG_VERSION"), ", after DashX360 by zivvoz"), now),
-            TileAction::Exit => self.fx.push(Effect::Exit),
+            TileAction::Exit => {
+                // Over a game there is nothing to be seen going.
+                let over = self.guide.as_ref().is_some_and(|g| g.over_game);
+                if !over {
+                    self.guide = None;
+                }
+                self.go(crate::interlude::Kind::Exiting, !over, now);
+            }
         }
     }
 
@@ -1267,6 +1280,7 @@ impl State {
     /// Finish anything whose time is up.
     pub fn tick(&mut self, now: f64) {
         self.guide_tick(now);
+        self.interlude_tick(now);
         self.friends_tick(now);
         self.play_tick(now);
         self.next_warning(now);
@@ -1285,6 +1299,7 @@ impl State {
             || self.meter.is_some()
             || self.guide_moving(now)
             || !self.entrance.done(now)
+            || self.interlude.is_some()
             || !self.bar_glow.done(now)
             || !self.screens_anim.done(now)
             || self.screens_moving(now)

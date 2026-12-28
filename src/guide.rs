@@ -17,8 +17,8 @@ pub const HOME: usize = 2;
 pub const MUSIC: usize = 3;
 /// Rows that fit in the Guide.
 pub const ROWS: usize = 7;
-pub const OPENING: f64 = 0.220;
-const CLOSING: f64 = 0.190;
+pub const OPENING: f64 = 0.460;
+pub const CLOSING: f64 = 0.280;
 /// One press can arrive twice, from the controller and from the system. Count it once.
 const DEBOUNCE: f64 = 0.350;
 
@@ -635,11 +635,12 @@ impl State {
                 self.stop_following();
                 self.close_guide(true, now);
                 // Nothing is drawn once the dashboard is gone, so there is no time to close slowly.
-                if self.guide.as_ref().is_some_and(|g| !g.over_game) {
+                let over = self.guide.as_ref().is_some_and(|g| g.over_game);
+                if !over {
                     self.guide = None;
                     self.fx.push(Effect::GuideGone { back_to_game: false });
                 }
-                self.fx.push(Effect::Leave);
+                self.go(crate::interlude::Kind::Leaving, !over, now);
             }
             Cmd::Home | Cmd::Settings => {
                 self.close_guide(false, now);
@@ -891,6 +892,7 @@ mod tests {
         let mut s = open(false);
         s.power_press(false, 6.0);
         select(&mut s, "Exit Dashboard", 6.1);
+        s.tick(8.0);
         let fx = s.take_effects();
         let at = |e| fx.iter().position(|f| *f == e).unwrap();
         assert!(at(Effect::GuideGone { back_to_game: false }) < at(Effect::Leave) && s.guide.is_none(), "all done before nothing is drawn any more");

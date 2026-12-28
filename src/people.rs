@@ -219,7 +219,7 @@ impl State {
         self.note_name();
         self.pop_screen(now);
         self.fx.extend([Effect::SaveSettings, Effect::SavePeople, Effect::SteamPicture]);
-        self.say(t!("Hello, {}", self.gamertag()), now);
+        self.signing_in(now);
     }
 
     /// Their Steam picture is wanted after all.
@@ -290,7 +290,7 @@ impl State {
                 self.play(Sound::Select);
                 if p.id == self.people.current {
                     if std::mem::take(&mut self.signed_out) {
-                        self.say(t!("Hello, {}", self.gamertag()), now);
+                        self.signing_in(now);
                     }
                     self.leave_screens(now);
                 } else {
@@ -330,7 +330,7 @@ impl State {
         self.shows.clear();
         self.history_changed();
         self.note_name();
-        self.say(t!("Hello, {}", self.gamertag()), now);
+        self.signing_in(now);
         let key = if self.settings.start_section.is_empty() { "home" } else { &self.settings.start_section };
         if let Some(i) = self.layout.tabs.iter().position(|t| t.key == key) {
             self.go_tab(i, now);
@@ -402,17 +402,17 @@ mod tests {
         assert!(s.screens.is_empty() && !s.people.list[0].plain && s.gamertag() == "Ann");
         assert!(s.take_effects().contains(&Effect::SavePeople), "so it is not asked again");
 
-        s.open_welcome(3.0);
-        s.input(Action::Right, 3.0);
-        s.input(Action::Activate, 3.0);
+        s.open_welcome(10.0);
+        s.input(Action::Right, 10.0);
+        s.input(Action::Activate, 10.0);
         assert!(s.people.list[0].plain && s.gamertag() == crate::platform::user_name());
 
-        s.open_welcome(4.0);
-        s.input(Action::Right, 4.0);
-        s.input(Action::Right, 4.0);
-        s.input(Action::Activate, 4.0);
+        s.open_welcome(20.0);
+        s.input(Action::Right, 20.0);
+        s.input(Action::Right, 20.0);
+        s.input(Action::Activate, 20.0);
         "Bo".chars().for_each(|c| s.type_char(c));
-        s.finish_entry(5.0);
+        s.finish_entry(21.0);
         assert!(s.people.list.len() == 1 && s.people.list[0].plain && s.gamertag() == "Bo" && s.screens.is_empty());
     }
 

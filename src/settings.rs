@@ -635,7 +635,7 @@ mod tests {
                 assert!(p == Page::Personalise || before.help.len() > 10, "{i:?} explains itself");
                 s.input(Action::Activate, 2.0);
                 let did = s.take_effects().iter().any(|e| !matches!(e, Effect::Play(_)));
-                assert!(did || s.screens.len() > 1 || s.toast.is_some() || s.entry.is_some() || s.question.is_some() || s.show_item(i).value != before.value, "{i:?}");
+                assert!(did || s.screens.len() > 1 || s.toast.is_some() || s.entry.is_some() || s.question.is_some() || s.interlude.is_some() || s.show_item(i).value != before.value, "{i:?}");
                 if before.steps && i != Item::Volume {
                     assert_ne!(s.show_item(i).value, before.value, "{i:?}");
                 }

@@ -343,6 +343,18 @@ pub fn run(args: &[String]) -> Res<()> {
                 s.pads = Some([Some(crate::pad::Battery::Level(2)), None, None, None]);
                 continue;
             }
+            "opening" => {
+                s.start_opening(t);
+                continue;
+            }
+            "signin" => {
+                s.signing_in(t);
+                continue;
+            }
+            "exit" => {
+                s.go(crate::interlude::Kind::Exiting, true, t);
+                continue;
+            }
             // The very first start, with a Steam account on the PC.
             "welcome" => {
                 s.profile = Some(crate::state::Profile { name: "SteamName".into(), picture: None });

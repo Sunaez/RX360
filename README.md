@@ -164,6 +164,9 @@ profile, it asks who is playing each time it is started or opened again. **Auto 
 Settings > Profile, signs one profile in without asking. Profiles have no passwords. Removing one moves
 its files to `%APPDATA%\RX360\profiles\removed`.
 
+RX360 has short animations of its own when it starts, when someone signs in and when it closes. **A** or **B**
+skips the first two, and Settings > Accessibility > Animations makes them faster or turns them off.
+
 In the Guide, **X** signs out, after asking. Signed out, the Guide offers to sign in or to make a new profile, and
 **X** signs in. Games that are open stay open. **Y** goes to Home. At the top of the Guide is the number of the
 controller you are using: Xbox controllers have the number Windows gives them, and others get the next free one,

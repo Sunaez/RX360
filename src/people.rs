@@ -31,14 +31,16 @@ pub struct Person {
 #[serde(default)]
 pub struct People {
     pub current: String,
-    /// Ask who it is when the dashboard starts.
+    /// Ask who it is when the dashboard starts, so it does not open as whoever had it last. Up to 0.8.1
+    /// this was `ask` and off unless chosen, so what was saved then is not read.
+    #[serde(rename = "ask_at_start")]
     pub ask: bool,
     pub list: Vec<Person>,
 }
 
 impl Default for People {
     fn default() -> Self {
-        Self { current: String::new(), ask: false, list: vec![Person::default()] }
+        Self { current: String::new(), ask: true, list: vec![Person::default()] }
     }
 }
 
@@ -282,6 +284,14 @@ mod tests {
         fs::write(dir.join("profiles.json"), r#"{"current":"..","list":[{"id":"..","name":"x"},{"id":"9","name":"gone"}]}"#).unwrap();
         assert_eq!(load(&dir, &mut vec![]), People::default(), "a folder is only ever one in profiles");
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn who_is_playing_is_asked_unless_that_was_turned_off() {
+        let read = |t: &str| serde_json::from_str::<People>(t).unwrap().ask;
+        assert!(read("{}") && read(r#"{"ask":false}"#), "the old setting was never a choice to begin with");
+        let off = People { ask: false, ..Default::default() };
+        assert!(!read(&serde_json::to_string(&off).unwrap()));
     }
 
     #[test]

@@ -2,6 +2,11 @@
 
 What is under a version here is what its release says on GitHub.
 
+## Unreleased
+
+- With more than one profile, RX360 now asks who is playing when it is started or opened again, instead of
+  opening as whoever used it last. To turn this off, use Settings > Profile > Ask who is playing.
+
 ## 0.8.1
 
 - RX360 can update itself. When the dashboard is opened it looks for a newer version, and Update now downloads

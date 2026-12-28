@@ -158,7 +158,8 @@ and Steam's own servers when you look at a folder. They belong to Microsoft and 
 they will be gone if those servers ever stop. The one you choose is kept on your PC.
 
 **Several people** can each have a profile, with pins, a history, a theme, a name and a picture of their own: Settings
-> Profile > Switch profile. RX360 can ask who is playing when it starts. Profiles have no passwords. Removing one moves
+> Profile > Switch profile. When there is more than one, RX360 asks who is
+playing each time it is started or opened again, which can be turned off under Settings > Profile. Profiles have no passwords. Removing one moves
 its files to `%APPDATA%\RX360\profiles\removed`.
 
 Steam is asked with your Steam number and the app numbers of your games. Microsoft

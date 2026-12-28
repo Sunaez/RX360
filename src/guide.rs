@@ -205,11 +205,29 @@ impl State {
         }
     }
 
+    /// What the power menu says about the row that is selected, or before it does something.
+    pub fn power_note(&self) -> &'static str {
+        let Some(g) = &self.guide else { return "" };
+        if let Some(Inner::Sure(_)) = g.inner {
+            return "Everything that is open will be closed. Save what you want to keep first.";
+        }
+        match self.guide_rows().get(g.row()).map(|r| &r.cmd) {
+            Some(Cmd::Leave) => "Puts the dashboard away. The Guide button still works, and Home in the Guide brings the dashboard back.",
+            Some(Cmd::PadOff) => "Turns off the wireless controller you are using.",
+            Some(Cmd::Turn(Power::Sleep)) => "Puts the PC to sleep. What is open stays open.",
+            Some(Cmd::Turn(Power::Restart)) => "Restarts the PC.",
+            Some(Cmd::Turn(Power::ShutDown)) => "Turns off the PC.",
+            Some(Cmd::Turn(Power::SignOut)) => "Signs you out of Windows.",
+            Some(_) => "Turns the launcher off. The Guide button does nothing until it is started again.",
+            None => "",
+        }
+    }
+
     fn power_rows(&self) -> Vec<Row> {
         let row = |label: &str, icon, cmd| plain(label, icon, cmd);
         let mut v = vec![];
         if !self.away {
-            v.push(Row { value: t!("Guide stays on"), ..row("Exit Dashboard", "exit", Cmd::Leave) });
+            v.push(row("Exit Dashboard", "exit", Cmd::Leave));
         }
         v.extend([
             row("Turn Off Controller", "pad", Cmd::PadOff),

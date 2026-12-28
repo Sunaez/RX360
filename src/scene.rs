@@ -1079,56 +1079,57 @@ pub(crate) fn hex(c: u32) -> Rgba {
     rgb([(c >> 16) as u8, (c >> 8) as u8, c as u8], 0)
 }
 
-const POWER_W: f64 = 500.0;
-/// The strip under the rows that says what the buttons do.
-const POWER_FOOT: f64 = 42.0;
+/// The power menu is laid out like the one of the Xbox 360: a tall white window with its choices at the bottom.
+const POWER: [f64; 4] = [370.0, 50.0, 540.0, 518.0];
+const POWER_HEAD: f64 = 50.0;
+const POWER_ROW: f64 = 36.0;
 
-/// The power menu, and where its rows start.
-fn power_rect(sure: bool, rows: usize) -> ([f64; 4], f64) {
-    let top = if sure { 128.0 } else { 70.0 };
-    let h = top + rows as f64 * GUIDE_ROW + POWER_FOOT;
-    let y = (700.0 - h) / 2.0;
-    ([(1280.0 - POWER_W) / 2.0, y, POWER_W, h], y + top)
+/// Where the rows of the power menu start.
+fn power_top(rows: usize) -> f64 {
+    POWER[1] + POWER[3] - rows as f64 * POWER_ROW
 }
 
-/// The power menu: a small window in the middle, with nothing of the Guide around it.
+/// The power menu, with nothing of the Guide around it.
 fn power(l: &mut Layer, s: &State, gd: &Guide, now: f64) {
     let (t, gone) = (now - gd.opened, gd.closing.map_or(0.0, |c| now - c));
     let full = Group { x: 0.0, y: 0.0, s: 1.0, a: Ease::CubicOut.at(t / 0.110) * (1.0 - Ease::SineIn.at(gone / 0.165)), clip: HUGE };
-    l.fill(&full, HUGE, [0.0, 0.0, 0.0, 0.65]);
-    let g = &full.zoomed(0.92 + 0.08 * Ease::CubicOut.at(t / OPENING), 640.0, 350.0);
-    let c = shades(s);
+    // What is behind it stays in view, as it did there.
+    l.fill(&full, HUGE, [0.0, 0.0, 0.0, 0.40]);
+    let g = &full.zoomed(0.92 + 0.08 * Ease::CubicOut.at(t / OPENING), 640.0, 306.0);
+    let strong = s.settings.high_contrast;
+    // It was always light, whatever the colours of the Guide are.
+    let (page, ink, soft, line) = if strong { (hex(0), WHITE, WHITE, grey(1.0, 0.6)) } else { (hex(0xFBFCFC), hex(0x4A4F54), hex(0x55595E), hex(0xDDE1E4)) };
+    let [x, y, w, h] = POWER;
+    l.shadow(g, [x + 5.0, y + 5.0, w, h], 16.0, 0.5);
+    l.fill(g, POWER, page);
+    if strong {
+        l.fill(g, [x, y + POWER_HEAD - 2.0, w, 2.0], WHITE);
+    } else {
+        l.grad(g, [x, y, w, POWER_HEAD], hex(0xA3ABBD), hex(0x5F687E), [0.0, 1.0]);
+        l.fill(g, [x, y, w, 1.0], grey(1.0, 0.5));
+    }
+    // The green ball with a question mark.
+    l.round(g, [x + 13.0, y + 11.0, 28.0, 28.0], hex(0x4F8A12), 14.0);
+    l.round(g, [x + 14.5, y + 12.0, 25.0, 24.0], hex(0x7DBB2A), 12.0);
+    l.round(g, [x + 18.0, y + 13.0, 18.0, 11.0], [1.0, 1.0, 1.0, 0.28], 5.5);
+    l.raw(g, "?", 20.0, 600, WHITE, x + 13.0, y + 11.0, Align::Centre, 28.0, 1);
+    l.text(g, s.guide_heading(), 23.0, 400, WHITE, x + 52.0, y + 9.0, Align::Left, w - 70.0, 1);
     let all = s.guide_rows();
-    let sure = matches!(gd.inner, Some(Inner::Sure(_)));
-    let (r, rows) = power_rect(sure, all.len());
-    let [x, y, w, h] = r;
-    l.shadow(g, [x + 8.0, y + 8.0, w, h], 24.0, 0.6);
-    l.fill(g, r, c.page);
-    l.fill(g, [x, y, w, 5.0], rgb(accent(s), 0));
-    if s.settings.high_contrast {
-        l.ring(g, r, c.edge, 0.0, 2.0);
-    }
-    l.tinted(g, [x + 22.0, y + 24.0, 26.0, 26.0], "icon:power".into(), c.ink);
-    l.text(g, s.guide_heading(), 25.0, 300, c.ink, x + 62.0, y + 20.0, Align::Left, w - 84.0, 1);
-    if sure {
-        l.text(g, "Everything that is open will be closed. Save what you want to keep first.", 17.0, 400, c.soft, x + 22.0, y + 66.0, Align::Left, w - 44.0, 2);
-    }
+    l.text(g, s.power_note(), 21.0, 400, soft, x + 26.0, y + POWER_HEAD + 22.0, Align::Left, w - 52.0, 5);
     for (i, r) in all.iter().enumerate() {
-        let (y, on) = (rows + i as f64 * GUIDE_ROW, i == gd.row());
-        l.fill(g, [x, y, w, GUIDE_ROW], if on { rgb(accent(s), 0) } else { c.page });
-        if !on && i != gd.row() + 1 {
-            l.fill(g, [x + 22.0, y, w - 44.0, 1.0], c.line);
+        let (y, on) = (power_top(all.len()) + i as f64 * POWER_ROW, i == gd.row());
+        l.fill(g, [x, y, w, 1.0], line);
+        if on {
+            l.fill(g, [x, y, w, POWER_ROW], rgb(accent(s), 0));
         }
-        let ink = if on { WHITE } else { c.ink };
-        let g = &g.moved(if on { gd.nudge.at(now) } else { 0.0 }, 0.0);
-        l.tinted(g, [x + 24.0, y + 10.0, 22.0, 22.0], r.icon.clone(), ink);
-        l.raw(g, &r.label, 20.0, 600, ink, x + 62.0, y + 7.0, Align::Left, if r.value.is_empty() { w - 84.0 } else { 240.0 }, 1);
-        l.raw(g, &r.value, 18.0, 400, ink, x + 302.0, y + 9.0, Align::Right, w - 324.0, 1);
+        l.raw(g, &r.label, 20.0, 400, if on { WHITE } else { ink }, x + 26.0, y + 4.0, Align::Left, w - 52.0, 1);
     }
-    l.fill(g, [x, y + h - POWER_FOOT, w, POWER_FOOT], c.strips[1].0);
-    let foot = &g.moved(0.0, y + h - POWER_FOOT + 10.0 - 675.0);
-    let next = button(l, foot, x + 24.0, "A", A, "Select");
-    button(l, foot, next, "B", B, if sure { "Back" } else { "Close" });
+    if strong {
+        l.ring(g, POWER, WHITE, 0.0, 2.0);
+    }
+    let foot = &g.moved(0.0, y + h + 10.0 - 675.0);
+    let next = button(l, foot, x + 4.0, "A", A, "Select");
+    button(l, foot, next, "B", B, if matches!(gd.inner, Some(Inner::Sure(_))) { "Back" } else { "Close" });
 }
 
 fn guide(l: &mut Layer, s: &State, picture: Option<String>, now: f64) {
@@ -1235,9 +1236,8 @@ pub fn hit(s: &State, x: f64, y: f64, now: f64) -> Option<Hit> {
     if let Some(g) = &s.guide {
         if g.is_power() {
             let n = s.guide_rows().len();
-            let ([left, _, w, _], top) = power_rect(matches!(g.inner, Some(Inner::Sure(_))), n);
-            let i = (y - top) / GUIDE_ROW;
-            return (x >= left && x < left + w && i >= 0.0 && i < n as f64).then_some(Hit::GuideRow(i as usize));
+            let i = (y - power_top(n)) / POWER_ROW;
+            return (x >= POWER[0] && x < POWER[0] + POWER[2] && i >= 0.0 && i < n as f64).then_some(Hit::GuideRow(i as usize));
         }
         if !(GUIDE_Y..GUIDE_Y + GUIDE_H).contains(&y) {
             return None;
@@ -1496,7 +1496,10 @@ mod tests {
                 draw(&s, t + 1.0);
             }
             s.power_press(over, t);
-            draw(&s, t + 1.0);
+            for i in (0..s.guide_rows().len()).rev() {
+                s.guide_row(i, t + 1.0);
+                draw(&s, t + 1.0);
+            }
             for _ in 0..4 {
                 s.input(Action::Down, t + 1.0);
                 s.input(Action::Activate, t + 1.0);

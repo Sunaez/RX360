@@ -199,8 +199,8 @@ Profile, Home, Music and Settings, are always all in view. Left and right change
 
 ### Power options
 
-A tap of the Guide button opens the Guide. Hold it, or Back + Start, for one second, and a small power menu opens
-instead. This works over a game too, and when the dashboard is out of sight. The menu is also under Power in the
+A tap of the Guide button opens the Guide. Hold it, or Back + Start, for one second, and a power menu like the
+Xbox 360's opens instead. This works over a game too, and when the dashboard is out of sight. The menu is also under Power in the
 Guide's Settings.
 
 - **Exit Dashboard** takes the dashboard off the screen and the taskbar. RX360 goes on in the background, so the

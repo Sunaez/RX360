@@ -1,5 +1,6 @@
 //! Draws the screens that open over the dashboard, and finds what the pointer is over in them.
 use crate::{
+    achievements::{Achievement, GRID, Stage as Asked},
     anim::Ease,
     friends::Stage,
     gamer::Cell,
@@ -49,6 +50,7 @@ pub fn draw([l, top, over]: [&mut Layer; 3], s: &State, screen: &Screen, pics: P
         Screen::Chooser(p, v) => chooser(l, s, p, v, &rise(g, v.opened, now), now),
         Screen::Friends(v) => friends(l, s, v, &rise(g, v.opened, now), now),
         Screen::Achievements(v) => achievements(l, s, v, &rise(g, v.opened, now), now),
+        Screen::AllAchievements(v) => all_achievements(l, s, v, &rise(g, v.opened, now), now),
         Screen::Gamer(at, v) => pictures(l, s, *at, v, &rise(g, v.opened, now), now),
         Screen::People(v) => people(l, s, v, pics, &rise(g, v.opened, now)),
         Screen::Settings(p, v) => settings(l, s, *p, v, pics, &rise(g, v.opened, now), now),
@@ -396,79 +398,194 @@ fn achievement_rect(i: usize, up: f64) -> [f64; 4] {
     [LIST_X, LIST_Y + (i as f64 - up) * ACH_ROW, LIST_W, ACH_ROW - 6.0]
 }
 
-fn achievements(l: &mut Layer, s: &State, v: &List, g: &Group, now: f64) {
-    let a = &s.achievements;
-    l.text(g, "achievements", 44.0, 300, WHITE, LIST_X, 40.0, Align::Left, 500.0, 1);
-    l.raw(g, &a.title, 19.0, 600, grey(1.0, 0.85), LIST_X, 106.0, Align::Left, 780.0, 1);
+/// From one row of pictures to the next.
+const GRID_STEP: f64 = 84.0;
+
+fn cell(i: usize, up: f64) -> [f64; 4] {
+    let gap = 8.0;
+    let w = (LIST_W - (GRID.0 - 1) as f64 * gap) / GRID.0 as f64;
+    [LIST_X + (i % GRID.0) as f64 * (w + gap), LIST_Y + ((i / GRID.0) as f64 - up) * GRID_STEP, w, GRID_STEP - gap]
+}
+
+/// What stands in for achievements until Steam has told of them. Says whether that is all there is to show.
+fn waiting(l: &mut Layer, g: &Group, stage: Asked) -> bool {
     let line = |l: &mut Layer, n: usize, t: &str| l.text(g, t, 22.0, if n == 0 { 400 } else { 300 }, WHITE, LIST_X, 200.0 + n as f64 * 40.0, Align::Left, 1110.0, 1);
-    match a.stage {
-        crate::achievements::Stage::NoKey => {
+    let mut x = 112.0;
+    match stage {
+        Asked::NoKey => {
             line(l, 0, "To show achievements, Steam needs a key of your own. It is free.");
             line(l, 1, "1.  Press A to open Steam's website, and sign in.");
             line(l, 2, "2.  Register a key there. Any domain name will do, such as localhost.");
             line(l, 3, "3.  Copy the key, come back here and press X, or Ctrl+V.");
             line(l, 4, "The key stays on this PC. Do not show it to anyone.");
-            let x = button(l, g, 112.0, "A", A, "Open website");
-            let x = button(l, g, x, "X", X, "Paste key");
-            button(l, g, x, "B", B, "Back");
-            return;
+            x = button(l, g, x, "A", A, "Open website");
+            x = button(l, g, x, "X", X, "Paste key");
         }
-        crate::achievements::Stage::Busy => line(l, 0, "Asking Steam about achievements"),
-        crate::achievements::Stage::Failed(why) => line(l, 0, why),
-        crate::achievements::Stage::Ready => {}
-    }
-    if a.stage != crate::achievements::Stage::Ready {
-        let mut x = 112.0;
-        if matches!(a.stage, crate::achievements::Stage::Failed(_)) {
+        Asked::Busy => line(l, 0, "Asking Steam about achievements"),
+        Asked::Failed(why) => {
+            line(l, 0, why);
             x = button(l, g, x, "X", X, "Try again");
         }
-        button(l, g, x, "B", B, "Back");
+        Asked::Ready => return false,
+    }
+    button(l, g, x, "B", B, "Back");
+    true
+}
+
+/// How many are unlocked, over a bar that says the same.
+fn progress(l: &mut Layer, s: &State, g: &Group, [x, y, w]: [f64; 3], (got, all): (u32, u32), on: bool) {
+    l.raw(g, &t!("{} of {} unlocked", got, all), 19.0, 300, WHITE, x, y, Align::Right, w, 1);
+    l.fill(g, [x, y + 30.0, w, 6.0], grey(1.0, 0.18));
+    l.fill(g, [x, y + 30.0, w * got as f64 / all.max(1) as f64, 6.0], if on { WHITE } else { accent(s) });
+}
+
+/// The picture of an achievement, without its colours while it is locked.
+fn badge(l: &mut Layer, g: &Group, r: [f64; 4], one: &Achievement) {
+    match &one.icon {
+        Some(p) if one.unlocked.is_some() => l.photo(g, r, file(p), 0.0),
+        Some(p) => l.photo(g, r, format!("grey:{}", file(p)), 0.0),
+        None => l.image(g, r, "icon:trophy".into()),
+    }
+}
+
+/// Its name and what it is for, unless that is a secret.
+fn words(one: &Achievement) -> (String, String) {
+    if one.secret && one.unlocked.is_none() {
+        return (tr("Secret achievement").into(), tr("Keep playing to unlock it.").into());
+    }
+    (one.name.clone(), one.about.clone())
+}
+
+/// How many players have it, and then whether that is few and when the user got it.
+fn facts(one: &Achievement) -> (String, String) {
+    let players = one.players.map(|p| t!("{}.{}% of players", p / 10, p % 10)).unwrap_or_default();
+    // Steam does not know when for some old ones.
+    let when = one.unlocked.filter(|t| *t > 0).map(|t| ago(t, crate::library::unix_now()));
+    (players, one.rare().then(|| tr("Rare").into_owned()).into_iter().chain(when).collect::<Vec<_>>().join("   |   "))
+}
+
+/// Letters of what is locked, on a dark row.
+const LOCKED: Rgba = grey(0.82, 1.0);
+
+fn achievements(l: &mut Layer, s: &State, v: &List, g: &Group, now: f64) {
+    let a = &s.achievements;
+    l.text(g, "achievements", 44.0, 300, WHITE, LIST_X, 40.0, Align::Left, 500.0, 1);
+    l.raw(g, &a.title, 19.0, 600, grey(1.0, 0.85), LIST_X, 106.0, Align::Left, 780.0, 1);
+    if waiting(l, g, a.stage) {
         return;
     }
-
     let done = a.list.iter().filter(|x| x.unlocked.is_some()).count();
-    let bar = [LIST_X + LIST_W - 300.0, 134.0, 300.0, 6.0];
-    l.raw(g, &t!("{} of {} unlocked", done, a.list.len()), 19.0, 300, WHITE, bar[0], 104.0, Align::Right, bar[2], 1);
-    l.fill(g, bar, grey(1.0, 0.18));
-    l.fill(g, [bar[0], bar[1], bar[2] * done as f64 / a.list.len().max(1) as f64, bar[3]], accent(s));
-
-    let today = crate::library::unix_now();
+    progress(l, s, g, [LIST_X + LIST_W - 300.0, 104.0, 300.0], (done as u32, a.list.len() as u32), false);
     let up = v.scroll.at(now);
-    let clip = &Group { clip: g.rect([0.0, LIST_Y - 4.0, 1280.0, ACH_ROW * crate::achievements::ROWS as f64]), ..*g };
-    for (i, one) in a.list.iter().enumerate().skip(up as usize).take(crate::achievements::ROWS + 1) {
+    if s.settings.achievements_grid {
+        achievement_grid(l, s, v, g, up);
+    } else {
+        achievement_rows(l, s, v, g, up);
+    }
+    let x = button(l, g, 112.0, "X", X, if s.settings.achievements_grid { "List" } else { "Grid" });
+    let x = button(l, g, x, "Y", Y, "Open in Steam");
+    button(l, g, x, "B", B, "Back");
+}
+
+fn achievement_rows(l: &mut Layer, s: &State, v: &List, g: &Group, up: f64) {
+    let rows = crate::achievements::ROWS;
+    let clip = &Group { clip: g.rect([0.0, LIST_Y - 4.0, 1280.0, ACH_ROW * rows as f64]), ..*g };
+    for (i, one) in s.achievements.list.iter().enumerate().skip(up as usize).take(rows + 1) {
         let r = achievement_rect(i, up);
         let [x, y, w, h] = r;
-        let got = one.unlocked.is_some();
-        let on = i == v.sel;
-        panel(l, s, clip, r, on, if got { 0.46 } else { 0.3 });
-        let pic = [x + 6.0, y + 6.0, h - 12.0, h - 12.0];
-        match &one.icon {
-            Some(p) => {
-                l.photo(clip, pic, file(p), 0.0);
-                // Some locked ones only have a picture in colour.
-                if !got {
-                    l.fill(clip, pic, [0.0, 0.0, 0.0, 0.35]);
-                }
-            }
-            None => l.image(clip, pic, "icon:trophy".into()),
-        }
+        let (got, on) = (one.unlocked.is_some(), i == v.sel);
+        panel(l, s, clip, r, on, 0.46);
+        badge(l, clip, [x + 6.0, y + 6.0, h - 12.0, h - 12.0], one);
         if got {
             l.fill(clip, [x + h - 2.0, y + 8.0, 3.0, h - 16.0], if on { WHITE } else { accent(s) });
+        } else {
+            l.image(clip, [x + h, y + h / 2.0 - 11.0, 22.0, 22.0], "icon:lock".into());
         }
-        let hide = one.secret && !got;
-        let ink = if got || on { WHITE } else { grey(1.0, 0.62) };
-        let (name, about) = if hide { (tr("Secret achievement"), tr("Keep playing to unlock it.")) } else { (one.name.as_str().into(), one.about.as_str().into()) };
-        l.raw(clip, &name, 19.0, 600, ink, x + h + 10.0, y + 7.0, Align::Left, w - h - 260.0, 1);
-        l.raw(clip, &about, 16.0, 400, ink, x + h + 10.0, y + 32.0, Align::Left, w - h - 260.0, 1);
-        if let Some(p) = one.players {
-            l.raw(clip, &t!("{}.{}% of players", p / 10, p % 10), 16.0, 600, ink, x + w - 236.0, y + 9.0, Align::Right, 220.0, 1);
-        }
-        // Steam does not know when for some old ones.
-        let when = one.unlocked.filter(|t| *t > 0).map(|t| ago(t, today));
-        let more: Vec<String> = one.rare().then(|| tr("Rare").into_owned()).into_iter().chain(when).collect();
-        l.raw(clip, &more.join("   |   "), 16.0, 400, ink, x + w - 236.0, y + 32.0, Align::Right, 220.0, 1);
+        let ink = if got || on { WHITE } else { LOCKED };
+        let ((name, about), (players, more)) = (words(one), facts(one));
+        l.raw(clip, &name, 19.0, 600, ink, x + h + 32.0, y + 7.0, Align::Left, w - h - 282.0, 1);
+        l.raw(clip, &about, 16.0, 400, ink, x + h + 32.0, y + 32.0, Align::Left, w - h - 282.0, 1);
+        l.raw(clip, &players, 16.0, 600, ink, x + w - 236.0, y + 9.0, Align::Right, 220.0, 1);
+        l.raw(clip, &more, 16.0, 400, ink, x + w - 236.0, y + 32.0, Align::Right, 220.0, 1);
     }
-    let x = button(l, g, 112.0, "Y", Y, "Open in Steam");
+}
+
+/// All the pictures, with the words of the one that is chosen under them.
+fn achievement_grid(l: &mut Layer, s: &State, v: &List, g: &Group, up: f64) {
+    let list = &s.achievements.list;
+    let clip = &Group { clip: g.rect([0.0, LIST_Y - 4.0, 1280.0, GRID_STEP * GRID.1 as f64]), ..*g };
+    for (i, one) in list.iter().enumerate().skip(up as usize * GRID.0).take((GRID.1 + 1) * GRID.0) {
+        let r = cell(i, up);
+        let [x, y, w, h] = r;
+        panel(l, s, clip, r, i == v.sel, 0.46);
+        let k = h - 12.0;
+        if one.unlocked.is_some() {
+            badge(l, clip, [x + (w - k) / 2.0, y + 6.0, k, k], one);
+        } else {
+            badge(l, clip, [x + 6.0, y + 6.0, k, k], one);
+            l.image(clip, [x + 6.0 + k + (w - k - 6.0 - 20.0) / 2.0, y + h / 2.0 - 10.0, 20.0, 20.0], "icon:lock".into());
+        }
+    }
+    let Some(one) = list.get(v.sel) else { return };
+    let r = [LIST_X, LIST_Y + GRID_STEP * GRID.1 as f64 + 6.0, LIST_W, 116.0];
+    let [x, y, w, h] = r;
+    panel(l, s, g, r, false, 0.46);
+    badge(l, g, [x + 10.0, y + 10.0, h - 20.0, h - 20.0], one);
+    let mut left = x + h + 8.0;
+    if one.unlocked.is_none() {
+        l.image(g, [x + h, y + h / 2.0 - 14.0, 28.0, 28.0], "icon:lock".into());
+        left += 36.0;
+    }
+    let ((name, about), (players, more)) = (words(one), facts(one));
+    let room = x + w - 260.0 - left;
+    l.raw(g, &name, 24.0, 600, WHITE, left, y + 14.0, Align::Left, room, 1);
+    l.raw(g, &about, 17.0, 400, WHITE, left, y + 52.0, Align::Left, room, 2);
+    l.raw(g, &players, 19.0, 600, WHITE, x + w - 246.0, y + 18.0, Align::Right, 230.0, 1);
+    l.raw(g, &more, 17.0, 400, WHITE, x + w - 246.0, y + 52.0, Align::Right, 230.0, 1);
+}
+
+fn all_achievements(l: &mut Layer, s: &State, v: &List, g: &Group, now: f64) {
+    let a = &s.achievements;
+    l.text(g, "achievements", 44.0, 300, WHITE, LIST_X, 40.0, Align::Left, 500.0, 1);
+    // The games are there at once, and how far along they are follows.
+    if a.games_stage != Asked::Busy && waiting(l, g, a.games_stage) {
+        return;
+    }
+    let games = s.achievement_games();
+    if games.is_empty() {
+        l.text(g, "None of your games has achievements.", 22.0, 400, WHITE, LIST_X, 200.0, Align::Left, 1110.0, 1);
+        button(l, g, 112.0, "B", B, "Back");
+        return;
+    }
+    l.text(g, "all games", 19.0, 600, grey(1.0, 0.85), LIST_X, 106.0, Align::Left, 780.0, 1);
+    let known = games.iter().filter_map(|(app, _)| *a.games.get(app)?);
+    let sum = known.fold((0, 0), |n, p| (n.0 + p.0, n.1 + p.1));
+    if sum.1 > 0 {
+        progress(l, s, g, [LIST_X + LIST_W - 300.0, 104.0, 300.0], sum, false);
+    }
+    let up = v.scroll.at(now);
+    let rows = crate::achievements::ROWS;
+    let clip = &Group { clip: g.rect([0.0, LIST_Y - 4.0, 1280.0, ACH_ROW * rows as f64]), ..*g };
+    for (i, (app, game)) in games.iter().enumerate().skip(up as usize).take(rows + 1) {
+        let r = achievement_rect(i, up);
+        let [x, y, w, h] = r;
+        let on = i == v.sel;
+        panel(l, s, clip, r, on, 0.46);
+        let pic = [x + 6.0, y + 6.0, 107.0, h - 12.0];
+        match game.wide.as_ref().or(game.cover.as_ref()) {
+            Some(p) => l.photo(clip, pic, file(p), 0.0),
+            None => {
+                let (a, b) = item_colours(s, game, false);
+                l.slab(clip, pic, a, b, 0.0);
+                l.image(clip, [pic[0] + 38.0, pic[1] + 10.0, 30.0, 30.0], "icon:disc".into());
+            }
+        }
+        l.raw(clip, &game.title, 19.0, 600, WHITE, x + 128.0, y + 18.0, Align::Left, w - 460.0, 1);
+        if let Some(Some(p)) = a.games.get(app) {
+            progress(l, s, clip, [x + w - 316.0, y + 10.0, 300.0], *p, on);
+        }
+    }
+    let x = button(l, g, 112.0, "A", A, "Open");
     button(l, g, x, "B", B, "Back");
 }
 
@@ -833,7 +950,13 @@ pub fn hit(s: &State, screen: &Screen, x: f64, y: f64, now: f64) -> Option<Hit> 
         }
         Screen::Details(d) => (0..s.details_rows(d).len()).find(|&i| inside(detail_rect(i))).map(Hit::Row),
         Screen::Chooser(p, v) => row(v, LIST_W, s.choices(p).len()),
+        Screen::Achievements(v) if s.settings.achievements_grid => {
+            let seen = y >= LIST_Y && y < LIST_Y + GRID.1 as f64 * GRID_STEP;
+            (0..s.achievements.list.len()).find(|&i| inside(cell(i, v.scroll.at(now)))).filter(|_| seen).map(Hit::Row)
+        }
         Screen::Achievements(v) => (0..s.achievements.list.len()).find(|&i| inside(achievement_rect(i, v.scroll.at(now)))).filter(|_| y >= LIST_Y).map(Hit::Row),
+        Screen::AllAchievements(_) if s.achievements.games_stage == crate::achievements::Stage::NoKey => None,
+        Screen::AllAchievements(v) => (0..s.achievement_games().len()).find(|&i| inside(achievement_rect(i, v.scroll.at(now)))).filter(|_| y >= LIST_Y).map(Hit::Row),
         Screen::Settings(p, v) => row(v, LOOK_W, p.items().len()),
         Screen::Gamer(at, v) => (0..s.gamer_cells(*at).len()).find(|&i| inside(cell_rect(*at, i, v.scroll.at(now)))).filter(|_| y >= LIST_Y).map(Hit::Row),
         Screen::People(_) => (0..(s.people.list.len() + 1).min(MOST)).find(|&i| inside(person_rect(i))).map(Hit::Row),

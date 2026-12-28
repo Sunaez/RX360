@@ -6,6 +6,7 @@ What is under a version here is what its release says on GitHub.
 
 - A Steam game's achievements are shown in RX360, with their pictures, descriptions, how many players have
   them and when you unlocked them.
+- Achievements in the Guide, under Profile: all your Steam games, with how far along you are in each.
 
 ## 0.7.1
 

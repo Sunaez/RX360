@@ -771,6 +771,13 @@ impl App {
                         art::achievements(art::Sites::default(), &key, platform::steam_user(), app, &language, &dir.join("art/achievements"), send);
                     });
                 }
+                Effect::AllAchievements(apps) => {
+                    let key = self.state.settings.steam_key.clone();
+                    self.away(move |dir, proxy| {
+                        let send = |r| proxy.send_event(Msg::Achievements(r)).is_ok();
+                        art::all_achievements(art::Sites::default(), &key, platform::steam_user(), apps, &dir.join("art/achievements"), send);
+                    });
+                }
                 Effect::ShowFile(p) => {
                     let r = platform::show_file(&p);
                     self.check("Could not open the folder", r);
@@ -1308,7 +1315,8 @@ impl ApplicationHandler<Msg> for App {
                 self.after(el);
             }
             Msg::Achievements(r) => {
-                self.state.achievements_reply(r);
+                let now = self.now();
+                self.state.achievements_reply(r, now);
                 self.after(el);
             }
             Msg::Profile(p) => {

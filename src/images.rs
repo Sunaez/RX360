@@ -53,6 +53,7 @@ fn icon_paths(name: &str) -> &'static str {
         "tick" => r#"<path d="M5 13l4.500 4.500L19 7"/>"#,
         "hide" => r#"<path d="M3 12c4-7 14-7 18 0-4 7-14 7-18 0zM4 20L20 4"/><circle cx="12" cy="12" r="2.500"/>"#,
         "pencil" => r#"<path d="M4 20l1-5L16 4l4 4L9 19zM13.500 6.500l4 4"/>"#,
+        "lock" => r#"<rect x="5" y="11" width="14" height="9.500" rx="1.500"/><path d="M8 11V7.500a4 4 0 0 1 8 0V11M12 14.700v2.300"/>"#,
         "trophy" => r#"<path d="M7 4h10v6a5 5 0 0 1-10 0zM7 6H3.500c0 3 1.500 5 3.800 5M17 6h3.500c0 3-1.500 5-3.800 5M12 15v4M8 20h8"/>"#,
         "bin" => r#"<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/>"#,
         "swap" => r#"<path d="M4 8h15M15 4l4 4-4 4M20 16H5M9 12l-4 4 4 4"/>"#,
@@ -96,6 +97,9 @@ fn load(k: &Key) -> Option<RgbaImage> {
     }
     if let Some(name) = k.path.strip_prefix("icon:") {
         return icon(name, k.w, k.h);
+    }
+    if let Some(path) = k.path.strip_prefix("grey:") {
+        return load(&Key { path: path.into(), ..*k }).map(|p| image::DynamicImage::ImageRgba8(p).grayscale().into_rgba8());
     }
     // Trust the contents over the extension: Steam names some PNG files .jpg.
     let img = image::ImageReader::open(&k.path).ok()?.with_guessed_format().ok()?.decode().ok()?;
@@ -148,6 +152,17 @@ mod tests {
             assert!(has_icon(name), "{name} is missing");
             assert!(icon(name, 48, 48).unwrap().pixels().any(|p| p[3] > 200), "{name} is empty");
         }
+    }
+
+    #[test]
+    fn a_picture_can_be_shown_without_its_colours() {
+        let f = std::env::temp_dir().join(format!("rx360-grey-{}.png", std::process::id()));
+        RgbaImage::from_pixel(8, 8, image::Rgba([200, 20, 20, 255])).save(&f).unwrap();
+        let k = |p: &str| Key { path: format!("{p}{}", f.display()), w: 8, h: 8 };
+        assert_eq!(load(&k("")).unwrap()[(3, 3)].0, [200, 20, 20, 255]);
+        let [r, g, b, a] = load(&k("grey:")).unwrap()[(3, 3)].0;
+        assert!(r == g && g == b && a == 255 && r > 20, "{r} {g} {b}");
+        std::fs::remove_file(f).unwrap();
     }
 
     #[test]

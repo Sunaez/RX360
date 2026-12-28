@@ -112,6 +112,8 @@ pub enum Screen {
     Friends(List),
     /// One Steam game's.
     Achievements(List),
+    /// All Steam games, with the progress in each.
+    AllAchievements(List),
     Settings(Page, List),
     /// All the folders of gamer pictures, or one of them.
     Gamer(Option<usize>, List),
@@ -725,7 +727,7 @@ impl State {
                 now < s.opened + 0.2 || !s.scroll.done(now) || s.scales.values().any(|t| !t.done(now)) || s.menu.as_ref().is_some_and(|m| now < m.opened + 0.2)
             }
             Screen::Details(d) => now < d.opened + 0.3,
-            Screen::Chooser(_, l) | Screen::Friends(l) | Screen::Achievements(l) | Screen::Settings(_, l) | Screen::Gamer(_, l) | Screen::People(l) => now < l.opened + 0.2 || !l.scroll.done(now),
+            Screen::Chooser(_, l) | Screen::Friends(l) | Screen::Achievements(l) | Screen::AllAchievements(l) | Screen::Settings(_, l) | Screen::Gamer(_, l) | Screen::People(l) => now < l.opened + 0.2 || !l.scroll.done(now),
         })
     }
 }

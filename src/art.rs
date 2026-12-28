@@ -726,11 +726,85 @@ pub fn gamer_pictures(dir: &Path, want: Vec<String>, send: impl Fn(String, Optio
     });
 }
 
+const DOWN: &str = "Steam cannot be reached. Press X to try again.";
+
+/// Why Steam would not say what the user has unlocked. It says the same when the key is wrong. Something that is
+/// private to nobody tells which it is.
+fn refused(c: &Client, key: &str, app: &str) -> &'static str {
+    match c.json(&format!("{}/ISteamUserStats/GetSchemaForGame/v2/", c.sites.api), &[("key", key), ("appid", app)]) {
+        Ok(_) => "Steam keeps your game details private. Change that in Steam, under Profile > Privacy.",
+        Err(Fail::Trouble) => DOWN,
+        Err(_) => "Steam did not give this game's achievements. Check your key under Friends.",
+    }
+}
+
+/// Ask Steam how many achievements of each of these games the user has. What it said last time comes first.
+pub fn all_achievements(sites: Sites, key: &str, user: Option<u64>, apps: Vec<u32>, dir: &Path, send: impl Fn(achievements::Reply) -> bool + Sync) {
+    use achievements::{Progress, Reply as R};
+    let Some(user) = user else {
+        send(R::AllGames(Some("Open Steam on this PC and sign in first.")));
+        return;
+    };
+    let file = dir.join(format!("progress-{user}.json"));
+    let mut known: HashMap<u32, Progress> = fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    for app in &apps {
+        if let Some(p) = known.get(app)
+            && !send(R::Progress(*app, *p))
+        {
+            return;
+        }
+    }
+    let c = Client::new(sites, "");
+    let one = |app: &str| -> Result<Progress, Fail> {
+        let asked = c.json(&format!("{}/ISteamUserStats/GetPlayerAchievements/v0001/", c.sites.api), &[("key", key), ("appid", app), ("steamid", &user.to_string())]);
+        match asked {
+            Ok(v) => {
+                let all = v["playerstats"]["achievements"].as_array().map_or(&[][..], Vec::as_slice);
+                let got = all.iter().filter(|a| a["achieved"].as_u64() == Some(1)).count();
+                Ok((!all.is_empty()).then_some((got as u32, all.len() as u32)))
+            }
+            Err(Fail::Trouble) => Err(Fail::Trouble),
+            // Steam also refuses when there are none to tell about.
+            Err(e) => {
+                let all = c.json(&format!("{}/IPlayerService/GetGameAchievements/v1/", c.sites.api), &[("appid", app)])?;
+                if all["response"]["achievements"].as_array().is_some_and(|a| !a.is_empty()) { Err(e) } else { Ok(None) }
+            }
+        }
+    };
+    let (jobs, found, failed) = (Mutex::new(apps.iter()), Mutex::new(vec![]), Mutex::new(None));
+    std::thread::scope(|s| {
+        for _ in 0..6 {
+            s.spawn(|| {
+                loop {
+                    let Some(&app) = jobs.lock().unwrap().next() else { return };
+                    match one(&app.to_string()) {
+                        Ok(p) => {
+                            found.lock().unwrap().push((app, p));
+                            if !send(R::Progress(app, p)) {
+                                return;
+                            }
+                        }
+                        Err(e) => *failed.lock().unwrap() = Some((app, e)),
+                    }
+                }
+            });
+        }
+    });
+    let found = found.into_inner().unwrap();
+    // One game can be private by itself. Only when no game with achievements was told of is something wrong.
+    let told = found.iter().any(|f| f.1.is_some());
+    let why = failed.into_inner().unwrap().filter(|_| !told).map(|(app, e)| if matches!(e, Fail::Trouble) { DOWN } else { refused(&c, key, &app.to_string()) });
+    known.extend(found);
+    if fs::create_dir_all(dir).is_ok() {
+        let _ = crate::library::save(&file, &known);
+    }
+    send(R::AllGames(why));
+}
+
 /// Ask Steam what a game's achievements are and which the user has, then get their pictures.
 /// `language` is the code of one of ours.
 pub fn achievements(sites: Sites, key: &str, user: Option<u64>, app: u32, language: &str, dir: &Path, send: impl Fn(achievements::Reply) -> bool + Sync) {
     use achievements::Reply as R;
-    const DOWN: &str = "Steam cannot be reached. Press X to try again.";
     let fail = |why| {
         send(R::Failed(app, why));
     };
@@ -752,14 +826,7 @@ pub fn achievements(sites: Sites, key: &str, user: Option<u64>, app: u32, langua
     let mine = match ask("GetPlayerAchievements/v0001", &[("steamid", &user.to_string())]) {
         Ok(v) => v,
         Err(Fail::Trouble) => return fail(DOWN),
-        // Steam says the same for a wrong key. Something that is private to nobody tells which it is.
-        Err(_) => {
-            return fail(match ask("GetSchemaForGame/v2", &[]) {
-                Ok(_) => "Steam keeps your game details private. Change that in Steam, under Profile > Privacy.",
-                Err(Fail::Trouble) => DOWN,
-                Err(_) => "Steam did not give this game's achievements. Check your key under Friends.",
-            });
-        }
+        Err(_) => return fail(refused(&c, key, &id)),
     };
     let when: HashMap<&str, u64> = mine["playerstats"]["achievements"]
         .as_array()
@@ -1222,6 +1289,41 @@ mod tests {
         assert!(r.len() == 4 && log.len() == 5, "a name that leads elsewhere is not fetched");
         assert!(matches!(ask(true, true).0[..], [R::Failed(620, why)] if why.contains("private")));
         assert!(matches!(ask(true, false).0[..], [R::Failed(620, why)] if why.contains("key")));
+    }
+
+    #[test]
+    fn progress_in_all_games_is_asked_for_and_kept() {
+        use crate::achievements::Reply as R;
+        let d = dir("progress");
+        let run = |refuse: bool| {
+            let (sites, _) = server(move |p| {
+                let app = |n: u32| p.contains(&format!("appid={n}&")) || p.ends_with(&format!("appid={n}"));
+                if p.contains("GetPlayerAchievements") && !refuse && app(1) {
+                    return Some(br#"{"playerstats":{"achievements":[{"apiname":"A","achieved":1},{"apiname":"B","achieved":0},{"apiname":"C","achieved":0}]}}"#.to_vec());
+                }
+                // The second has none, and the third is private.
+                p.contains("GetGameAchievements").then(|| if app(2) { br#"{"response":{}}"#.to_vec() } else { br#"{"response":{"achievements":[{}]}}"#.to_vec() })
+            });
+            let out = Mutex::new(vec![]);
+            all_achievements(sites, "KEY", Some(7), vec![1, 2, 3], &d, |r| {
+                out.lock().unwrap().push(r);
+                true
+            });
+            let mut why = None;
+            let mut v: Vec<_> = out.into_inner().unwrap().into_iter().filter_map(|r| match r {
+                R::Progress(a, p) => Some((a, p)),
+                R::AllGames(w) => { why = Some(w); None }
+                r => panic!("{r:?}"),
+            }).collect();
+            v.sort();
+            (v, why.unwrap())
+        };
+        assert_eq!(run(false), (vec![(1, Some((1, 3))), (2, None)], None));
+        // The next time it is there at once, even if Steam then refuses.
+        let (v, why) = run(true);
+        assert_eq!(v, [(1, Some((1, 3))), (2, None), (2, None)]);
+        assert!(why.is_some_and(|w| w.contains("key")));
+        fs::remove_dir_all(d).unwrap();
     }
 
     /// Every picture of some real games. Steam itself is asked, except for what the user has, which takes a key.

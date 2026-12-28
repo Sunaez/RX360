@@ -164,12 +164,17 @@ only to Steam.
 
 ## Achievements
 
-Press X on a Steam game and choose Achievements. Each has its picture and description from Steam, how many of all
-players have it, and when you unlocked it. Yours come first, the newest at the top. Then come the locked ones, from
-what most players have to what fewest have. Rare means that fewer than one player in ten has it. Secret achievements
-stay secret until you unlock them. It uses the same Steam key as Friends. Y opens Steam's own page.
+Open the Guide, go to Profile and choose Achievements. All your installed Steam games are there, the last played first,
+with how many achievements you have in each. Choose a game to see them. You can also press X on a game and choose
+Achievements. It uses the same Steam key as Friends.
 
-To show this, Steam is sent your key, your Steam number and the game's app number.
+A game's achievements are a grid of their pictures, with the words of the one you are on below: what it is for, how many
+of all players have it, and when you unlocked it. X changes to a list and back. Yours come first, the newest at the top.
+Then come the locked ones, in grey and with a lock, from what most players have to what fewest have. Rare means that
+fewer than one player in ten has it. Secret achievements stay secret until you unlock them. Y opens Steam's own page.
+
+To show this, Steam is sent your key, your Steam number and the app numbers of your games. How far along you are is
+kept on your PC, so that it is there at once the next time.
 
 ## Starting with Windows
 

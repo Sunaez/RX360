@@ -1414,10 +1414,19 @@ mod tests {
             s.settings.steam_key = "0".repeat(32);
             s.look_for_achievements();
             draw(&s, t + 0.5);
-            s.achievements_reply(Reply::Failed(1, "This game has no achievements."));
+            s.achievements_reply(Reply::Failed(1, "This game has no achievements."), t);
             draw(&s, t + 0.5);
             let list = vec![Achievement { secret: true, ..Default::default() }, Achievement { unlocked: Some(1), players: Some(13), ..Default::default() }];
-            s.achievements_reply(Reply::List { app: 1, list });
+            s.achievements_reply(Reply::List { app: 1, list }, t);
+            draw(&s, t + 0.5);
+            s.input(Action::Details, t + 1.0);
+            draw(&s, t + 1.5);
+            s.screens.clear();
+            s.open_all_achievements(t);
+            draw(&s, t + 0.5);
+            s.achievements_reply(Reply::AllGames(None), t);
+            draw(&s, t + 0.5);
+            s.set_games(vec![]);
             draw(&s, t + 0.5);
         }
         // The Guide, over the dashboard and over a game.

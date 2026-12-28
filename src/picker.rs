@@ -166,6 +166,9 @@ impl State {
                 if matches!(self.screens.last(), Some(crate::shelf::Screen::Achievements(_))) {
                     self.look_for_achievements();
                 }
+                if self.screens.iter().any(|s| matches!(s, crate::shelf::Screen::AllAchievements(_))) {
+                    self.look_for_all_achievements(now);
+                }
             }
         }
     }

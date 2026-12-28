@@ -1,5 +1,6 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod achievements;
 mod anim;
 mod apps;
 mod art;
@@ -73,6 +74,7 @@ pub enum Msg {
     Info(Vec<(String, Arc<library::Info>)>),
     Hero(String, PathBuf),
     Friends(friends::Reply),
+    Achievements(achievements::Reply),
     Profile(state::Profile),
     Gamer(gamer::Reply),
     Tube(tube::Event),
@@ -773,6 +775,21 @@ impl App {
                         art::friends_online(art::Sites::default(), &key, platform::steam_user(), &dir.join("art/avatars"), send);
                     });
                 }
+                Effect::Achievements(app) => {
+                    let key = self.state.settings.steam_key.clone();
+                    let language = lang::code(&self.state.settings.language);
+                    self.away(move |dir, proxy| {
+                        let send = |r| proxy.send_event(Msg::Achievements(r)).is_ok();
+                        art::achievements(art::Sites::default(), &key, platform::steam_user(), app, &language, &dir.join("art/achievements"), send);
+                    });
+                }
+                Effect::AllAchievements(apps) => {
+                    let key = self.state.settings.steam_key.clone();
+                    self.away(move |dir, proxy| {
+                        let send = |r| proxy.send_event(Msg::Achievements(r)).is_ok();
+                        art::all_achievements(art::Sites::default(), &key, platform::steam_user(), apps, &dir.join("art/achievements"), send);
+                    });
+                }
                 Effect::ShowFile(p) => {
                     let r = platform::show_file(&p);
                     self.check("Could not open the folder", r);
@@ -1334,6 +1351,11 @@ impl ApplicationHandler<Msg> for App {
             Msg::Friends(f) => {
                 let now = self.now();
                 self.state.friends_reply(f, now);
+                self.after(el);
+            }
+            Msg::Achievements(r) => {
+                let now = self.now();
+                self.state.achievements_reply(r, now);
                 self.after(el);
             }
             Msg::Profile(p) => {

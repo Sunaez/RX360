@@ -206,6 +206,27 @@ pub fn run(args: &[String]) -> Res<()> {
                 s.friends_reply(demo_friends(), t);
                 continue;
             }
+            "all" => {
+                s.settings.steam_key = "0".repeat(32);
+                s.open_all_achievements(t);
+                let apps: Vec<u32> = s.achievement_games().iter().map(|g| g.0).collect();
+                apps.into_iter().enumerate().for_each(|(i, a)| s.achievements_reply(crate::achievements::Reply::Progress(a, Some(([23, 51, 4, 0, 37, 12][i % 6], [51, 51, 40, 63, 49, 100][i % 6]))), t));
+                s.achievements_reply(crate::achievements::Reply::AllGames(None), t);
+                continue;
+            }
+            // A game's achievements, with made-up ones.
+            "achievements" => {
+                use crate::achievements::{Achievement, Reply};
+                let names = ["First Light", "Cartographer", "Untouched", "Night Shift", "The Long Way", "Collector", "Whisper", "Last Ember"];
+                let one = |(i, n): (usize, &&str)| Achievement { id: n.to_string(), picture: n.to_string(), name: n.to_string(), about: "Do something worth remembering.".into(), secret: i % 8 == 6, players: Some([739, 410, 64, 585, 312, 187, 92, 13][i % 8]), unlocked: (i < 13).then(|| crate::library::unix_now() - 90_000 * (i as u64 + 1)), ..Default::default() };
+                s.settings.steam_key = "0".repeat(32);
+                s.open_achievements(620, "Ember Coast".into(), t);
+                s.achievements_reply(Reply::List { app: 620, list: (0..46).map(|i| (i, &names[i % 8])).map(one).collect() }, t);
+                // Pictures, from the picture folder.
+                let files = arg(6).and_then(|d| std::fs::read_dir(d).ok()).into_iter().flatten().flatten().map(|f| f.path()).filter(|p| p.is_file());
+                names.iter().zip(files).for_each(|(n, p)| s.achievements_reply(Reply::Icon(620, n.to_string(), p), t));
+                continue;
+            }
             // Pin the first few games and an app.
             "pins" => {
                 s.book.pins = s.games.iter().step_by(3).take(5).chain(s.apps.iter().take(1)).map(|g| g.target.clone()).collect();

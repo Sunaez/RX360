@@ -121,7 +121,7 @@ fn same(a: &str, b: &str) -> bool {
 impl State {
     fn list(&mut self) -> Option<&mut List> {
         match self.screens.last_mut()? {
-            Screen::Chooser(_, l) | Screen::Friends(l) | Screen::Settings(_, l) | Screen::Gamer(_, l) | Screen::People(l) => Some(l),
+            Screen::Chooser(_, l) | Screen::Friends(l) | Screen::Achievements(l) | Screen::AllAchievements(l) | Screen::Settings(_, l) | Screen::Gamer(_, l) | Screen::People(l) => Some(l),
             _ => None,
         }
     }
@@ -166,6 +166,8 @@ impl State {
     fn list_shape(&self) -> (usize, usize) {
         match self.screens.last() {
             Some(Screen::Friends(_)) => FRIENDS,
+            Some(Screen::Achievements(_)) if self.settings.achievements_grid => crate::achievements::GRID,
+            Some(Screen::Achievements(_) | Screen::AllAchievements(_)) => (1, crate::achievements::ROWS),
             Some(Screen::People(_)) => crate::people::CARDS,
             Some(Screen::Gamer(at, _)) => crate::gamer::shape(*at),
             _ => (1, ROWS),
@@ -176,6 +178,9 @@ impl State {
         match self.screens.last() {
             Some(Screen::Chooser(p, _)) => self.choices(p).len(),
             Some(Screen::Friends(_)) => self.friends.online.len(),
+            Some(Screen::Achievements(_)) => self.achievements.list.len(),
+            Some(Screen::AllAchievements(_)) if self.achievements.games_stage == crate::achievements::Stage::NoKey => 0,
+            Some(Screen::AllAchievements(_)) => self.achievement_games().len(),
             Some(Screen::People(_)) => (self.people.list.len() + 1).min(crate::people::MOST),
             Some(Screen::Settings(p, _)) => p.items().len(),
             Some(Screen::Gamer(at, _)) => self.gamer_cells(*at).len(),
@@ -205,6 +210,7 @@ impl State {
         let item = if let Some(Screen::Settings(p, _)) = self.screens.last() { p.items().get(sel).copied() } else { None };
         let gamer = matches!(self.screens.last(), Some(Screen::Gamer(..)));
         let people = matches!(self.screens.last(), Some(Screen::People(_)));
+        let achievements = matches!(self.screens.last(), Some(Screen::Achievements(_) | Screen::AllAchievements(_)));
         let (cols, rows) = self.list_shape();
         let far = if cols > 1 { cols * rows } else { 5 };
         let last = len.saturating_sub(1);
@@ -227,11 +233,12 @@ impl State {
             }
             Action::Activate if gamer => self.use_cell(sel, now),
             Action::Activate | Action::Details if people => self.people_input(a, sel, now),
-            Action::Activate if !friends => match item {
+            Action::Activate if !friends && !achievements => match item {
                 Some(i) => self.use_item(i, now),
                 None => self.choose(sel, now),
             },
             _ if friends => self.friends_input(a, sel, now),
+            _ if achievements => self.achievements_input(a, sel, now),
             _ => {}
         }
     }

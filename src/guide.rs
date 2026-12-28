@@ -292,6 +292,7 @@ impl State {
             1 => vec![
                 tile("Switch Profile", "swap", TileAction::Profiles),
                 open("My Profile", "person", "steam://url/SteamIDMyProfile"),
+                tile("Achievements", "trophy", TileAction::Achievements),
                 friends(),
                 open("Active Downloads", "down", "steam://open/downloads"),
                 open("Screenshots", "film", "steam://open/screenshots"),
@@ -598,7 +599,7 @@ impl State {
             }
             Cmd::Tile(a) => {
                 use TileAction as T;
-                if matches!(a, T::MyGames | T::MyApps | T::MyPins | T::Friends | T::Profiles | T::Personalise | T::Settings(_)) {
+                if matches!(a, T::MyGames | T::MyApps | T::MyPins | T::Friends | T::Achievements | T::Profiles | T::Personalise | T::Settings(_)) {
                     self.leave_screens(now);
                     self.fx.push(Effect::ShowLauncher);
                 }

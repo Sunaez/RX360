@@ -72,6 +72,7 @@ pub enum TileAction {
     MyApps,
     MyPins,
     Friends,
+    Achievements,
     /// Who is using the dashboard.
     Profiles,
     Youtube,
@@ -211,6 +212,8 @@ pub struct Settings {
     pub view_games: View,
     pub view_apps: View,
     pub view_pins: View,
+    /// A game's achievements as pictures, or as a list.
+    pub achievements_grid: bool,
     /// The user's own key for steamgriddb.com. Empty until they add one.
     pub steamgriddb_key: String,
     /// The user's own Steam Web API key, for the friends list.
@@ -284,6 +287,7 @@ impl Default for Settings {
             view_games: View::Row,
             view_apps: View::Row,
             view_pins: View::Row,
+            achievements_grid: true,
             steamgriddb_key: String::new(),
             steam_key: String::new(),
             startup: false,
@@ -373,6 +377,10 @@ pub enum Effect {
     Fullscreen(bool),
     Rescan,
     GetArtwork,
+    /// Ask Steam for this game's achievements.
+    Achievements(u32),
+    /// Ask Steam how far along these games are.
+    AllAchievements(Vec<u32>),
     /// Ask SteamGridDB; the answers carry the same number.
     Grid(u64, Ask),
     /// Find a large picture to go behind the details of this one.
@@ -507,6 +515,7 @@ pub struct State {
     pub(crate) last_ticket: u64,
     pub pads: Option<Pads>,
     pub friends: Friends,
+    pub achievements: crate::achievements::Achievements,
     pub tube: Tube,
     pub update: crate::update::Update,
     pub player: Player,
@@ -576,6 +585,7 @@ impl State {
             last_ticket: 0,
             pads: None,
             friends: Friends::default(),
+            achievements: Default::default(),
             tube: Tube::default(),
             update: Default::default(),
             player: Player::default(),
@@ -1087,6 +1097,7 @@ impl State {
             TileAction::RecentGame(n) => self.launch_recent(self.recent_of(false, n), now),
             TileAction::RecentApp(n) => self.launch_recent(self.recent_of(true, n), now),
             TileAction::Friends => self.open_friends(now),
+            TileAction::Achievements => self.open_all_achievements(now),
             TileAction::Friend(n) => self.chat(n),
             TileAction::Profiles => self.open_people(now),
             TileAction::Youtube => self.youtube(now),
@@ -1170,6 +1181,8 @@ impl State {
             && match (&self.picker, self.screens.last()) {
                 (Some(p), _) => matches!(p.stage, P::NeedKey { .. }),
                 (None, Some(Screen::Friends(_))) => matches!(self.friends.stage, F::NoKey | F::Refused),
+                (None, Some(Screen::Achievements(_))) => self.achievements.stage == crate::achievements::Stage::NoKey,
+                (None, Some(Screen::AllAchievements(_))) => self.achievements.games_stage == crate::achievements::Stage::NoKey,
                 _ => false,
             }
     }

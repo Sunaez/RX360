@@ -163,6 +163,12 @@ impl State {
                 self.settings.steam_key = key;
                 (self.friends.asked, self.friends.stage) = (None, crate::friends::Stage::Busy);
                 self.look_for_friends(now);
+                if matches!(self.screens.last(), Some(crate::shelf::Screen::Achievements(_))) {
+                    self.look_for_achievements();
+                }
+                if self.screens.iter().any(|s| matches!(s, crate::shelf::Screen::AllAchievements(_))) {
+                    self.look_for_all_achievements(now);
+                }
             }
         }
     }

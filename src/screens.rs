@@ -443,7 +443,13 @@ fn achievements(l: &mut Layer, s: &State, v: &List, g: &Group, now: f64) {
         panel(l, s, clip, r, on, if got { 0.46 } else { 0.3 });
         let pic = [x + 6.0, y + 6.0, h - 12.0, h - 12.0];
         match &one.icon {
-            Some(p) => l.photo(clip, pic, file(p), 0.0),
+            Some(p) => {
+                l.photo(clip, pic, file(p), 0.0);
+                // Some locked ones only have a picture in colour.
+                if !got {
+                    l.fill(clip, pic, [0.0, 0.0, 0.0, 0.35]);
+                }
+            }
             None => l.image(clip, pic, "icon:trophy".into()),
         }
         if got {

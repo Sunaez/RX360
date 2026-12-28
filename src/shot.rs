@@ -210,10 +210,13 @@ pub fn run(args: &[String]) -> Res<()> {
             "achievements" => {
                 use crate::achievements::{Achievement, Reply};
                 let names = ["First Light", "Cartographer", "Untouched", "Night Shift", "The Long Way", "Collector", "Whisper", "Last Ember"];
-                let one = |(i, n): (usize, &&str)| Achievement { id: n.to_string(), name: n.to_string(), about: "Do something worth remembering.".into(), secret: i == 6, players: Some([739, 410, 64, 585, 312, 187, 92, 13][i]), unlocked: (i < 3).then(|| crate::library::unix_now() - 90_000 * (i as u64 + 1)), ..Default::default() };
+                let one = |(i, n): (usize, &&str)| Achievement { id: n.to_string(), picture: n.to_string(), name: n.to_string(), about: "Do something worth remembering.".into(), secret: i == 6, players: Some([739, 410, 64, 585, 312, 187, 92, 13][i]), unlocked: (i < 3).then(|| crate::library::unix_now() - 90_000 * (i as u64 + 1)), ..Default::default() };
                 s.settings.steam_key = "0".repeat(32);
                 s.open_achievements(620, "Ember Coast".into(), t);
                 s.achievements_reply(Reply::List { app: 620, list: names.iter().enumerate().map(one).collect() });
+                // Pictures, from the picture folder.
+                let files = arg(6).and_then(|d| std::fs::read_dir(d).ok()).into_iter().flatten().flatten().map(|f| f.path()).filter(|p| p.is_file());
+                names.iter().zip(files).for_each(|(n, p)| s.achievements_reply(Reply::Icon(620, n.to_string(), p)));
                 continue;
             }
             // Pin the first few games and an app.

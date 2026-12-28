@@ -23,7 +23,7 @@ pub struct Achievement {
     pub secret: bool,
     /// When it was unlocked, in seconds since 1970.
     pub unlocked: Option<u64>,
-    /// The colour picture if unlocked, else the grey one.
+    /// What Steam calls its picture: the colour one if unlocked, else the grey one if there is one.
     pub picture: String,
     pub icon: Option<PathBuf>,
     /// How many of all who play the game have it, in tenths of a percent.
@@ -57,6 +57,7 @@ pub struct Achievements {
 #[derive(Debug)]
 pub enum Reply {
     List { app: u32, list: Vec<Achievement> },
+    /// The picture with this name is here. Several achievements can have the same.
     Icon(u32, String, PathBuf),
     Failed(u32, &'static str),
 }
@@ -89,10 +90,8 @@ impl State {
                 order(&mut list);
                 (a.list, a.stage) = (list, Stage::Ready);
             }
-            Reply::Icon(app, id, path) if app == a.app => {
-                if let Some(one) = a.list.iter_mut().find(|one| one.id == id) {
-                    one.icon = Some(path);
-                }
+            Reply::Icon(app, picture, path) if app == a.app => {
+                a.list.iter_mut().filter(|one| one.picture == picture).for_each(|one| one.icon = Some(path.clone()));
             }
             Reply::Failed(app, why) if app == a.app => a.stage = Stage::Failed(why),
             // For a game that is no longer being looked at.
@@ -152,6 +151,11 @@ mod tests {
         let list = vec![one("locked", None), one("old", Some(1)), one("new", Some(2))];
         s.achievements_reply(Reply::List { app: 620, list });
         assert_eq!(s.achievements.list.iter().map(|a| &*a.name).collect::<Vec<_>>(), ["new", "old", "locked"]);
+        // One picture for two of them, and one from the game before.
+        s.achievements.list.iter_mut().take(2).for_each(|a| a.picture = "p.jpg".into());
+        s.achievements_reply(Reply::Icon(400, "p.jpg".into(), "wrong.jpg".into()));
+        s.achievements_reply(Reply::Icon(620, "p.jpg".into(), "p.jpg".into()));
+        assert_eq!(s.achievements.list.iter().map(|a| a.icon.is_some()).collect::<Vec<_>>(), [true, true, false]);
         s.input(Action::Search, 3.0);
         assert!(s.take_effects().iter().any(|e| matches!(e, Effect::Open { target, .. } if target.ends_with("/620"))));
     }

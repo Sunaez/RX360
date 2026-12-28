@@ -728,7 +728,7 @@ pub fn gamer_pictures(dir: &Path, want: Vec<String>, send: impl Fn(String, Optio
 
 /// Ask Steam what a game's achievements are and which the user has, then get their pictures.
 /// `language` is the code of one of ours.
-pub fn achievements(sites: Sites, key: &str, user: Option<u64>, app: u32, language: &str, dir: &Path, send: impl Fn(achievements::Reply) -> bool) {
+pub fn achievements(sites: Sites, key: &str, user: Option<u64>, app: u32, language: &str, dir: &Path, send: impl Fn(achievements::Reply) -> bool + Sync) {
     use achievements::Reply as R;
     const DOWN: &str = "Steam cannot be reached. Press X to try again.";
     let fail = |why| {
@@ -769,7 +769,7 @@ pub fn achievements(sites: Sites, key: &str, user: Option<u64>, app: u32, langua
         .filter_map(|a| Some((a["apiname"].as_str()?, a["unlocktime"].as_u64().unwrap_or(0))))
         .collect();
     let text = |v: &Value, k: &str| v[k].as_str().unwrap_or_default().to_string();
-    let list: Vec<achievements::Achievement> = all
+    let mut list: Vec<achievements::Achievement> = all
         .iter()
         .map(|a| {
             let id = text(a, "internal_name");
@@ -780,7 +780,8 @@ pub fn achievements(sites: Sites, key: &str, user: Option<u64>, app: u32, langua
                 name: text(a, "localized_name"),
                 about: text(a, "localized_desc"),
                 secret: a["hidden"].as_bool() == Some(true),
-                picture: text(a, if unlocked.is_some() { "icon" } else { "icon_gray" }),
+                // Some games have no grey one.
+                picture: Some(text(a, "icon_gray")).filter(|p| unlocked.is_none() && !p.is_empty()).unwrap_or_else(|| text(a, "icon")),
                 players: players.filter(|p| (0.0..=100.0).contains(p)).map(|p| (p * 10.0).round() as u16),
                 unlocked,
                 id,
@@ -788,24 +789,35 @@ pub fn achievements(sites: Sites, key: &str, user: Option<u64>, app: u32, langua
             }
         })
         .collect();
-    let pictures: Vec<(String, String)> = list.iter().map(|a| (a.id.clone(), a.picture.clone())).collect();
+    // The pictures come in the order they are looked at.
+    achievements::order(&mut list);
+    let mut seen = std::collections::HashSet::new();
+    let pictures: Vec<String> = list.iter().map(|a| a.picture.clone()).filter(|p| !p.is_empty() && seen.insert(p.clone())).collect();
     let dir = dir.join(&id);
     if !send(R::List { app, list }) || fs::create_dir_all(&dir).is_err() {
         return;
     }
     // Some are named after the achievement, and the grey one then differs only by its ending.
     let safe = |p: &str| p.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)) && !p.starts_with('.');
-    for (one, picture) in pictures.into_iter().filter(|p| !p.1.is_empty() && safe(&p.1)) {
-        let to = dir.join(format!("{}.x", picture.rsplit_once('.').map_or(picture.as_str(), |p| p.0).replace('.', "_")));
-        let have = ["jpg", "png"].iter().map(|e| to.with_extension(e)).find(|p| p.is_file());
-        let from = format!("{}/steamcommunity/public/images/apps/{app}/{picture}", c.sites.cdn);
-        // Old games have small ones.
-        if let Some(p) = have.or_else(|| c.save_from(&[from], &to, 16).ok())
-            && !send(R::Icon(app, one, p))
-        {
-            return;
+    let jobs = Mutex::new(pictures.into_iter().filter(|p| safe(p)));
+    std::thread::scope(|s| {
+        for _ in 0..6 {
+            s.spawn(|| {
+                loop {
+                    let Some(picture) = jobs.lock().unwrap().next() else { return };
+                    let to = dir.join(format!("{}.x", picture.rsplit_once('.').map_or(picture.as_str(), |p| p.0).replace('.', "_")));
+                    let have = ["jpg", "png"].iter().map(|e| to.with_extension(e)).find(|p| p.is_file());
+                    let from = format!("{}/steamcommunity/public/images/apps/{app}/{picture}", c.sites.cdn);
+                    // They are 64 pixels wide, and smaller for some old games.
+                    if let Some(p) = have.or_else(|| c.save_from(&[from], &to, 16).ok())
+                        && !send(R::Icon(app, picture, p))
+                    {
+                        return;
+                    }
+                }
+            });
         }
-    }
+    });
 }
 
 /// Ask Steam who is online, then get their pictures. `send` returns false to stop.
@@ -1180,8 +1192,8 @@ mod tests {
         let ask = |private: bool, schema: bool| {
             let (sites, log) = server(move |p| {
                 if p.contains("GetGameAchievements") {
-                    let one = |id: &str, percent: Value| json!({ "internal_name": id, "localized_name": id, "localized_desc": "Tu es.", "icon": format!("{id}.jpg"), "icon_gray": format!("{id}_BW.jpg"), "hidden": id == "B", "player_percent_unlocked": percent });
-                    return Some(json!({ "response": { "achievements": [one("A", json!("73.9")), one("B", json!(1.3)), one("../C", json!("odd"))] } }).to_string().into_bytes());
+                    let one = |id: &str, percent: Value| json!({ "internal_name": id, "localized_name": id, "localized_desc": "Tu es.", "icon": format!("{id}.jpg"), "icon_gray": if id == "D" { String::new() } else { format!("{id}_BW.jpg") }, "hidden": id == "B", "player_percent_unlocked": percent });
+                    return Some(json!({ "response": { "achievements": [one("A", json!("73.9")), one("B", json!(1.3)), one("../C", json!("odd")), one("D", json!("0.1"))] } }).to_string().into_bytes());
                 }
                 if p.contains("GetPlayerAchievements") && !private {
                     return Some(br#"{"playerstats":{"achievements":[{"apiname":"A","achieved":1,"unlocktime":9},{"apiname":"B","achieved":0,"unlocktime":0}]}}"#.to_vec());
@@ -1204,27 +1216,44 @@ mod tests {
         };
         let (r, log) = ask(false, true);
         let R::List { app: 620, list } = &r[0] else { panic!("{r:?}") };
-        assert_eq!(list.iter().map(|a| (a.unlocked, a.players, a.secret)).collect::<Vec<_>>(), [(Some(9), Some(739), false), (None, Some(13), true), (None, None, false)]);
+        assert_eq!(list.iter().map(|a| (a.unlocked, a.players, a.secret)).collect::<Vec<_>>(), [(Some(9), Some(739), false), (None, Some(13), true), (None, Some(1), false), (None, None, false)]);
         assert!(log[0].contains("language=german") && !log[0].contains("KEY"), "{}", log[0]);
-        assert!(log[2].ends_with("/apps/620/A.jpg") && log[3].ends_with("/apps/620/B_BW.jpg"), "{log:?}");
-        assert!(r.len() == 3 && log.len() == 4, "a name that leads elsewhere is not fetched");
+        assert!(["/apps/620/A.jpg", "/apps/620/B_BW.jpg", "/apps/620/D.jpg"].iter().all(|f| log[2..].iter().any(|l| l.ends_with(f))), "{log:?}");
+        assert!(r.len() == 4 && log.len() == 5, "a name that leads elsewhere is not fetched");
         assert!(matches!(ask(true, true).0[..], [R::Failed(620, why)] if why.contains("private")));
         assert!(matches!(ask(true, false).0[..], [R::Failed(620, why)] if why.contains("key")));
     }
 
-    /// Asks the real Steam, which needs no key for this part.
+    /// Every picture of some real games. Steam itself is asked, except for what the user has, which takes a key.
+    /// With `KEEP` set to a folder, the pictures stay there.
     #[test]
     #[ignore]
     fn real_achievements() {
-        let c = Client::new(Sites::default(), "");
-        let v = c.json(&format!("{}/IPlayerService/GetGameAchievements/v1/", c.sites.api), &[("appid", "620"), ("language", "english")]).unwrap_or_default();
-        let a = &v["response"]["achievements"][0];
-        assert!(a["player_percent_unlocked"].as_str().unwrap().parse::<f64>().unwrap() > 1.0, "{a}");
-        let d = dir("realachievements");
-        fs::create_dir_all(&d).unwrap();
-        let from = format!("{}/steamcommunity/public/images/apps/620/{}", c.sites.cdn, a["icon"].as_str().unwrap());
-        assert!(c.save_from(&[from], &d.join("a.x"), 16).is_ok());
-        fs::remove_dir_all(d).unwrap();
+        use crate::achievements::Reply as R;
+        let keep = std::env::var("KEEP").ok().map(PathBuf::from);
+        let d = keep.clone().unwrap_or_else(|| dir("realachievements"));
+        for app in [620, 730, 440, 105600, 367520, 1245620] {
+            let real = Client::new(Sites::default(), "");
+            let all = real.json(&format!("{}/IPlayerService/GetGameAchievements/v1/", real.sites.api), &[("appid", &app.to_string()), ("language", "english")]).unwrap_or_default();
+            let ids: Vec<_> = all["response"]["achievements"].as_array().unwrap().iter().step_by(2).map(|a| json!({ "apiname": a["internal_name"], "achieved": 1, "unlocktime": 5 })).collect();
+            let (fake, _) = server(move |p| Some(if p.contains("GetGameAchievements") { all.to_string() } else { json!({ "playerstats": { "achievements": ids } }).to_string() }.into_bytes()));
+            let (out, start) = (Mutex::new(vec![]), std::time::Instant::now());
+            achievements(Sites { api: fake.api, ..Sites::default() }, "KEY", Some(7), app, "en", &d, |r| {
+                out.lock().unwrap().push(r);
+                true
+            });
+            let out = out.into_inner().unwrap();
+            let R::List { list, .. } = &out[0] else { panic!("{:?}", out[0]) };
+            let got: HashMap<&str, &PathBuf> = out.iter().filter_map(|r| if let R::Icon(_, picture, p) = r { Some((picture.as_str(), p)) } else { None }).collect();
+            println!("{app}: {} pictures for {} achievements in {:.1} s", got.len(), list.len(), start.elapsed().as_secs_f64());
+            for a in list {
+                let p = got.get(a.picture.as_str()).unwrap_or_else(|| panic!("{app}: no picture for {} from {}", a.name, a.picture));
+                assert!(image::open(p).is_ok(), "{p:?}");
+            }
+        }
+        if keep.is_none() {
+            fs::remove_dir_all(d).unwrap();
+        }
     }
 
     #[test]

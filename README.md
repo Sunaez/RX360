@@ -175,6 +175,10 @@ Both use the ordinary list of startup apps, where Task Manager can also turn the
 or use a new copy, it asks before anything changes. Versions before 0.6.2 used a scheduled task, which is
 removed when you answer yes or no.
 
+If the dashboard opens late, `start-up.txt` in the data folder tells why. It says how long Windows waited before it
+started RX360, and how long RX360 then took. Windows [holds startup apps back](https://learn.microsoft.com/windows/win32/setupapi/run-and-runonce-registry-keys)
+on purpose, and RX360 cannot change that. Having fewer of them on in Task Manager helps.
+
 ## Guide
 
 The Guide opens over the dashboard, or over a game or any other program. Its five sections, Games & Apps,
@@ -268,6 +272,7 @@ Versions before 0.4.1 were called Metro360; their folder is moved here the first
 - `layout.json` replaces the tabs and tiles. Copy `layout.example.json`, which appears when you
   open the data folder from Settings, and edit it.
 - `settings.json` holds the settings.
+- `start-up.txt` tells how long the last start took, step by step.
 
 Use Settings > Games & Apps > Look for games and apps again after changing games or pictures. Restart after changing the other files.
 
@@ -314,7 +319,7 @@ The release then appears by itself, with the installer, the program and their ch
 | `media.rs` | what is playing, and the volume |
 | `pad.rs`, `input.rs` | what controller buttons mean; reading controllers |
 | `osk.rs`, `picker.rs` | the on-screen keyboard; choosing artwork from SteamGridDB |
-| `pace.rs` | frame timing |
+| `pace.rs`, `times.rs` | frame timing; how long starting takes |
 | `audio.rs`, `platform.rs`, `main.rs` | sounds, Windows calls, window |
 
 ## Credits

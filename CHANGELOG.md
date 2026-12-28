@@ -2,6 +2,13 @@
 
 What is under a version here is what its release says on GitHub.
 
+## 0.7.1
+
+- The dashboard opens sooner. On the test PC it took 0.27 instead of 0.40 seconds, and 0.31 instead of 0.69 while
+  the PC was busy, as it is just after signing in. The graphics card, shaders and fonts are now got ready side by
+  side, and looking for apps and updates waits until the dashboard is there.
+- `start-up.txt` in the data folder tells how long Windows waited before it started RX360, and how long RX360 took.
+
 ## 0.7.0
 
 **After you launch something**

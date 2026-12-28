@@ -20,9 +20,9 @@ pub fn step(what: &'static str) {
     }
 }
 
-/// The dashboard can be seen. Write it all down in a while, when there is less to do.
-pub fn seen(file: PathBuf, by_windows: bool) {
-    step("the dashboard is there");
+/// The last thing is ready. Write it all down in a while, when there is less to do.
+pub fn done(what: &'static str, file: PathBuf, by_windows: bool) {
+    step(what);
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(6));
         let now = START.get_or_init(Instant::now).elapsed().as_secs_f64();

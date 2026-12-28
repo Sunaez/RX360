@@ -242,8 +242,8 @@ struct App {
     booting: bool,
     /// Windows started this, and not the user.
     by_windows: bool,
-    /// The first picture has been drawn.
-    seen: bool,
+    /// The dashboard has been seen, or waits to be called.
+    started: bool,
     /// What was started from here.
     launches: Vec<recall::Launch>,
     /// Look at the open windows more often for now.
@@ -380,8 +380,12 @@ impl App {
         scan_games(self.dir.clone(), self.proxy.clone(), s.download_artwork, s.steamgriddb_key.clone());
     }
 
-    /// What the first picture can do without, once it is there.
-    fn start_the_rest(&mut self) {
+    /// Starting is over: do what could wait until then. Later calls do nothing.
+    fn start_the_rest(&mut self, what: &'static str) {
+        if std::mem::replace(&mut self.started, true) {
+            return;
+        }
+        times::done(what, self.dir.join("start-up.txt"), self.by_windows);
         if let Some(g) = &self.gfx {
             g.renderer.finish();
             platform::animate(&g.main.window, true);
@@ -1111,10 +1115,7 @@ impl App {
         if more {
             v.window.request_redraw();
         }
-        if !std::mem::replace(&mut self.seen, true) {
-            times::seen(self.dir.join("start-up.txt"), self.by_windows);
-            self.start_the_rest();
-        }
+        self.start_the_rest("the dashboard is there");
     }
 
     /// Get ready for the screens that could come next, while nothing is moving.
@@ -1229,7 +1230,7 @@ impl ApplicationHandler<Msg> for App {
             self.show();
         }
         if self.away {
-            self.start_the_rest();
+            self.start_the_rest("it waits in the background");
         }
         self.after(el);
     }
@@ -1631,7 +1632,7 @@ fn main() {
         away: background,
         booting: has("--boot"),
         by_windows: background || has("--boot"),
-        seen: false,
+        started: false,
         launches: vec![],
         busy,
         adding: false,

@@ -4,7 +4,8 @@ What is under a version here is what its release says on GitHub.
 
 ## Unreleased
 
-- New animations for starting, signing in, putting the dashboard away and turning the launcher off.
+- New animations for starting, signing in, putting the dashboard away and turning the launcher off. At the
+  start, streaks of light circle in, and the name comes out of a flash.
 - The Guide opens more slowly, fanning out its sections and bringing in the rows one after another.
 - The Steam profile has the Steam logo.
 

@@ -164,11 +164,9 @@ only to Steam.
 
 ## Achievements
 
-Press X on a Steam game and choose Achievements. It shows what you have unlocked, newest first, with the same
-Steam key as Friends. Y opens Steam's own page. Secret achievements stay secret until you unlock them.
-
-Gamerscore is meant to come from the Xbox list of the same game, matched by name or else by description. RX360
-has no source for Xbox lists yet, so it says that gamerscore is unavailable. It never makes numbers up.
+Press X on a Steam game and choose Achievements. It shows each one with its picture and description from Steam,
+and when you unlocked it, newest first. It uses the same Steam key as Friends. Y opens Steam's own page. Secret
+achievements stay secret until you unlock them.
 
 To show this, Steam is sent your key, your Steam number and the game's app number.
 

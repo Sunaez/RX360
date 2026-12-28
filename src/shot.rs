@@ -206,15 +206,14 @@ pub fn run(args: &[String]) -> Res<()> {
                 s.friends_reply(demo_friends(), t);
                 continue;
             }
-            // A game's achievements, with made-up ones. "scored" adds a made-up Xbox list to them.
-            "achievements" | "scored" => {
-                use crate::achievements::{Achievement, Reply, XboxEntry};
+            // A game's achievements, with made-up ones.
+            "achievements" => {
+                use crate::achievements::{Achievement, Reply};
                 let names = ["First Light", "Cartographer", "Untouched", "Night Shift", "The Long Way", "Collector", "Whisper", "Last Ember"];
-                let one = |(i, n): (usize, &&str)| Achievement { id: n.to_string(), name: n.to_string(), about: "Do something worth remembering.".into(), secret: i == 6, unlocked: (i < 3).then_some(100 - i as u64), ..Default::default() };
-                let xbox = (word == "scored").then(|| names.iter().take(7).map(|n| XboxEntry { name: n.to_string(), about: String::new(), score: 20 }).collect());
+                let one = |(i, n): (usize, &&str)| Achievement { id: n.to_string(), name: n.to_string(), about: "Do something worth remembering.".into(), secret: i == 6, unlocked: (i < 3).then(|| crate::library::unix_now() - 90_000 * (i as u64 + 1)), ..Default::default() };
                 s.settings.steam_key = "0".repeat(32);
                 s.open_achievements(620, "Ember Coast".into(), t);
-                s.achievements_reply(Reply::List { app: 620, list: names.iter().enumerate().map(one).collect(), xbox });
+                s.achievements_reply(Reply::List { app: 620, list: names.iter().enumerate().map(one).collect() });
                 continue;
             }
             // Pin the first few games and an app.

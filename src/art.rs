@@ -766,10 +766,9 @@ pub fn achievements(sites: Sites, key: &str, user: Option<u64>, app: u32, dir: &
             achievements::Achievement { name: text(a, "displayName"), about: text(a, "description"), secret, unlocked, picture, id, ..Default::default() }
         })
         .collect();
-    // There is no source of Xbox lists yet, so there is no gamerscore. It is never made up.
     let pictures: Vec<(String, String)> = list.iter().map(|a| (a.id.clone(), a.picture.clone())).collect();
     let dir = dir.join(app.to_string());
-    if !send(R::List { app, list, xbox: None }) || fs::create_dir_all(&dir).is_err() {
+    if !send(R::List { app, list }) || fs::create_dir_all(&dir).is_err() {
         return;
     }
     for (id, picture) in pictures.into_iter().filter(|p| !p.1.is_empty()) {

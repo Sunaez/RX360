@@ -4,7 +4,7 @@ What is under a version here is what its release says on GitHub.
 
 ## Not released yet
 
-- A Steam game's achievements are shown in RX360, in the style of the Xbox 360. Gamerscore is not shown yet.
+- A Steam game's achievements are shown in RX360, with their pictures, descriptions and when you unlocked them.
 
 ## 0.7.1
 

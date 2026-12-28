@@ -391,23 +391,15 @@ fn friends(l: &mut Layer, s: &State, v: &List, g: &Group, now: f64) {
 }
 
 const ACH_ROW: f64 = 68.0;
-/// The green of the Xbox 360, for what is unlocked.
-const UNLOCKED: u32 = 0x5DC21E;
 
 fn achievement_rect(i: usize, up: f64) -> [f64; 4] {
     [LIST_X, LIST_Y + (i as f64 - up) * ACH_ROW, LIST_W, ACH_ROW - 6.0]
 }
 
-/// The G in a circle that gamerscore is written after.
-fn gamerscore_mark(l: &mut Layer, g: &Group, x: f64, y: f64, k: f64, lit: bool) {
-    l.round(g, [x, y, k, k], if lit { WHITE } else { grey(1.0, 0.45) }, k / 2.0);
-    l.raw(g, "G", k * 0.68, 700, grey(0.12, 1.0), x, y + k * 0.04, Align::Centre, k, 1);
-}
-
 fn achievements(l: &mut Layer, s: &State, v: &List, g: &Group, now: f64) {
     let a = &s.achievements;
     l.text(g, "achievements", 44.0, 300, WHITE, LIST_X, 40.0, Align::Left, 500.0, 1);
-    l.raw(g, &a.title, 19.0, 600, grey(1.0, 0.85), LIST_X, 106.0, Align::Left, 440.0, 1);
+    l.raw(g, &a.title, 19.0, 600, grey(1.0, 0.85), LIST_X, 106.0, Align::Left, 780.0, 1);
     let line = |l: &mut Layer, n: usize, t: &str| l.text(g, t, 22.0, if n == 0 { 400 } else { 300 }, WHITE, LIST_X, 200.0 + n as f64 * 40.0, Align::Left, 1110.0, 1);
     match a.stage {
         crate::achievements::Stage::NoKey => {
@@ -435,22 +427,12 @@ fn achievements(l: &mut Layer, s: &State, v: &List, g: &Group, now: f64) {
     }
 
     let done = a.list.iter().filter(|x| x.unlocked.is_some()).count();
-    let right = LIST_X + LIST_W;
-    l.raw(g, &t!("{} of {} unlocked", done, a.list.len()), 19.0, 300, WHITE, 540.0, 106.0, Align::Left, 300.0, 1);
-    let bar = [540.0, 134.0, 300.0, 6.0];
+    let bar = [LIST_X + LIST_W - 300.0, 134.0, 300.0, 6.0];
+    l.raw(g, &t!("{} of {} unlocked", done, a.list.len()), 19.0, 300, WHITE, bar[0], 104.0, Align::Right, bar[2], 1);
     l.fill(g, bar, grey(1.0, 0.18));
-    l.fill(g, [bar[0], bar[1], bar[2] * done as f64 / a.list.len().max(1) as f64, bar[3]], hex(UNLOCKED));
-    match a.score {
-        Some(score) => {
-            gamerscore_mark(l, g, right - 340.0, 58.0, 34.0, true);
-            l.raw(g, &format!("{} / {}", score.earned, score.total), 34.0, 300, WHITE, right - 296.0, 52.0, Align::Left, 296.0, 1);
-            if score.unmatched > 0 {
-                l.raw(g, &t!("{} only on Xbox", score.unmatched), 15.0, 400, grey(1.0, 0.7), right - 300.0, 106.0, Align::Right, 300.0, 1);
-            }
-        }
-        None => l.text(g, "Xbox gamerscore unavailable", 19.0, 400, grey(1.0, 0.7), right - 360.0, 60.0, Align::Right, 360.0, 1),
-    }
+    l.fill(g, [bar[0], bar[1], bar[2] * done as f64 / a.list.len().max(1) as f64, bar[3]], accent(s));
 
+    let today = crate::library::unix_now();
     let up = v.scroll.at(now);
     let clip = &Group { clip: g.rect([0.0, LIST_Y - 4.0, 1280.0, ACH_ROW * crate::achievements::ROWS as f64]), ..*g };
     for (i, one) in a.list.iter().enumerate().skip(up as usize).take(crate::achievements::ROWS + 1) {
@@ -465,18 +447,16 @@ fn achievements(l: &mut Layer, s: &State, v: &List, g: &Group, now: f64) {
             None => l.image(clip, pic, "icon:trophy".into()),
         }
         if got {
-            l.fill(clip, [x + h - 2.0, y + 8.0, 3.0, h - 16.0], hex(UNLOCKED));
+            l.fill(clip, [x + h - 2.0, y + 8.0, 3.0, h - 16.0], if on { WHITE } else { accent(s) });
         }
         let hide = one.secret && !got;
         let ink = if got || on { WHITE } else { grey(1.0, 0.62) };
         let (name, about) = if hide { (tr("Secret achievement"), tr("Keep playing to unlock it.")) } else { (one.name.as_str().into(), one.about.as_str().into()) };
-        l.raw(clip, &name, 19.0, 600, ink, x + h + 10.0, y + 7.0, Align::Left, w - h - 190.0, 1);
-        l.raw(clip, &about, 15.0, 400, ink, x + h + 10.0, y + 34.0, Align::Left, w - h - 190.0, 1);
-        if let Some(n) = one.score {
-            gamerscore_mark(l, clip, x + w - 106.0, y + 18.0, 26.0, got);
-            l.raw(clip, &n.to_string(), 24.0, 300, ink, x + w - 72.0, y + 13.0, Align::Left, 64.0, 1);
-        } else {
-            l.raw(clip, "–", 24.0, 300, grey(1.0, 0.45), x + w - 72.0, y + 13.0, Align::Left, 64.0, 1);
+        l.raw(clip, &name, 19.0, 600, ink, x + h + 10.0, y + 7.0, Align::Left, w - h - 240.0, 1);
+        l.raw(clip, &about, 16.0, 400, ink, x + h + 10.0, y + 32.0, Align::Left, w - h - 240.0, 1);
+        // Steam does not know when for some old ones.
+        if let Some(t) = one.unlocked.filter(|t| *t > 0) {
+            l.raw(clip, &ago(t, today), 16.0, 400, ink, x + w - 216.0, y + 20.0, Align::Right, 200.0, 1);
         }
     }
     let x = button(l, g, 112.0, "Y", Y, "Open in Steam");

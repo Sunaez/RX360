@@ -96,6 +96,20 @@ pub fn open(target: &str, args: &str) -> io::Result<()> {
     Ok(())
 }
 
+/// Start a program with these arguments, and keep hold of it to know when it ends.
+pub fn run(program: &std::path::Path, args: &[String]) -> io::Result<std::process::Child> {
+    let mut c = std::process::Command::new(program);
+    c.args(args).current_dir(program.parent().unwrap_or(std::path::Path::new(".")));
+    #[cfg(windows)]
+    // SAFETY: takes a number and nothing else.
+    unsafe {
+        // Only the program in front may let another come to the front.
+        use windows_sys::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
+        AllowSetForegroundWindow(ASFW_ANY);
+    }
+    c.spawn()
+}
+
 /// Only the fonts we use, plus CJK fallbacks: much faster than scanning every installed font.
 #[cfg(windows)]
 pub fn fonts() -> Vec<PathBuf> {
@@ -158,6 +172,32 @@ pub fn language() -> String {
 #[cfg(not(windows))]
 pub fn language() -> String {
     if cfg!(test) { String::new() } else { std::env::var("LANG").unwrap_or_default() }
+}
+
+/// Which Windows this is, for the log.
+pub fn system() -> String {
+    #[cfg(windows)]
+    {
+        let k = windows_registry::LOCAL_MACHINE.open(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion");
+        let get = |n: &str| k.as_ref().ok().and_then(|k| k.get_string(n).ok()).unwrap_or_default();
+        // Windows 11 still calls itself 10 there. Its builds start at 22000.
+        let build = get("CurrentBuild");
+        let name = if build.parse::<u32>().is_ok_and(|b| b >= 22_000) { get("ProductName").replace("Windows 10", "Windows 11") } else { get("ProductName") };
+        format!("{name} {} ({build})", get("DisplayVersion"))
+    }
+    #[cfg(not(windows))]
+    std::env::consts::OS.into()
+}
+
+/// The country Windows is set to, such as "DE".
+pub fn country() -> String {
+    #[cfg(windows)]
+    return region(windows_sys::Win32::Globalization::LOCALE_SISO3166CTRYNAME);
+    #[cfg(not(windows))]
+    {
+        let l = language();
+        l.split(['_', '-']).nth(1).map_or(String::new(), |c| c.chars().take(2).collect())
+    }
 }
 
 /// One of the ways Windows writes things in the user's region.
@@ -317,7 +357,7 @@ pub fn watch_hotkey(press: impl Fn() -> bool + Send + 'static) {
             // Windows would accept a hotkey without a window too, but that crashes Wine.
             let w = CreateWindowExW(0, class.as_ptr(), std::ptr::null(), 0, 0, 0, 0, 0, HWND_MESSAGE, null, null, std::ptr::null());
             if w.is_null() || RegisterHotKey(w, 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, b'G' as u32) == 0 {
-                return eprintln!("Ctrl+Alt+G is taken by another program");
+                return crate::note!(Warn, "input", "Ctrl+Alt+G is taken by another program");
             }
             let mut m = std::mem::zeroed();
             while GetMessageW(&mut m, null, 0, 0) > 0 {
@@ -739,15 +779,23 @@ pub fn show_file(p: &std::path::Path) -> io::Result<()> {
     open(&dir.to_string_lossy(), "")
 }
 
+/// The kind of file to pick.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Pick {
+    Picture,
+    Program,
+    Profile,
+}
+
 /// Let the user pick a file. Waits for them, so call it from a thread of its own.
 #[cfg(windows)]
-pub fn choose_file(owner: isize, pictures: bool) -> Option<PathBuf> {
+pub fn choose_file(owner: isize, what: Pick) -> Option<PathBuf> {
     use windows_sys::Win32::UI::Controls::Dialogs::*;
     let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
-    let (filter, title) = if pictures {
-        (wide("Pictures\0*.png;*.jpg;*.jpeg;*.bmp;*.webp\0"), wide(&crate::lang::tr("Choose a picture")))
-    } else {
-        (wide("Programs and shortcuts\0*.exe;*.lnk;*.url;*.bat;*.cmd\0All files\0*.*\0"), wide(&crate::lang::tr("Choose a program")))
+    let (filter, title) = match what {
+        Pick::Picture => (wide("Pictures\0*.png;*.jpg;*.jpeg;*.bmp;*.webp\0"), wide(&crate::lang::tr("Choose a picture"))),
+        Pick::Program => (wide("Programs and shortcuts\0*.exe;*.lnk;*.url;*.bat;*.cmd\0All files\0*.*\0"), wide(&crate::lang::tr("Choose a program"))),
+        Pick::Profile => (wide("RX360\0*.zip\0"), wide(&crate::lang::tr("Choose a profile"))),
     };
     let mut file = [0u16; 2048];
     // SAFETY: the struct states its size, and every buffer outlives the call.
@@ -768,8 +816,46 @@ pub fn choose_file(owner: isize, pictures: bool) -> Option<PathBuf> {
     Some(PathBuf::from(String::from_utf16_lossy(file.split(|c| *c == 0).next()?)))
 }
 
+/// Let the user pick a folder. Waits for them, like `choose_file`.
+#[cfg(windows)]
+pub fn choose_folder(owner: isize) -> Option<PathBuf> {
+    use windows::{
+        Win32::{
+            Foundation::HWND,
+            System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize},
+            UI::Shell::{FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH},
+        },
+        core::HSTRING,
+    };
+    // SAFETY: COM is used on this thread only, between starting and stopping it, and the path is freed once.
+    unsafe {
+        if CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_err() {
+            return None;
+        }
+        let ask = || -> windows::core::Result<PathBuf> {
+            let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+            d.SetOptions(d.GetOptions()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST)?;
+            d.SetTitle(&HSTRING::from(&*crate::lang::tr("Choose a folder with games")))?;
+            d.Show(Some(HWND(owner as _)))?;
+            let name = d.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
+            let path = PathBuf::from(name.to_string()?);
+            CoTaskMemFree(Some(name.as_ptr() as _));
+            Ok(path)
+        };
+        let r = ask();
+        CoUninitialize();
+        r.ok().filter(|p| p.is_dir())
+    }
+}
+
 #[cfg(not(windows))]
-pub fn choose_file(_: isize, _: bool) -> Option<PathBuf> {
+pub fn choose_folder(_: isize) -> Option<PathBuf> {
+    let out = std::process::Command::new("zenity").args(["--file-selection", "--directory"]).output().ok()?;
+    Some(PathBuf::from(String::from_utf8(out.stdout).ok()?.trim())).filter(|p| p.is_dir())
+}
+
+#[cfg(not(windows))]
+pub fn choose_file(_: isize, _: Pick) -> Option<PathBuf> {
     let out = std::process::Command::new("zenity").arg("--file-selection").output().ok()?;
     Some(PathBuf::from(String::from_utf8(out.stdout).ok()?.trim())).filter(|p| p.is_file())
 }

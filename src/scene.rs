@@ -1541,17 +1541,17 @@ mod tests {
         }
         // Achievements: without a key, while asking, when it fails, and with one that is secret.
         {
-            use crate::achievements::{Achievement, Reply};
+            use crate::achievements::{Achievement, Of, Reply};
             let mut s = state(10);
-            s.open_achievements(1, "G001".into(), t);
+            s.open_achievements(Of::Steam(1), "G001".into(), t);
             draw(&s, t + 0.5);
             s.settings.steam_key = "0".repeat(32);
             s.look_for_achievements();
             draw(&s, t + 0.5);
-            s.achievements_reply(Reply::Failed(1, "This game has no achievements."), t);
+            s.achievements_reply(Reply::Failed(Of::Steam(1), "This game has no achievements."), t);
             draw(&s, t + 0.5);
             let list = vec![Achievement { secret: true, ..Default::default() }, Achievement { unlocked: Some(1), players: Some(13), ..Default::default() }];
-            s.achievements_reply(Reply::List { app: 1, list }, t);
+            s.achievements_reply(Reply::List { of: Of::Steam(1), list }, t);
             draw(&s, t + 0.5);
             s.input(Action::Details, t + 1.0);
             draw(&s, t + 1.5);
@@ -1561,6 +1561,20 @@ mod tests {
             s.achievements_reply(Reply::AllGames(None), t);
             draw(&s, t + 0.5);
             s.set_games(vec![]);
+            draw(&s, t + 0.5);
+            // Xbox 360 games, with and without a key for Steam.
+            let mut s = crate::xbox::menu::tests::ready();
+            s.open_all_achievements(t);
+            s.achievements_reply(Reply::Xbox(vec![(0x4D53_07E6, Some((1, 2)))]), t);
+            draw(&s, t + 0.5);
+            s.open_achievements(Of::Xbox(0x4D53_07E6), "Halo 3".into(), t);
+            draw(&s, t + 0.5);
+            for why in [crate::xbox::gpd::NOT_YET, crate::xbox::gpd::DAMAGED] {
+                s.achievements_reply(Reply::Failed(Of::Xbox(0x4D53_07E6), why), t);
+                draw(&s, t + 0.5);
+            }
+            let list = vec![Achievement { score: Some(10), unlocked: Some(1), ..Default::default() }, Achievement { score: Some(5), ..Default::default() }];
+            s.achievements_reply(Reply::List { of: Of::Xbox(0x4D53_07E6), list }, t);
             draw(&s, t + 0.5);
         }
         // The Guide, over the dashboard and over a game.
@@ -1659,12 +1673,16 @@ mod tests {
         s.ask_startup(t);
         draw(&s, t + 5.0);
 
+        // Everything there is to ask and to set for Xbox 360 games.
+        crate::xbox::menu::tests::show_all(|s, now| draw(s, now));
+
         let left = lang::MISSING.with_borrow(|m| m.clone());
         lang::choose("en", std::path::Path::new("none"));
         // Names, and what is the same in every language.
         const SAME: &[&str] = &[
             "", "20:45", "8:45 PM", "8-bit", "&#?", "Aa", "RX360", "PC", "Steam", "Windows", "Android", "Ubuntu", "KDE Ocean", "Steam Deck", "Xbox", "PlayStation", "Nintendo", "Discord", "Twitch", "Plex", "Spotify", "YouTube", "YouTube Music",
             "Netflix", "Prime Video", "Disney+", "Crunchyroll", "Apple Music", "Bandcamp", "SoundCloud", "Tidal", "Microsoft Store", "VacuumTube",
+            "Xbox 360", "Vulkan", "DirectX 12",
         ];
         let left: Vec<_> = left.iter().filter(|t| !SAME.contains(&t.as_str()) && t.chars().count() > 1 && !t.starts_with('#')).collect();
         assert!(left.is_empty(), "{left:#?}");

@@ -238,13 +238,14 @@ mod tests {
     fn no_text_was_forgotten() {
         let known = built_in("de");
         let mut missing = vec![];
-        for f in std::fs::read_dir("src").unwrap().flatten().map(|f| f.path()).filter(|f| f.extension().is_some_and(|e| e == "rs")) {
+        let of = |dir: &str| std::fs::read_dir(dir).unwrap().flatten().map(|f| f.path()).collect::<Vec<_>>();
+        for f in [of("src"), of("src/xbox")].concat().into_iter().filter(|f| f.extension().is_some_and(|e| e == "rs")) {
             let code = std::fs::read_to_string(&f).unwrap();
             let code = code.split("mod tests {").next().unwrap();
             for start in ["t!(\"", "tr(\"", ".say(\"", "fill(\""] {
                 for (i, _) in code.match_indices(start) {
-                    // Not the end of another name, such as assert!.
-                    if start == "t!(\"" && code[..i].ends_with(|c: char| c.is_alphanumeric()) || code[..i].lines().last().is_some_and(|l| l.trim_start().starts_with("//")) {
+                    // Not the end of another name, such as assert! or push_str.
+                    if !start.starts_with('.') && code[..i].ends_with(|c: char| c.is_alphanumeric() || c == '_') || code[..i].lines().last().is_some_and(|l| l.trim_start().starts_with("//")) {
                         continue;
                     }
                     let rest = &code[i + start.len()..];

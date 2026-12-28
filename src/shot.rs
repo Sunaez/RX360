@@ -209,22 +209,22 @@ pub fn run(args: &[String]) -> Res<()> {
             "all" => {
                 s.settings.steam_key = "0".repeat(32);
                 s.open_all_achievements(t);
-                let apps: Vec<u32> = s.achievement_games().iter().map(|g| g.0).collect();
+                let apps: Vec<_> = s.achievement_games().iter().map(|g| g.0).collect();
                 apps.into_iter().enumerate().for_each(|(i, a)| s.achievements_reply(crate::achievements::Reply::Progress(a, Some(([23, 51, 4, 0, 37, 12][i % 6], [51, 51, 40, 63, 49, 100][i % 6]))), t));
                 s.achievements_reply(crate::achievements::Reply::AllGames(None), t);
                 continue;
             }
             // A game's achievements, with made-up ones.
             "achievements" => {
-                use crate::achievements::{Achievement, Reply};
+                use crate::achievements::{Achievement, Of, Reply};
                 let names = ["First Light", "Cartographer", "Untouched", "Night Shift", "The Long Way", "Collector", "Whisper", "Last Ember"];
                 let one = |(i, n): (usize, &&str)| Achievement { id: n.to_string(), picture: n.to_string(), name: n.to_string(), about: "Do something worth remembering.".into(), secret: i % 8 == 6, players: Some([739, 410, 64, 585, 312, 187, 92, 13][i % 8]), unlocked: (i < 13).then(|| crate::library::unix_now() - 90_000 * (i as u64 + 1)), ..Default::default() };
                 s.settings.steam_key = "0".repeat(32);
-                s.open_achievements(620, "Ember Coast".into(), t);
-                s.achievements_reply(Reply::List { app: 620, list: (0..46).map(|i| (i, &names[i % 8])).map(one).collect() }, t);
+                s.open_achievements(Of::Steam(620), "Ember Coast".into(), t);
+                s.achievements_reply(Reply::List { of: Of::Steam(620), list: (0..46).map(|i| (i, &names[i % 8])).map(one).collect() }, t);
                 // Pictures, from the picture folder.
                 let files = arg(6).and_then(|d| std::fs::read_dir(d).ok()).into_iter().flatten().flatten().map(|f| f.path()).filter(|p| p.is_file());
-                names.iter().zip(files).for_each(|(n, p)| s.achievements_reply(Reply::Icon(620, n.to_string(), p), t));
+                names.iter().zip(files).for_each(|(n, p)| s.achievements_reply(Reply::Icon(Of::Steam(620), n.to_string(), p), t));
                 continue;
             }
             // Pin the first few games and an app.
@@ -288,6 +288,46 @@ pub fn run(args: &[String]) -> Res<()> {
             "update" => {
                 s.tube_event(crate::tube::Event::Installed(Some(("/".into(), "2.0.0".into()))), t);
                 s.tube_event(crate::tube::Event::Latest("2.1.1".into()), t);
+                continue;
+            }
+            // Xbox 360 games: a few in the library, all there is to play them, the settings for one, and a
+            // question after one that did not start.
+            "x360" => {
+                let one = |(i, n): (usize, &str)| Game { target: format!("xenia:0000000{}", i + 1), source: Source::Xbox, last_played: unix_now() - 60 * i as u64, ..Game { title: n.into(), ..demo(1).remove(0) } };
+                let all = ["Copper Moon", "Star Harbour", "The Glass Regiment"].into_iter().enumerate().map(one).collect::<Vec<_>>();
+                s.set_games([all, demo(12)].concat());
+                continue;
+            }
+            "x360-ready" => {
+                use crate::xbox::{config::Known, pages::Read, profile::{Found, Xuid}, wiki, work::{Event, Id, Seen}, xenia::Here};
+                let xenia = Some(Here { exe: "x".into(), storage: "x".into(), content: "x".into(), ours: true });
+                let profiles = vec![Found { id: Xuid(0xE030_0000_0000_0001), gamertag: "Player One".into() }];
+                s.people.list[0].xbox = Some(Id { xuid: profiles[0].id.to_string(), gamertag: "Player One".into(), country: 103, language: 1 });
+                s.xbox.kept.folders = vec!["D:\\Games\\Xbox 360".into(), "E:\\Backups".into()];
+                ["a1b2c3d", "9f27f98"].iter().for_each(|t| s.xbox.kept.switch(t));
+                s.xbox_event(Event::Seen(Box::new(Seen { xenia, profiles, can_go_back: true })), t);
+                s.xbox_event(Event::Known(Known::built_in()), t);
+                let page = wiki::read("### Recommended Settings\nprotect_zero = false\n(Fixes crashes.)\ngpu = \"vulkan\"\n(Faster.)\n");
+                s.xbox_event(Event::Pages([("xenia:00000001".to_string(), Read { page: page.into(), title: None, address: String::new() })].into()), t);
+                continue;
+            }
+            "x360-settings" => {
+                s.open_page(crate::settings::Page::Xbox, t);
+                continue;
+            }
+            "x360-game" => {
+                s.open_xbox_game("xenia:00000001".into(), t);
+                continue;
+            }
+            // Who is about to play for the first time.
+            "x360-new" => {
+                s.people.list[0].xbox = None;
+                continue;
+            }
+            "x360-broken" => {
+                s.xbox.kept.every.quality = crate::xbox::config::Quality::High;
+                s.xbox.running = Some(("xenia:00000001".into(), "Copper Moon".into()));
+                s.xbox_event(crate::xbox::work::Event::Ended { target: "xenia:00000001".into(), code: Some(1), seconds: 4 }, t);
                 continue;
             }
             // A picture for each game, and one behind the details, from the folder.

@@ -30,6 +30,18 @@ pub enum Purpose {
     AddApp,
     /// The tile with this id.
     Replace(String),
+    /// The lists that belong to Xbox 360 games.
+    XboxFolders,
+    XboxProfile,
+    Country,
+    GameLanguage,
+}
+
+impl Purpose {
+    /// It is about Xbox 360 games, and not about apps.
+    pub fn is_xbox(&self) -> bool {
+        matches!(self, Self::XboxFolders | Self::XboxProfile | Self::Country | Self::GameLanguage)
+    }
 }
 
 /// What a file is wanted for.
@@ -38,6 +50,11 @@ pub enum File {
     Program(Purpose),
     Background,
     GamerPicture,
+    /// A folder with Xbox 360 games in it, and a Xenia of the user's own.
+    XboxFolder,
+    Xenia,
+    /// Someone's profile, as `pack.rs` writes it.
+    Profile,
 }
 
 /// Whose key is on the clipboard.
@@ -57,6 +74,8 @@ pub enum EntryFor {
     /// Names for a theme and for a new profile.
     Theme,
     Person,
+    /// The gamertag in Xbox 360 games.
+    XboxName,
 }
 
 /// A text box with the on-screen keyboard under it.
@@ -88,7 +107,10 @@ pub enum Answer {
     End(Open),
     StopWaiting,
     RemovePerson(String),
+    /// Use the saved games in this file instead of those that are here.
+    Import(Box<crate::pack::Pack>),
     ClearRecent,
+    Xbox(crate::xbox::menu::Say),
 }
 
 pub struct Question {
@@ -111,6 +133,9 @@ pub enum Pick {
     Browse,
     PutBack,
     App(Ref),
+    XboxFolders,
+    /// One of a list that belongs to Xbox 360 games.
+    Xbox(usize),
 }
 
 /// A target in lower case, for telling whether two are the same program.
@@ -141,7 +166,13 @@ impl State {
     }
 
     pub fn choices(&self, p: &Purpose) -> Vec<Choice> {
+        if p.is_xbox() {
+            return self.xbox_choices(p);
+        }
         let mut v = vec![Choice { label: t!("Browse for a program"), note: "", icon: Some("icon:folder".into()), what: Pick::Browse }];
+        if *p == Purpose::AddGame {
+            v.push(Choice { label: t!("Xbox 360 games"), note: "A folder with games", icon: Some("icon:play".into()), what: Pick::XboxFolders });
+        }
         if let Purpose::Replace(id) = p
             && self.book.tiles.contains_key(id)
         {
@@ -150,8 +181,8 @@ impl State {
         // Websites and what is already in the list make no sense as a game or app to add.
         let fits = |g: &Game| match p {
             Purpose::AddGame => matches!(g.source, Source::Desktop | Source::Store) && !self.games.iter().any(|h| same(&h.target, &g.target)),
-            Purpose::AddApp => false,
             Purpose::Replace(_) => true,
+            _ => false,
         };
         v.extend(self.apps.iter().enumerate().filter(|(_, g)| fits(g) && !self.is_hidden(g)).map(|(i, g)| Choice {
             label: g.title.clone(),
@@ -179,7 +210,7 @@ impl State {
             Some(Screen::Chooser(p, _)) => self.choices(p).len(),
             Some(Screen::Friends(_)) => self.friends.online.len(),
             Some(Screen::Achievements(_)) => self.achievements.list.len(),
-            Some(Screen::AllAchievements(_)) if self.achievements.games_stage == crate::achievements::Stage::NoKey => 0,
+            Some(Screen::AllAchievements(_)) if self.achievements.all_stage() == crate::achievements::Stage::NoKey => 0,
             Some(Screen::AllAchievements(_)) => self.achievement_games().len(),
             Some(Screen::People(_)) => self.people_cards(),
             Some(Screen::Settings(p, _)) => p.items().len(),
@@ -249,7 +280,10 @@ impl State {
         let Some(c) = self.choices(&p).into_iter().nth(sel) else { return };
         self.play(Sound::Select);
         match c.what {
+            Pick::Browse if p == Purpose::XboxFolders => self.fx.push(Effect::Choose(File::XboxFolder)),
             Pick::Browse => self.fx.push(Effect::Choose(File::Program(p))),
+            Pick::XboxFolders => self.use_xbox(crate::xbox::menu::Row::Folders, now),
+            Pick::Xbox(i) => self.chose_xbox(p, i, now),
             Pick::PutBack => {
                 if let Purpose::Replace(id) = &p {
                     self.book.tiles.remove(id);
@@ -306,6 +340,7 @@ impl State {
                 self.book_changed();
                 self.leave_screens(now);
             }
+            _ => {}
         }
     }
 
@@ -347,6 +382,7 @@ impl State {
             Action::Back => {
                 self.question = None;
                 self.stop_closing();
+                self.xbox.next = None;
                 self.play(Sound::Back);
             }
             Action::Activate => {
@@ -371,6 +407,7 @@ impl State {
                     Answer::End(o) => self.end_now(o, now),
                     Answer::StopWaiting => self.stop_closing(),
                     Answer::RemovePerson(id) => self.fx.push(Effect::RemovePerson(id)),
+                    Answer::Import(pack) => self.fx.push(Effect::Import { pack, new: false }),
                     Answer::ClearRecent => {
                         self.forget_all();
                         self.say("Nothing is remembered as opened any more", now);
@@ -383,6 +420,7 @@ impl State {
                         self.say(if yes { "This copy will start with Windows" } else { "RX360 will not start with Windows" }, now);
                         self.fx.push(Effect::Startup);
                     }
+                    Answer::Xbox(say) => self.answer_xbox(say, now),
                     Answer::OpenYoutube => self.open_youtube(now),
                     Answer::SkipUpdate => {
                         self.settings.tube_skip = self.tube.latest.clone().unwrap_or_default();
@@ -418,10 +456,13 @@ impl State {
         self.play(Sound::Select);
         match e.what {
             EntryFor::Gamertag => {
+                let before = self.gamertag();
                 self.settings.gamertag = text;
                 self.fx.push(Effect::SaveSettings);
                 self.note_name();
+                self.follow_name(&before, now);
             }
+            EntryFor::XboxName => self.typed_gamertag(text, now),
             EntryFor::Accent | EntryFor::Background => match looks::from_hex(&text) {
                 Some(c) => {
                     if e.what == EntryFor::Accent {

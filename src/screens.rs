@@ -1,6 +1,6 @@
 //! Draws the screens that open over the dashboard, and finds what the pointer is over in them.
 use crate::{
-    achievements::{Achievement, GRID, Stage as Asked},
+    achievements::{Achievement, GRID, Of, Stage as Asked},
     anim::Ease,
     friends::Stage,
     gamer::Cell,
@@ -317,6 +317,10 @@ fn chooser(l: &mut Layer, s: &State, p: &Purpose, v: &List, g: &Group, now: f64)
         Purpose::AddGame => (t!("add a game"), "Choose a game that is on this PC. Covers are looked for by its name."),
         Purpose::AddApp => (t!("add an app"), "Every app Windows lists is in My Apps already. Add others here."),
         Purpose::Replace(id) => (t!("replace {}", tr(s.tile_label(id))), "Choose what its tile opens."),
+        Purpose::XboxFolders => (t!("folders with games"), "Games in these folders are in My Games."),
+        Purpose::XboxProfile => (t!("xbox 360 profile"), "These are in Xenia already, with their saved games."),
+        Purpose::Country => (t!("country"), "Some games ask the console where it is."),
+        Purpose::GameLanguage => (t!("language of games"), "For games that have more than one."),
     };
     l.raw(g, &title, 44.0, 300, WHITE, LIST_X, 40.0, Align::Left, 900.0, 1);
     l.text(g, hint, 17.0, 400, grey(1.0, 0.8), LIST_X, 106.0, Align::Left, 1100.0, 1);
@@ -332,7 +336,7 @@ fn chooser(l: &mut Layer, s: &State, p: &Purpose, v: &List, g: &Group, now: f64)
         l.raw(clip, &c.label, 20.0, 400, WHITE, LIST_X + 58.0, y + 9.0, Align::Left, 780.0, 1);
         l.text(clip, c.note, 16.0, 400, grey(1.0, 0.7), LIST_X + 850.0, y + 12.0, Align::Right, 250.0, 1);
     }
-    if s.scanning_apps {
+    if s.scanning_apps && !p.is_xbox() {
         l.text(g, "Looking for more apps", 17.0, 400, grey(1.0, 0.8), 899.0, 660.0, Align::Right, 300.0, 1);
     }
     let x = button(l, g, 112.0, "A", A, "Choose");
@@ -456,9 +460,10 @@ fn words(one: &Achievement) -> (String, String) {
     (one.name.clone(), one.about.clone())
 }
 
-/// How many players have it, and then whether that is few and when the user got it.
+/// How many players have it, or what it is worth on the Xbox 360, and then whether that is few and when the user got it.
 fn facts(one: &Achievement) -> (String, String) {
-    let players = one.players.map(|p| t!("{}.{}% of players", p / 10, p % 10)).unwrap_or_default();
+    let score = one.score.map(|n| format!("{n} G"));
+    let players = one.players.map(|p| t!("{}.{}% of players", p / 10, p % 10)).or(score).unwrap_or_default();
     // Steam does not know when for some old ones.
     let when = one.unlocked.filter(|t| *t > 0).map(|t| ago(t, crate::library::unix_now()));
     (players, one.rare().then(|| tr("Rare").into_owned()).into_iter().chain(when).collect::<Vec<_>>().join("   |   "))
@@ -470,7 +475,13 @@ const LOCKED: Rgba = grey(0.82, 1.0);
 fn achievements(l: &mut Layer, s: &State, v: &List, g: &Group, now: f64) {
     let a = &s.achievements;
     l.text(g, "achievements", 44.0, 300, WHITE, LIST_X, 40.0, Align::Left, 500.0, 1);
-    l.raw(g, &a.title, 19.0, 600, grey(1.0, 0.85), LIST_X, 106.0, Align::Left, 780.0, 1);
+    let score = a.score().filter(|s| s.1 > 0 && a.stage == Asked::Ready).map(|(got, all)| format!("   |   {got} / {all} G")).unwrap_or_default();
+    l.raw(g, &format!("{}{score}", a.title), 19.0, 600, grey(1.0, 0.85), LIST_X, 106.0, Align::Left, 780.0, 1);
+    if a.stage == Asked::Busy && matches!(a.of, Of::Xbox(_)) {
+        // It is there in a moment, and Steam has nothing to do with it.
+        button(l, g, 112.0, "B", B, "Back");
+        return;
+    }
     if waiting(l, g, a.stage) {
         return;
     }
@@ -483,7 +494,7 @@ fn achievements(l: &mut Layer, s: &State, v: &List, g: &Group, now: f64) {
         achievement_rows(l, s, v, g, up);
     }
     let x = button(l, g, 112.0, "X", X, if s.settings.achievements_grid { "List" } else { "Grid" });
-    let x = button(l, g, x, "Y", Y, "Open in Steam");
+    let x = if matches!(a.of, Of::Steam(_)) { button(l, g, x, "Y", Y, "Open in Steam") } else { x };
     button(l, g, x, "B", B, "Back");
 }
 
@@ -548,7 +559,7 @@ fn all_achievements(l: &mut Layer, s: &State, v: &List, g: &Group, now: f64) {
     let a = &s.achievements;
     l.text(g, "achievements", 44.0, 300, WHITE, LIST_X, 40.0, Align::Left, 500.0, 1);
     // The games are there at once, and how far along they are follows.
-    if a.games_stage != Asked::Busy && waiting(l, g, a.games_stage) {
+    if a.all_stage() != Asked::Busy && waiting(l, g, a.all_stage()) {
         return;
     }
     let games = s.achievement_games();
@@ -585,7 +596,10 @@ fn all_achievements(l: &mut Layer, s: &State, v: &List, g: &Group, now: f64) {
             progress(l, s, clip, [x + w - 316.0, y + 10.0, 300.0], *p, on);
         }
     }
-    let x = button(l, g, 112.0, "A", A, "Open");
+    let mut x = button(l, g, 112.0, "A", A, "Open");
+    if a.without_steam() {
+        x = button(l, g, x, "X", X, "Add Steam games");
+    }
     button(l, g, x, "B", B, "Back");
 }
 
@@ -681,7 +695,11 @@ fn pictures(l: &mut Layer, s: &State, at: Option<usize>, v: &List, g: &Group, no
 const HELP: [f64; 4] = [700.0, LIST_Y, 499.0, 296.0];
 
 fn settings(l: &mut Layer, s: &State, page: Page, v: &List, pics: Pictures, g: &Group, now: f64) {
-    l.text(g, page.title(), 44.0, 300, WHITE, LIST_X, 40.0, Align::Left, 900.0, 1);
+    if page == Page::XboxGame {
+        l.raw(g, s.xbox_title(), 44.0, 300, WHITE, LIST_X, 40.0, Align::Left, 1100.0, 1);
+    } else {
+        l.text(g, page.title(), 44.0, 300, WHITE, LIST_X, 40.0, Align::Left, 900.0, 1);
+    }
     let up = v.scroll.at(now);
     let items = page.items();
     let long = ROWS as f64 * LIST_ROW;
@@ -958,6 +976,7 @@ pub fn entry(l: &mut Layer, s: &State, now: f64) {
         EntryFor::Background => "background colour, such as #1080FF",
         EntryFor::Theme => "name of the theme",
         EntryFor::Person => "name of the new profile",
+        EntryFor::XboxName => "gamertag in xbox 360 games",
     };
     l.text(g, title, 40.0, 300, WHITE, 315.0, 236.0, Align::Left, 650.0, 1);
     l.fill(g, [315.0, 306.0, 650.0, 56.0], WHITE);
@@ -1002,7 +1021,7 @@ pub fn hit(s: &State, screen: &Screen, x: f64, y: f64, now: f64) -> Option<Hit> 
             (0..s.achievements.list.len()).find(|&i| inside(cell(i, v.scroll.at(now)))).filter(|_| seen).map(Hit::Row)
         }
         Screen::Achievements(v) => (0..s.achievements.list.len()).find(|&i| inside(achievement_rect(i, v.scroll.at(now)))).filter(|_| y >= LIST_Y).map(Hit::Row),
-        Screen::AllAchievements(_) if s.achievements.games_stage == crate::achievements::Stage::NoKey => None,
+        Screen::AllAchievements(_) if s.achievements.all_stage() == crate::achievements::Stage::NoKey => None,
         Screen::AllAchievements(v) => (0..s.achievement_games().len()).find(|&i| inside(achievement_rect(i, v.scroll.at(now)))).filter(|_| y >= LIST_Y).map(Hit::Row),
         Screen::Settings(p, v) => row(v, LOOK_W, p.items().len()),
         Screen::Gamer(at, v) => (0..s.gamer_cells(*at).len()).find(|&i| inside(cell_rect(*at, i, v.scroll.at(now)))).filter(|_| y >= LIST_Y).map(Hit::Row),

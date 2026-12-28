@@ -1,7 +1,8 @@
 # RX360
 
 A fast launcher for your PC games and apps in the style of the Xbox 360 Metro dashboard, written in Rust. It works
-with a controller, has a Guide that opens over games, and runs at the full refresh rate of your screen.
+with a controller, has a Guide that opens over games, and runs at the full refresh rate of your screen. It also plays
+your Xbox 360 games, with [Xenia](#xbox-360-games).
 
 | | |
 |---|---|
@@ -54,6 +55,10 @@ guess by a computer model from what a program does. Versions from 0.6.2 on do no
 - It does not read Windows' record of the programs you open, and does not make up key presses.
 - The installer only copies the program and makes the shortcuts. After an update from inside RX360 it opens
   RX360 again.
+- It downloads another program only if **you say yes to Get Xenia**: Xenia Canary, from that project's own releases on
+  GitHub, over a secure connection and checked against the checksum GitHub gives for it. After that it looks for a newer
+  one once a day, which you can turn off. Xenia is not made or checked by RX360, is not signed either, and runs with
+  your user's rights only when you play an Xbox 360 game.
 - It ends another program only if you choose "End it now", after that program did not close when asked.
 - It turns off or restarts the PC only if you choose that in the power menu and confirm it.
 - It does not ask for administrator rights, and takes the controller and DirectX 12 libraries only from the
@@ -61,7 +66,8 @@ guess by a computer model from what a program does. Versions from 0.6.2 on do no
 
 What it does do: read which games and apps are installed and which windows are open, listen for the controller
 and Ctrl+Alt+G, start what you choose, and fetch pictures and names from Steam, SteamGridDB, Microsoft and
-GitHub over a secure connection.
+GitHub over a secure connection. If you add a folder with Xbox 360 games, it reads the files in there to see which
+games they are. It looks for their names and settings on GitHub by the game's number and name; the files stay on your PC.
 
 Each version is installed, started, updated and uninstalled on a Windows machine at GitHub, where Microsoft Defender
 also scans the files ([see the results](https://github.com/Sunaez/RX360/actions)). That scan looks at the files only. What
@@ -128,6 +134,42 @@ Switch controllers are also read. The Guide shows the battery of a wireless Xbox
 
 All of this can be changed under Settings > Launching.
 
+## Xbox 360 games
+
+Xbox 360 games are in My Games like all others, and start with one press of A. They are played with
+[Xenia Canary](https://github.com/xenia-canary/xenia-canary), a free program by other people that RX360 gets and
+looks after for you. RX360 has no games and does not help to find any: use copies of your own discs and downloads.
+
+1. **Say where they are**: Add a game > Xbox 360 games, or Settings > Xbox 360 > Folders with games. ISO files, folders
+   with a `default.xex`, downloads of the console, and ZAR archives work. Names, covers and pictures come by themselves.
+2. **Press A on a game.** The first time, RX360 asks whether to get Xenia (about 4 MB), then makes your profile. All of
+   it is filled in already, so A is enough.
+3. From then on, A starts the game at once.
+
+- **One profile.** Everyone with a profile in RX360 gets an Xbox 360 profile to match, with the same name if it is
+  allowed as a gamertag, and with saved games of their own. It is only on this PC: there is no account or password. It
+  starts without achievements or gamerscore, like any new one. If you change your name, RX360 asks whether the gamertag
+  should follow.
+- **Optimised settings.** For each game, RX360 uses what
+  [A1eNaz's list](https://github.com/A1eNaz/Xenia-Game-Settings/wiki) says it needs to run well. They are on from the
+  start. Turn them off under Settings > Xbox 360, or for one game under X > Xbox 360 Settings, where its page on the list
+  is as well.
+- **Your own choices** come before those: quality, sharpening, V-Sync, DirectX 12 or Vulkan, and for some games a higher
+  frame rate, for all games or for one.
+- **Safer settings.** If a game stops right after it started, RX360 offers to try again with settings that are slower
+  but work more often. Not every game works in Xenia yet.
+- **Updates.** RX360 looks for a newer Xenia once a day and copies the profiles before it puts it in. If games run worse
+  afterwards, Go back to the version before undoes it, and that version is not offered again.
+- **Your own Xenia.** If you have Xenia Canary set up already, Use my own Xenia plays with that one, its profiles and its
+  saved games. RX360 does not change its settings file.
+
+RX360 passes the settings to Xenia each time it starts a game, and writes nothing into Xenia's settings file. So a
+choice you take back is really gone, and what you set in Xenia itself stays as it was.
+
+Xenia needs Windows 10 or newer, a processor with AVX, a graphics card with DirectX 12 or Vulkan, and
+[Microsoft's Visual C++ Redistributable](https://aka.ms/vc14/vc_redist.x64.exe). RX360 says so if that is missing.
+Games start in English the very first time, because Xenia makes the console's settings then, and in your language after that.
+
 ## YouTube
 
 The YouTube tile opens [VacuumTube](https://github.com/shy1132/VacuumTube), which shows YouTube's
@@ -164,6 +206,12 @@ profile, it asks who is playing each time it is started or opened again. **Auto 
 Settings > Profile, signs one profile in without asking. Profiles have no passwords. Removing one moves
 its files to `%APPDATA%\RX360\profiles\removed`.
 
+**To take a profile to another PC**, choose Settings > Profile > Save my profile to a file, and on the other PC Add a
+profile from a file. The file is in the folder `exports` in the data folder: a ZIP archive with your look, pins, history
+and pictures, and your saved games and achievements of the Xbox 360. Your Steam and SteamGridDB keys, and tiles that open
+another app, are not in it. If the same Xbox 360 profile is on that PC already, RX360 asks whether to use the saved games
+from the file, and copies the ones that are there to `xenia\backups` first.
+
 RX360 has short animations of its own when it starts, when someone signs in and when it closes. **A** or **B**
 skips the first two, and Settings > Accessibility > Animations makes them faster or turns them off.
 
@@ -185,9 +233,9 @@ only to Steam.
 
 ## Achievements
 
-Open the Guide, go to Profile and choose Achievements. All your installed Steam games are there, the last played first,
-with how many achievements you have in each. Choose a game to see them. You can also press X on a game and choose
-Achievements. It uses the same Steam key as Friends.
+Open the Guide, go to Profile and choose Achievements. All your installed Steam games are there, and the Xbox 360 games you
+have played, the last played first, with how many achievements you have in each. Choose a game to see them. You can also press X on a game and choose
+Achievements. Those on Steam use the same Steam key as Friends.
 
 A game's achievements are a grid of their pictures, with the words of the one you are on below: what it is for, how many
 of all players have it, and when you unlocked it. X changes to a list and back. Yours come first, the newest at the top.
@@ -196,6 +244,10 @@ fewer than one player in ten has it. Secret achievements stay secret until you u
 
 To show this, Steam is sent your key, your Steam number and the app numbers of your games. How far along you are is
 kept on your PC, so that it is there at once the next time.
+
+Those of **Xbox 360 games** need no key and are sent nowhere: RX360 reads them from the files the games write into your
+profile. A game has to be started once before it has any to show. They have their gamerscore, which is only ever what the
+games gave you. Xenia keeps the pictures of unlocked ones, so locked ones have a trophy instead.
 
 ## Starting with Windows
 
@@ -282,9 +334,10 @@ store and kept in `%APPDATA%\RX360\art`. No account or key is needed.
 | Display | full screen, which screen, clock, date, button names, first tab, frame rate |
 | Accessibility | language, text size, high contrast, animations |
 | Games & Apps | artwork, SteamGridDB key, adding games and apps, hidden ones, history, looking again |
+| Xbox 360 | folders with games, Xenia and its version, your profile in games, optimised settings, quality |
 | Launching | launch screen, whether it hides and comes back, websites |
 | Start-Up | starting with Windows |
-| System | data folder, version, exit |
+| System | data folder, version, log, report, exit |
 
 **Themes** set everything in Personalise at once. Save as my theme writes yours to `%APPDATA%\RX360\themes` as a
 small file, and files from others work when you put them there.
@@ -322,14 +375,35 @@ Versions before 0.4.1 were called Metro360; their folder is moved here the first
 - `themes`, `languages`, `sounds` and `gamerpics` hold what you add.
 - `layout.json` replaces the tabs and tiles. Copy `layout.example.json`, which appears when you
   open the data folder from Settings, and edit it.
-- `settings.json` holds the settings.
+- `settings.json` holds the settings, and `xbox.json` those for Xbox 360 games.
+- `xenia` holds everything about Xbox 360 games: Xenia itself in `builds`, **your saved games in `data\content`**, copies
+  of the profiles in `backups`, and names and pages in `cache`, which can be deleted at any time.
+- `exports` holds the profiles you saved to a file.
+- `logs` holds what RX360 did and what went wrong, see below.
 
 If `games.json` or `apps.json` has a mistake in it, RX360 says which line and leaves the file as it is. A damaged
-`settings.json`, `profiles.json` or `library.json` is renamed, for example to `settings-damaged.json`, so that it
+`settings.json`, `profiles.json`, `library.json` or `xbox.json` is renamed, for example to `settings-damaged.json`, so that it
 is not written over.
 - `start-up.txt` tells how long the last start took, step by step.
 
 Use Settings > Games & Apps > Look for games and apps again after changing games or pictures. Restart after changing the other files.
+
+### If something goes wrong
+
+`logs\rx360.log` (Settings > System > Open the log folder) says what RX360 did. Each line has the same shape: the time in
+UTC, how serious it is, which part it is about, what happened, and the facts by name:
+
+```
+2026-12-28T23:15:29.740Z WARN  xbox.play     "the game ended early or with an error" game=xenia:4D5307E6 process=2613 code=0x00000003 seconds=4 errors=1
+```
+
+`ERROR` is something you asked for that did not happen, and `WARN` something RX360 found a way around. When a game stops
+early, the last errors of Xenia itself follow under `xenia.log`; its whole log is `xenia\xenia.log`. A new file is started
+at 1 MB, and four older ones are kept. Start `rx360.exe --debug` to also have every setting and every file that was looked at.
+
+**Settings > System > Make a report** puts the version, the settings and the ends of both logs into `logs\report.txt`, for a
+question or [an issue](https://github.com/Sunaez/RX360/issues). Keys, names and the name of your Windows account are
+left out, but the names of games and folders are in it, so read it first. It is not sent anywhere.
 
 ## Building
 
@@ -340,7 +414,8 @@ From Linux: `rustup target add x86_64-pc-windows-gnu`, install mingw-w64, then
 
 The installer is made on Linux, with `wixl` and `msitools`: `installer/build.sh rx360.exe RX360.msi`.
 
-`cargo test` runs the tests. `rx360 --shot out.png "rb rb"` draws a scene to a file without a window,
+`cargo test` runs the tests. Some more need the network or files, and are run by name with `-- --ignored`: `real_xenia`
+gets the newest Xenia and checks that RX360 still understands it, which is worth doing before a release. `rx360 --shot out.png "rb rb"` draws a scene to a file without a window,
 and `rx360 --bench 540` times frames against a 540 Hz screen.
 
 ### Making a release
@@ -363,6 +438,7 @@ commits since the last release. Put `[skip ci]` in the last commit message to pu
 | `guide.rs`, `recall.rs` | the Guide's sections, rows and player; which game was in front last |
 | `play.rs` | starting, resuming, closing and coming back |
 | `people.rs`, `looks.rs`, `lang.rs` | profiles; themes, colours and patterns; languages, clock and date |
+| `pack.rs` | a profile as one file, for another PC |
 | `friends.rs`, `tube.rs` | Steam friends; finding VacuumTube |
 | `scene.rs`, `screens.rs` | state and time to quads and text |
 | `render.rs`, `shader.wgsl` | draws them with wgpu |
@@ -372,6 +448,12 @@ commits since the last release. Put `[skip ci]` in the last commit message to pu
 | `pad.rs`, `input.rs` | what controller buttons mean; reading controllers |
 | `osk.rs`, `picker.rs` | the on-screen keyboard; choosing artwork from SteamGridDB |
 | `pace.rs`, `times.rs` | frame timing; how long starting takes |
+| `log.rs`, `report.rs` | what happened, one line at a time; one file with what helps to find a mistake |
+| `xbox/title.rs`, `xbox/library.rs`, `xbox/names.rs` | what a file with an Xbox 360 game says about itself; the list of games; their names |
+| `xbox/config.rs`, `xbox/wiki.rs`, `xbox/pages.rs` | which settings a game is started with; reading A1eNaz's list |
+| `xbox/profile.rs`, `xbox/xenia.rs` | making Xbox 360 profiles; getting, updating and finding Xenia |
+| `xbox/gpd.rs` | the achievements that Xbox 360 games write down |
+| `xbox/menu.rs`, `xbox/work.rs` | the questions and menus for these games; the slow parts, on other threads |
 | `audio.rs`, `platform.rs`, `main.rs` | sounds, Windows calls, window |
 
 ## Credits
@@ -382,7 +464,11 @@ commits since the last release. Put `[skip ci]` in the last commit message to pu
 - [Tabler Icons](https://tabler.io/icons), MIT licence, copyright (c) 2020-2026 Paweł Kuna: the Disney+ logo.
 - Sounds: [KDE Ocean](https://invent.kde.org/plasma/ocean-sound-theme) (CC BY-SA 4.0), [Ubuntu Yaru](https://github.com/ubuntu/yaru) (CC BY-SA 4.0) and Android (Apache 2.0).
 - Artwork from Steam and [SteamGridDB](https://www.steamgriddb.com), and gamer pictures from Xbox and Steam, downloaded on your PC.
-- [x360db](https://github.com/xenia-manager/x360db): the numbers of Xbox 360 games, used to find their gamer pictures.
+- [Xenia Canary](https://github.com/xenia-canary/xenia-canary) by the Xenia project, BSD licence: playing Xbox 360 games. It
+  is downloaded on your PC if you want it.
+- [Xenia-Game-Settings](https://github.com/A1eNaz/Xenia-Game-Settings) by A1eNaz and contributors: the optimised settings,
+  read from its wiki on your PC.
+- [x360db](https://github.com/xenia-manager/x360db): the numbers, names and pictures of Xbox 360 games, and their gamer pictures.
 
 RX360's own code is under the [MIT licence](LICENSE). The sounds, logos and other work above keep their own
 licences.

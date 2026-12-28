@@ -136,6 +136,9 @@ impl State {
         if g.target == crate::state::YOUTUBE {
             return self.youtube(now);
         }
+        if g.source == Source::Xbox {
+            return self.start_xbox(r, now);
+        }
         self.remember(&g.target);
         let what = match (r.app, g.source) {
             (false, _) => What::Game,
@@ -170,6 +173,16 @@ impl State {
     /// It could not be opened after all.
     pub fn launch_failed(&mut self) {
         (self.live.starting, self.live.playing) = (None, None);
+    }
+
+    /// Whether what was opened from here last is this, and has had a window.
+    pub(crate) fn was_seen(&self, target: &str) -> bool {
+        self.live.playing.as_ref().is_some_and(|p| p.seen && p.target.as_deref() == Some(target))
+    }
+
+    /// Whether the user wants this closed.
+    pub(crate) fn closing(&self, target: &str) -> bool {
+        self.live.closing.as_ref().is_some_and(|c| c.what.target.as_deref() == Some(target))
     }
 
     /// What was opened from here last: its title, its target, and whether it is an app.

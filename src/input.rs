@@ -100,7 +100,7 @@ fn free_number(taken: u8) -> u8 {
 fn others(shared: Shared, send: impl Fn(Event) -> bool) {
     let mut gilrs = match Gilrs::new() {
         Ok(g) => g,
-        Err(e) => return eprintln!("no controller support: {e}"),
+        Err(e) => return crate::note!(Warn, "input", "controllers cannot be used"; error = e),
     };
     let t0 = Instant::now();
     let mut pads: HashMap<gilrs::GamepadId, (Pad, u8)> = HashMap::new();
@@ -131,7 +131,7 @@ fn others(shared: Shared, send: impl Fn(Event) -> bool) {
 #[cfg(windows)]
 fn xinput(shared: Shared, send: impl Fn(Event) -> bool) {
     use crate::{pad::Battery, platform::XInput};
-    let Some(xi) = XInput::load() else { return eprintln!("XInput is not available") };
+    let Some(xi) = XInput::load() else { return crate::note!(Warn, "input", "XInput is not available") };
     let t0 = Instant::now();
     let mut pads: [Pad; 4] = Default::default();
     let mut last: [Option<Snap>; 4] = [None; 4];

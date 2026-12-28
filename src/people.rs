@@ -24,6 +24,9 @@ pub struct Person {
     pub name: String,
     /// Has no Steam picture standing in for one of their own.
     pub plain: bool,
+    /// Who they are in Xbox 360 games.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub xbox: Option<crate::xbox::work::Id>,
     #[serde(skip)]
     pub picture: Option<PathBuf>,
 }
@@ -120,6 +123,11 @@ fn shared(from: &Settings, to: Settings) -> Settings {
         place: f.place,
         ..to
     }
+}
+
+/// Without what belongs to the PC, keys among it.
+pub fn personal(s: &Settings) -> Settings {
+    shared(&Settings::default(), s.clone())
 }
 
 /// Nothing if this is the first start.

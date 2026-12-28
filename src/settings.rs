@@ -25,6 +25,10 @@ pub enum Page {
     Launching,
     Startup,
     System,
+    Xbox,
+    /// The choices for one Xbox 360 game, and a profile to fill in. They have no tile.
+    XboxGame,
+    XboxProfile,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -91,13 +95,19 @@ pub enum Item {
     Update,
     AutoUpdate,
     Uninstall,
+    LogFolder,
+    Export,
+    Import,
+    Report,
+    XboxGames,
+    Xbox(crate::xbox::menu::Row),
     Exit,
 }
 
 impl Page {
     #[cfg(test)]
-    pub const ALL: [Page; 9] =
-        [Page::Personalise, Page::Profile, Page::Sound, Page::Display, Page::Access, Page::Library, Page::Launching, Page::Startup, Page::System];
+    pub const ALL: [Page; 10] =
+        [Page::Personalise, Page::Profile, Page::Sound, Page::Display, Page::Access, Page::Library, Page::Xbox, Page::Launching, Page::Startup, Page::System];
 
     pub fn title(self) -> &'static str {
         match self {
@@ -110,6 +120,9 @@ impl Page {
             Page::Launching => "launching",
             Page::Startup => "start-up",
             Page::System => "system",
+            Page::Xbox => "xbox 360 games",
+            Page::XboxGame => "",
+            Page::XboxProfile => "xbox 360 profile",
         }
     }
 
@@ -120,14 +133,17 @@ impl Page {
                 Theme, Background, Pattern, Accent, Style, Corners, Opacity, Gap, Selected, Names, Brands, GuideColours, Picture, Dim, OwnBackground, OwnAccent, SaveTheme,
                 ThemeFolder, Reset,
             ],
-            Page::Profile => &[GamerPicture, Gamertag, UseSteam, SteamProfile, Friends, People, AutoSignIn],
+            Page::Profile => &[GamerPicture, Gamertag, UseSteam, SteamProfile, Friends, People, AutoSignIn, Export, Import],
             Page::Sound => &[SoundSet, Volume, Sounds, Listen, OwnSounds],
             Page::Display => &[Fullscreen, Screen, Clock, Date, Buttons, StartIn, Meter],
             Page::Access => &[Language, TextSize, Contrast, Motion, AddLanguage],
-            Page::Library => &[Artwork, GridKey, AddGame, AddApp, Hidden, ClearRecent, Rescan],
+            Page::Library => &[Artwork, GridKey, AddGame, AddApp, XboxGames, Hidden, ClearRecent, Rescan],
             Page::Launching => &[LaunchScreen, Hide, ComeBack, Sites],
             Page::Startup => &[Startup, Boot],
-            Page::System => &[DataFolder, Website, About, Update, AutoUpdate, Uninstall, Exit],
+            Page::System => &[DataFolder, Website, About, Update, AutoUpdate, LogFolder, Report, Uninstall, Exit],
+            Page::Xbox => crate::xbox::menu::ALL_GAMES,
+            Page::XboxGame => crate::xbox::menu::ONE_GAME,
+            Page::XboxProfile => crate::xbox::menu::FORM,
         }
     }
 }
@@ -235,6 +251,8 @@ impl State {
             Item::ThemeFolder => ("folder", "Open the themes folder", none(), ""),
             Item::People => ("people", "Switch profile", self.people.list.len().to_string(), "Everyone can have pins, a history, a theme and a picture of their own. Games and apps are shared."),
             Item::AutoSignIn => ("person", "Auto Sign-In", on(self.people.auto.as_ref() == Some(&self.people.current)), "Signs you in without asking when RX360 starts. Only one profile on this PC can have it."),
+            Item::Export => ("down", "Save my profile to a file", none(), "For another PC, or to be safe: your look, pins, history and pictures, and your saved games of the Xbox 360. Your keys stay here."),
+            Item::Import => ("folder", "Add a profile from a file", none(), "Adds someone who was saved to a file on another PC, with their saved games. Nothing here is replaced without asking you."),
             Item::Picture => ("folder", "Choose my picture", none(), ""),
             Item::Dim => ("brush", "Darken pictures", format!("{}%", s.background_dim), ""),
             Item::Accent => ("grid", "Tile colour", tr(self.accent_index().map_or("Custom", |i| ACCENTS[i].0)), ""),
@@ -314,6 +332,10 @@ impl State {
             }
             Item::AutoUpdate => ("globe", "Check automatically", on(s.check_updates), "Looks for a newer RX360 when the dashboard is opened. Nothing is installed without asking you."),
             Item::Uninstall => ("close", "Uninstall RX360", none(), "Removes RX360 from this PC. Your settings, pins and pictures are kept."),
+            Item::LogFolder => ("folder", "Open the log folder", none(), "RX360 writes down what it does and what goes wrong. The newest file is rx360.log."),
+            Item::Report => ("info", "Make a report", none(), "Puts the end of the logs and your settings into one file, to go with a question or a problem on GitHub. Your keys and names are left out."),
+            Item::XboxGames => ("pad", "Xbox 360 games", self.xbox.kept.folders.len().to_string(), "Folders with games, your profile in them, and how they look. They are played with Xenia."),
+            Item::Xbox(r) => return self.show_xbox(r),
             Item::Exit => ("power", "Exit", none(), "Turns the launcher off. The Guide button does nothing until it is started again."),
         };
         use Item::*;
@@ -335,6 +357,7 @@ impl State {
             };
         }
         match i {
+            Item::Xbox(r) => return self.change_xbox(r, forward, now),
             Item::Pattern => turn!(pattern, Pattern),
             Item::AutoUpdate => self.settings.check_updates ^= true,
             Item::Corners => turn!(corners, Corners),
@@ -471,6 +494,8 @@ impl State {
             Item::ThemeFolder => self.fx.push(Effect::Folder(Own::Themes)),
             Item::AddLanguage => self.fx.push(Effect::Folder(Own::Languages)),
             Item::People => self.open_people(now),
+            Item::Export => self.export_person(now),
+            Item::Import => self.import_person(now),
             Item::ClearRecent => {
                 self.question = Some(Question {
                     title: t!("Clear history?"),
@@ -511,6 +536,10 @@ impl State {
             Item::About => self.run(TileAction::About, now),
             Item::Exit => self.run(TileAction::Exit, now),
             Item::Update => self.update_row(now),
+            Item::LogFolder => self.fx.push(Effect::LogFolder),
+            Item::Report => self.fx.push(Effect::Report),
+            Item::XboxGames => self.open_page(Page::Xbox, now),
+            Item::Xbox(r) => self.use_xbox(r, now),
             Item::Uninstall => {
                 let (first, text) = if self.update.installed {
                     (("Open Installed apps", Answer::Uninstall), t!("Windows opens its list of apps. Choose Uninstall next to RX360 there."))

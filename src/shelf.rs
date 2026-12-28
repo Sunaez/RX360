@@ -96,6 +96,8 @@ pub enum Do {
     Artwork,
     Open(&'static str),
     Achievements,
+    /// The choices for an Xbox 360 game.
+    XboxSettings,
     Update,
     Rename,
     ShowFile,
@@ -384,7 +386,7 @@ impl State {
         let any = |s: &Show| all.iter().any(|&r| self.matches(r, s));
         let row = |n: &str, s: Show| (crate::lang::tr(n).into_owned(), s);
         let mut v = match w {
-            Which::Games => vec![row("All games", Show::All), row("Steam", Show::From(Source::Steam)), row("Added by me", Show::From(Source::Own)), row("My pins", Show::Pinned)],
+            Which::Games => vec![row("All games", Show::All), row("Steam", Show::From(Source::Steam)), row("Xbox 360", Show::From(Source::Xbox)), row("Added by me", Show::From(Source::Own)), row("My pins", Show::Pinned)],
             Which::Apps => vec![
                 row("All apps", Show::All),
                 row("On this PC", Show::From(Source::Desktop)),
@@ -581,6 +583,12 @@ impl State {
             v.push(row("Achievements", "trophy", Do::Achievements));
             v.push(row("Steam Properties", "gear", Do::Open("steam://gameproperties/")));
         }
+        if g.source == Source::Xbox {
+            if crate::xbox::library::id_of(&g.target).is_some() {
+                v.push(row("Achievements", "trophy", Do::Achievements));
+            }
+            v.push(row("Xbox 360 Settings", "gear", Do::XboxSettings));
+        }
         if g.source == Source::Own {
             v.push(row("Rename", "pencil", Do::Rename));
         }
@@ -653,10 +661,11 @@ impl State {
                         self.fx.push(Effect::Open { target: format!("{url}{id}"), args: String::new(), what: What::Link });
                     }
                     Do::Achievements => {
-                        if let Some(app) = target.rsplit('/').next().and_then(|id| id.parse().ok()) {
-                            self.open_achievements(app, g.title, now);
+                        if let Some(of) = crate::achievements::Of::target(&target) {
+                            self.open_achievements(of, g.title, now);
                         }
                     }
+                    Do::XboxSettings => self.open_xbox_game(target, now),
                     Do::Rename => self.open_entry(EntryFor::Rename { app: r.app, target }, g.title, now),
                     Do::ShowFile => self.fx.extend(g.place.map(Effect::ShowFile)),
                     Do::Remove => self.ask_remove(r, now),
@@ -760,6 +769,7 @@ pub fn source_name(g: &Game) -> &'static str {
         Source::Steam => "Steam",
         Source::Store => "Microsoft Store",
         Source::Web => "Website",
+        Source::Xbox => "Xbox 360",
         Source::Own | Source::Desktop => "PC",
     }
 }

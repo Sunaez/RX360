@@ -92,6 +92,11 @@ impl fmt::Display for Misfit {
     }
 }
 
+#[cfg(test)]
+pub fn names() -> impl Iterator<Item = &'static str> {
+    ALL.iter().map(|a| a.0)
+}
+
 /// The settings that one Xenia has.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Known(BTreeSet<String>);
@@ -104,11 +109,14 @@ impl Known {
     }
 
     /// Look for them in the program itself: the name of every option is a text in there, with a zero on
-    /// both sides.
+    /// both sides. Names of eight letters are not, as those fit into a single instruction.
     pub fn of(program: &[u8]) -> Self {
         let names: BTreeMap<&[u8], &str> = ALL.iter().map(|a| (a.0.as_bytes(), a.0)).collect();
         // `cl`, `gpu` and `apu` are the only ones that could be there for another reason, and all Xenias have them.
-        Self(program.split(|b| *b == 0).filter_map(|s| names.get(s)).map(|s| s.to_string()).collect())
+        let texts = program.split(|b| *b == 0).filter_map(|s| names.get(s));
+        // "Put these eight bytes into a register", for any register.
+        let inside = program.windows(10).filter(|w| matches!(w[0], 0x48 | 0x49) && matches!(w[1], 0xB8..=0xBF)).filter_map(|w| names.get(&w[2..]));
+        Self(texts.chain(inside).map(|s| s.to_string()).collect())
     }
 
     pub fn has(&self, key: &str) -> bool {
@@ -523,6 +531,9 @@ mod tests {
         let k = Known::of(b"MZ\0\0vsync\0GPU\0Enable VSYNC.\0no_protect_zero\0protect_zero_too\0gpu\0\0draw_resolution_scale_x");
         assert_eq!(k.0.iter().map(String::as_str).collect::<Vec<_>>(), ["draw_resolution_scale_x", "gpu", "vsync"]);
         assert_eq!((k.len(), Known::of(b"").len()), (3, 0));
+        // As in the real one: the first is there as an instruction, the other only in a sentence.
+        let k = Known::of(b"MZ\0H\xC7C \x0F\0\0\0H\xB8log_fileH\x89C\x08@ in portable mode\0");
+        assert!(k.has("log_file") && !k.has("portable"));
         assert_eq!(Known::built_in().len(), ALL.len(), "none is there twice");
     }
 

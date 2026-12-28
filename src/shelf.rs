@@ -384,7 +384,7 @@ impl State {
         let any = |s: &Show| all.iter().any(|&r| self.matches(r, s));
         let row = |n: &str, s: Show| (crate::lang::tr(n).into_owned(), s);
         let mut v = match w {
-            Which::Games => vec![row("All games", Show::All), row("Steam", Show::From(Source::Steam)), row("Added by me", Show::From(Source::Own)), row("My pins", Show::Pinned)],
+            Which::Games => vec![row("All games", Show::All), row("Steam", Show::From(Source::Steam)), row("Xbox 360", Show::From(Source::Xbox)), row("Added by me", Show::From(Source::Own)), row("My pins", Show::Pinned)],
             Which::Apps => vec![
                 row("All apps", Show::All),
                 row("On this PC", Show::From(Source::Desktop)),
@@ -760,6 +760,7 @@ pub fn source_name(g: &Game) -> &'static str {
         Source::Steam => "Steam",
         Source::Store => "Microsoft Store",
         Source::Web => "Website",
+        Source::Xbox => "Xbox 360",
         Source::Own | Source::Desktop => "PC",
     }
 }

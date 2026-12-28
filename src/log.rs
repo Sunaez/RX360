@@ -159,9 +159,14 @@ fn line(ms: u64, level: Level, area: &str, what: &str, facts: &[(&str, &dyn Disp
     out
 }
 
+/// Now, for `stamp`.
+pub fn millis() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
 /// Use `note!` instead.
 pub fn event(level: Level, area: &str, what: &str, facts: &[(&str, &dyn Display)]) {
-    let ms = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+    let ms = millis();
     let line = line(ms, level, area, what, facts);
     #[cfg(test)]
     tests::SAID.with_borrow_mut(|s| s.push(line.clone()));

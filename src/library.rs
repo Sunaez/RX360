@@ -22,6 +22,8 @@ pub enum Source {
     Store,
     /// A website with a tile on the dashboard.
     Web,
+    /// An Xbox 360 game, for Xenia.
+    Xbox,
 }
 
 /// What Steam's store says about a game.

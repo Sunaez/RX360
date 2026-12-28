@@ -241,7 +241,7 @@ pub fn places(title: &str, page: &str) -> Vec<String> {
 }
 
 /// The words of a title: no signs, no accents, and Roman numbers as figures.
-fn words(title: &str) -> Vec<String> {
+pub(super) fn words(title: &str) -> Vec<String> {
     let mut s = String::new();
     for c in title.chars() {
         match c {
@@ -269,7 +269,7 @@ fn words(title: &str) -> Vec<String> {
 }
 
 /// Letters and figures only, without the words that some lists leave out.
-fn tight(w: &[String]) -> String {
+pub(super) fn tight(w: &[String]) -> String {
     w.iter().filter(|w| !matches!(w.as_str(), "the" | "a" | "and")).map(String::as_str).collect()
 }
 
@@ -292,8 +292,17 @@ fn edition(w: &[String]) -> bool {
     w.iter().all(|w| SAY.contains(&w.as_str()))
 }
 
+/// How a page was found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sure {
+    /// It has the same name.
+    Same,
+    /// The name of one is short for that of the other.
+    Short,
+}
+
 /// The page of a game that goes by any of these names.
-pub fn find<'a>(index: &'a [(String, String)], names: &[&str]) -> Option<&'a (String, String)> {
+pub fn find<'a>(index: &'a [(String, String)], names: &[&str]) -> Option<(&'a (String, String), Sure)> {
     let names: Vec<Vec<String>> = names.iter().map(|n| words(n)).filter(|w| !tight(w).is_empty()).collect();
     let pages: Vec<(Vec<String>, &(String, String))> = index.iter().map(|p| (words(&p.0), p)).collect();
     let by = |same: &dyn Fn(&[String], &[String]) -> bool| {
@@ -310,7 +319,8 @@ pub fn find<'a>(index: &'a [(String, String)], names: &[&str]) -> Option<&'a (St
                 (1..=long.len()).any(|k| same(&long[..k], short) && edition(&long[k..]))
             })
         })
-        .or_else(|| by(&|n, p| short_for(n, p) || short_for(p, n)))
+        .map(|p| (p, Sure::Same))
+        .or_else(|| by(&|n, p| short_for(n, p) || short_for(p, n)).map(|p| (p, Sure::Short)))
 }
 
 #[cfg(test)]
@@ -450,7 +460,7 @@ None afaik
         ]
         .map(|t| (t.to_string(), t.replace(' ', "-")))
         .into();
-        let of = |n: &str| find(&index, &[n]).map(|p| p.0.as_str());
+        let of = |n: &str| find(&index, &[n]).map(|p| p.0.0.as_str());
         for (name, page) in [
             ("HALO® 3", "Halo 3"), ("Halo 3: ODST Campaign Edition", "Halo 3 ODST"), ("GTA IV", "Grand Theft Auto IV"), ("PGR 3", "Project Gotham Racing 3"), ("ARMORED CORE4", "Armored Core 4"),
             ("50 Cent BotS", "50 Cent Blood on the Sand"), ("Batman: Arkham Asylum Game of the Year Edition", "Batman Arkham Asylum"), ("Bluecoats: North and South", "The Bluecoats North & South"),
@@ -461,7 +471,8 @@ None afaik
         for name in ["Halo", "Halo 4", "Halo Wars", "Call of Duty 2", "Call of Duty Black Ops", "Project Gotham Racing", "PGR", "", "日本", "The", "NBA 2K10"] {
             assert_eq!(of(name), None, "{name}");
         }
-        assert_eq!(find(&index, &["Bean", "Halo 3"]).unwrap().0, "Halo 3", "any of its names will do");
+        assert_eq!(find(&index, &["Bean", "Halo 3"]).unwrap().0.0, "Halo 3", "any of its names will do");
+        assert_eq!((find(&index, &["halo 3"]).unwrap().1, find(&index, &["PGR 4"]).unwrap().1), (Sure::Same, Sure::Short));
     }
 
     /// Reads a copy of the whole wiki: RX360_WIKI=folder cargo test whole_wiki -- --ignored --nocapture

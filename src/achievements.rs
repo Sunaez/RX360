@@ -107,7 +107,8 @@ impl State {
     }
 
     pub(crate) fn look_for_all_achievements(&mut self, now: f64) {
-        let apps: Vec<u32> = self.achievement_games().into_iter().map(|g| g.0).collect();
+        // Also those without any the last time, as a game can get achievements later.
+        let apps: Vec<u32> = self.steam_games().into_iter().map(|g| g.0).collect();
         let a = &mut self.achievements;
         if self.settings.steam_key.is_empty() {
             a.games_stage = Stage::NoKey;
@@ -121,9 +122,14 @@ impl State {
 
     /// The Steam games that have achievements, or may have, by when they were played.
     pub fn achievement_games(&self) -> Vec<(u32, &Game)> {
+        let mut v = self.steam_games();
+        v.retain(|(app, _)| self.achievements.games.get(app) != Some(&None));
+        v
+    }
+
+    fn steam_games(&self) -> Vec<(u32, &Game)> {
         let app = |g: &Game| g.target.strip_prefix("steam://rungameid/")?.parse().ok();
         let mut v: Vec<(u32, &Game)> = self.games.iter().filter(|g| !self.is_hidden(g)).filter_map(|g| Some((app(g)?, g))).collect();
-        v.retain(|(app, _)| self.achievements.games.get(app) != Some(&None));
         v.sort_by_key(|(_, g)| std::cmp::Reverse(g.last_played));
         v
     }
@@ -287,7 +293,7 @@ mod tests {
         s.look_for_all_achievements(5.0);
         assert!(!s.take_effects().iter().any(|e| matches!(e, Effect::AllAchievements(_))));
         s.look_for_all_achievements(70.0);
-        assert!(s.take_effects().iter().any(|e| matches!(e, Effect::AllAchievements(_))));
+        assert!(s.take_effects().contains(&Effect::AllAchievements((1..=9).rev().collect())), "one without achievements may have got some");
         s.achievements_reply(Reply::AllGames(Some("down")), 71.0);
         assert_eq!(s.achievements.games_stage, Stage::Ready);
     }

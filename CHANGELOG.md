@@ -2,8 +2,12 @@
 
 What is under a version here is what its release says on GitHub.
 
-## Not released yet
+## 0.8.1
 
+- RX360 can update itself. When the dashboard is opened it looks for a newer version, and Update now downloads
+  it, checks it, installs it and opens RX360 again. Settings > System has Check for updates, and a switch to stop
+  checking on its own.
+- Settings > System > Uninstall RX360 opens Windows' list of installed apps.
 - A Steam game's achievements are shown in RX360, with their pictures, descriptions, how many players have
   them and when you unlocked them.
 - Achievements in the Guide, under Profile: all your Steam games, with how far along you are in each.

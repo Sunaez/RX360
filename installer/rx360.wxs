@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  The installer of RX360, built by build.sh. It is for one user, asks for no administrator rights and
-  runs no program: Windows only copies the files below and makes the shortcuts.
+  The installer of RX360, built by build.sh. It is for one user and asks for no administrator rights.
+  Windows copies the files below and makes the shortcuts. The only program it ever runs is RX360 itself,
+  to open it again after an update that was started from inside it.
 -->
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
   <Product Id="*" Name="RX360" Language="1033" Version="$(var.Version)" Manufacturer="RX360 (github.com/Sunaez/RX360)" UpgradeCode="6E0B8C52-3C0F-4E0D-9A63-5D1E7B2F3600">
@@ -60,6 +61,12 @@
     <!-- The boxes show what is chosen: by default, by the version before, or in what is installed. -->
     <CustomAction Id="TickStartMenu" Property="STARTMENU" Value="1" />
     <CustomAction Id="TickDesktop" Property="DESKTOP" Value="1" />
+
+    <!-- When RX360 updates itself it passes RELAUNCH=1, and the new version is opened at the end. -->
+    <CustomAction Id="Reopen" FileKey="rx360.exe" ExeCommand="" Return="asyncNoWait" />
+    <InstallExecuteSequence>
+      <Custom Action="Reopen" After="InstallFinalize">RELAUNCH AND NOT REMOVE</Custom>
+    </InstallExecuteSequence>
 
     <UIRef Id="Setup" />
   </Product>

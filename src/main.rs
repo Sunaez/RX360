@@ -33,6 +33,7 @@ mod shot;
 mod state;
 mod times;
 mod tube;
+mod update;
 
 use library::Game;
 use lists::{File, Keys};
@@ -77,6 +78,7 @@ pub enum Msg {
     Profile(state::Profile),
     Gamer(gamer::Reply),
     Tube(tube::Event),
+    Update(update::Event),
     Media(media::Now),
     /// Which windows there are has changed.
     Open(recall::Now),
@@ -402,6 +404,10 @@ impl App {
         platform::hurry(false);
         scan_apps(self.dir.clone(), self.proxy.clone());
         check_tube(self.proxy.clone());
+        update::clear(&self.dir.join("updates"));
+        self.state.update.installed = update::is_installed();
+        let now = self.now();
+        self.state.check_for_update(false, now);
         self.find_profile();
         self.state.first_friends(self.now());
     }
@@ -541,6 +547,11 @@ impl App {
         w.set_minimized(false);
         platform::take_front(w);
         w.request_redraw();
+        // Opened again, perhaps after days in the background.
+        if self.started {
+            self.state.check_for_update(false, now);
+            self.state.offer_update(now);
+        }
     }
 
     /// Off the screen and the taskbar, but ready for the Guide button.
@@ -849,6 +860,14 @@ impl App {
                     let _ = self.startup.send(platform::AtStart { background: s.startup, boot: s.boot, old_task });
                 }
                 Effect::TubeLook => check_tube(self.proxy.clone()),
+                Effect::UpdateCheck => self.away(|_, proxy| drop(proxy.send_event(Msg::Update(update::check())))),
+                Effect::UpdateDownload(v) => self.away(move |dir, proxy| drop(proxy.send_event(Msg::Update(update::download(&dir.join("updates"), &v))))),
+                Effect::UpdateInstall(p) => {
+                    let r = update::install(&p);
+                    if !self.check("Could not install the update", r) {
+                        self.state.update_failed();
+                    }
+                }
                 Effect::DataFolder => {
                     let _ = fs::write(self.dir.join("layout.example.json"), include_str!("../assets/layout.json"));
                     if let Err(e) = platform::open(&self.dir.to_string_lossy(), "") {
@@ -1365,6 +1384,11 @@ impl ApplicationHandler<Msg> for App {
             Msg::Gamer(r) => {
                 let now = self.now();
                 self.state.gamer_reply(r, now);
+                self.after(el);
+            }
+            Msg::Update(e) => {
+                let (now, in_front) = (self.now(), self.main_focus);
+                self.state.update_event(e, in_front, now);
                 self.after(el);
             }
             Msg::Tube(e) => {

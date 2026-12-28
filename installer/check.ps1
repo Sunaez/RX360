@@ -101,6 +101,22 @@ try {
         if (-not $p.HasExited) { $p.Kill() }
     }
 
+    # Updating from inside RX360: its installer is closed by it, and opens the new one
+    $old = Start-Process $program -PassThru
+    Start-Sleep 20
+    $u = Start-Process msiexec -ArgumentList '/i', "`"$Next`"", '/passive', '/norestart', 'RELAUNCH=1', '/l*v', 'msi.log' -PassThru
+    if (-not $u.WaitForExit(120000)) { $u.Kill(); throw 'The update is waiting for something' }
+    Start-Sleep 10
+    Check 'an update from inside works' $u.ExitCode 0
+    Check 'the old one was closed' $old.HasExited $true
+    $new = @(Get-Process rx360 -ErrorAction Ignore | Where-Object Id -ne $old.Id)
+    Check 'the new one was opened' $new.Count 1
+    Check 'it is the new version' ((Entry).DisplayVersion) '99.0.0'
+    $new | Stop-Process -Force
+    # Back to how it was
+    Check 'uninstalls again' (Install '/x', (Entry).PSChildName) 0
+    Check 'installs again' (Install '/i', "`"$Msi`"") 0
+
     # Changing it, as Modify does
     $code = (Entry).PSChildName
     Check 'Modify works' (Window "/i $code" {

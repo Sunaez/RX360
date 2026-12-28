@@ -228,6 +228,10 @@ pub struct Settings {
     pub startup_listed: bool,
     /// A version of VacuumTube the user does not want to be asked about.
     pub tube_skip: String,
+    /// Ask GitHub for a newer RX360 when the dashboard is opened.
+    pub check_updates: bool,
+    /// A version of RX360 the user does not want to be asked about.
+    pub update_skip: String,
     pub accent: [u8; 3],
     pub gamertag: String,
     /// One of `THEMES`, or "own", "picture" or "game". Empty: the user's picture if there is one.
@@ -291,6 +295,8 @@ impl Default for Settings {
             startup_exe: String::new(),
             startup_listed: false,
             tube_skip: String::new(),
+            check_updates: true,
+            update_skip: String::new(),
             accent: ACCENTS[0].1,
             gamertag: String::new(),
             background: String::new(),
@@ -396,6 +402,9 @@ pub enum Effect {
     Browser,
     /// Look for VacuumTube on this PC.
     TubeLook,
+    UpdateCheck,
+    UpdateDownload(String),
+    UpdateInstall(PathBuf),
     /// The Guide opened: give it a window of its own if a game is in front.
     GuideShown { over_game: bool },
     GuideGone { back_to_game: bool },
@@ -510,6 +519,7 @@ pub struct State {
     pub friends: Friends,
     pub achievements: crate::achievements::Achievements,
     pub tube: Tube,
+    pub update: crate::update::Update,
     pub player: Player,
     /// The Steam account of whoever uses this PC.
     pub profile: Option<Profile>,
@@ -580,6 +590,7 @@ impl State {
             friends: Friends::default(),
             achievements: Default::default(),
             tube: Tube::default(),
+            update: Default::default(),
             player: Player::default(),
             profile: None,
             gamer: Default::default(),

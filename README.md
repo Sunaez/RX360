@@ -27,8 +27,13 @@ Every version, with its notes, is on the [Releases](https://github.com/Sunaez/RX
 | To | Do this |
 |---|---|
 | Change the shortcuts, or repair it | Windows Settings > Apps > Installed apps > RX360 > Modify |
-| Update it | run the installer of the newer version. Your shortcuts and settings stay |
-| Uninstall it | Windows Settings > Apps > Installed apps > RX360 > Uninstall |
+| Update it | choose Update now when RX360 offers it, or go to Settings > System > Check for updates |
+| Uninstall it | Settings > System > Uninstall RX360, or Windows Settings > Apps > Installed apps |
+
+RX360 looks for a newer version on GitHub each time it is started, and when the dashboard is opened again an hour
+or more after the last look. It asks before it installs anything. You can turn this off under Settings > System > Check automatically. You can also update by
+running the installer of a newer version. Your shortcuts and settings stay. To go back to an older version,
+uninstall first, because the installer refuses to replace a newer one.
 
 Uninstalling keeps your settings, pins and pictures. To remove them too, delete the folder `%APPDATA%\RX360`.
 
@@ -41,11 +46,14 @@ The files are not signed, because that needs a paid certificate, so Windows does
 warn about them. Version 0.6.1 was stopped by Microsoft Defender as `Behavior:Win32/Execution.A!ml`, which is a
 guess by a computer model from what a program does. Versions from 0.6.2 on do not do the things most like it:
 
-- It **never downloads or runs an installer**, and never starts hidden commands.
+- It runs an installer only to **update itself, after you choose Update now**: `RX360.msi` from this project's
+  releases, checked against the release's `SHA256SUMS.txt`, with Windows' own progress window. It never
+  starts hidden commands.
 - It **never changes what starts with Windows** unless you say so, and then only through the ordinary list
   of startup apps in Task Manager.
 - It does not read Windows' record of the programs you open, and does not make up key presses.
-- The installer only copies the program and makes the shortcuts. It contains no program of its own.
+- The installer only copies the program and makes the shortcuts. After an update from inside RX360 it opens
+  RX360 again.
 - It ends another program only if you choose "End it now", after that program did not close when asked.
 - It turns off or restarts the PC only if you choose that in the power menu and confirm it.
 - It does not ask for administrator rights, and takes the controller and DirectX 12 libraries only from the

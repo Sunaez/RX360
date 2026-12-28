@@ -27,7 +27,7 @@ pub enum Event {
     Latest(String),
 }
 
-fn newer(a: &str, b: &str) -> bool {
+pub(crate) fn newer(a: &str, b: &str) -> bool {
     let n = |v: &str| v.split(['.', '-']).map(|p| p.parse::<u32>().unwrap_or(0)).collect::<Vec<_>>();
     n(a) > n(b)
 }

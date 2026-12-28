@@ -14,14 +14,14 @@ shy1132. See [Credits](#credits).
 
 ## Install
 
-For 64-bit Windows 10 or 11, version 0.7.0:
+For 64-bit Windows 10 or 11, the newest version:
 
-- **[RX360.msi](https://github.com/Sunaez/RX360/raw/main/download/RX360.msi)**, the installer. It puts RX360 in the
+- **[RX360.msi](https://github.com/Sunaez/RX360/releases/latest/download/RX360.msi)**, the installer. It puts RX360 in the
   Start menu, and on the desktop if you like. It is for your user only and asks for no administrator rights.
-- [rx360.exe](https://github.com/Sunaez/RX360/raw/main/download/rx360.exe), only the program, if you would rather
+- [rx360.exe](https://github.com/Sunaez/RX360/releases/latest/download/rx360.exe), only the program, if you would rather
   not install anything. Keep it in a folder of its own, not in Downloads, where other files could get next to it.
 
-Versions with their notes are on the [Releases](https://github.com/Sunaez/RX360/releases) page. What is new is in
+Every version, with its notes, is on the [Releases](https://github.com/Sunaez/RX360/releases) page. What is new is in
 [CHANGELOG.md](CHANGELOG.md).
 
 | To | Do this |
@@ -61,7 +61,7 @@ stopped 0.6.1 was how it behaved while running, which such a scan does not show.
 Please leave your antivirus on. If it stops RX360, leave the file blocked and
 [open an issue](https://github.com/Sunaez/RX360/issues) with the name it gives. You can check that a download
 is the file published here by comparing the output of `certutil -hashfile RX360.msi SHA256` with
-[SHA256SUMS.txt](download/SHA256SUMS.txt), ask
+[SHA256SUMS.txt](https://github.com/Sunaez/RX360/releases/latest/download/SHA256SUMS.txt), ask
 [Microsoft to look at it](https://www.microsoft.com/en-us/wdsi/filesubmission), or build it yourself.
 
 ## Controls

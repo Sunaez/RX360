@@ -3,7 +3,7 @@
 use crate::{
     anim::Ease,
     brands::brand,
-    guide::{Control, Inner, MUSIC, OPENING, PAGES, ROWS as GUIDE_ROWS},
+    guide::{Control, Guide, Inner, MUSIC, OPENING, PAGES, ROWS as GUIDE_ROWS},
     lang::tr,
     library::Game,
     looks::{Buttons, Corners, GuideColours, Names, Pattern, Selected},
@@ -1079,8 +1079,63 @@ pub(crate) fn hex(c: u32) -> Rgba {
     rgb([(c >> 16) as u8, (c >> 8) as u8, c as u8], 0)
 }
 
+const POWER_W: f64 = 500.0;
+/// The strip under the rows that says what the buttons do.
+const POWER_FOOT: f64 = 42.0;
+
+/// The power menu, and where its rows start.
+fn power_rect(sure: bool, rows: usize) -> ([f64; 4], f64) {
+    let top = if sure { 128.0 } else { 70.0 };
+    let h = top + rows as f64 * GUIDE_ROW + POWER_FOOT;
+    let y = (700.0 - h) / 2.0;
+    ([(1280.0 - POWER_W) / 2.0, y, POWER_W, h], y + top)
+}
+
+/// The power menu: a small window in the middle, with nothing of the Guide around it.
+fn power(l: &mut Layer, s: &State, gd: &Guide, now: f64) {
+    let (t, gone) = (now - gd.opened, gd.closing.map_or(0.0, |c| now - c));
+    let full = Group { x: 0.0, y: 0.0, s: 1.0, a: Ease::CubicOut.at(t / 0.110) * (1.0 - Ease::SineIn.at(gone / 0.165)), clip: HUGE };
+    l.fill(&full, HUGE, [0.0, 0.0, 0.0, 0.65]);
+    let g = &full.zoomed(0.92 + 0.08 * Ease::CubicOut.at(t / OPENING), 640.0, 350.0);
+    let c = shades(s);
+    let all = s.guide_rows();
+    let sure = matches!(gd.inner, Some(Inner::Sure(_)));
+    let (r, rows) = power_rect(sure, all.len());
+    let [x, y, w, h] = r;
+    l.shadow(g, [x + 8.0, y + 8.0, w, h], 24.0, 0.6);
+    l.fill(g, r, c.page);
+    l.fill(g, [x, y, w, 5.0], rgb(accent(s), 0));
+    if s.settings.high_contrast {
+        l.ring(g, r, c.edge, 0.0, 2.0);
+    }
+    l.tinted(g, [x + 22.0, y + 24.0, 26.0, 26.0], "icon:power".into(), c.ink);
+    l.text(g, s.guide_heading(), 25.0, 300, c.ink, x + 62.0, y + 20.0, Align::Left, w - 84.0, 1);
+    if sure {
+        l.text(g, "Everything that is open will be closed. Save what you want to keep first.", 17.0, 400, c.soft, x + 22.0, y + 66.0, Align::Left, w - 44.0, 2);
+    }
+    for (i, r) in all.iter().enumerate() {
+        let (y, on) = (rows + i as f64 * GUIDE_ROW, i == gd.row());
+        l.fill(g, [x, y, w, GUIDE_ROW], if on { rgb(accent(s), 0) } else { c.page });
+        if !on && i != gd.row() + 1 {
+            l.fill(g, [x + 22.0, y, w - 44.0, 1.0], c.line);
+        }
+        let ink = if on { WHITE } else { c.ink };
+        let g = &g.moved(if on { gd.nudge.at(now) } else { 0.0 }, 0.0);
+        l.tinted(g, [x + 24.0, y + 10.0, 22.0, 22.0], r.icon.clone(), ink);
+        l.raw(g, &r.label, 20.0, 600, ink, x + 62.0, y + 7.0, Align::Left, if r.value.is_empty() { w - 84.0 } else { 240.0 }, 1);
+        l.raw(g, &r.value, 18.0, 400, ink, x + 302.0, y + 9.0, Align::Right, w - 324.0, 1);
+    }
+    l.fill(g, [x, y + h - POWER_FOOT, w, POWER_FOOT], c.strips[1].0);
+    let foot = &g.moved(0.0, y + h - POWER_FOOT + 10.0 - 675.0);
+    let next = button(l, foot, x + 24.0, "A", A, "Select");
+    button(l, foot, next, "B", B, if sure { "Back" } else { "Close" });
+}
+
 fn guide(l: &mut Layer, s: &State, picture: Option<String>, now: f64) {
     let Some(gd) = &s.guide else { return };
+    if gd.is_power() {
+        return power(l, s, gd, now);
+    }
     let t = now - gd.opened;
     let gone = gd.closing.map_or(0.0, |c| now - c);
     // Everything is there from the first frame and opens out from the middle as one piece.
@@ -1150,10 +1205,6 @@ fn guide(l: &mut Layer, s: &State, picture: Option<String>, now: f64) {
             l.image(g, [x + 451.0, y + 6.0, 30.0, 30.0], r.icon.clone());
         }
     }
-    if let Some(Inner::Sure(_)) = gd.inner {
-        let y = GUIDE_Y + all.len() as f64 * GUIDE_ROW + 16.0;
-        l.text(body, "Everything that is open will be closed. Save what you want to keep first.", 17.0, 400, c.soft, x + 18.0, y, Align::Left, w - 36.0, 3);
-    }
     if all.len() > GUIDE_ROWS {
         // How much of a long list is in view.
         let (h, n) = (GUIDE_ROW * GUIDE_ROWS as f64, all.len() as f64);
@@ -1161,7 +1212,7 @@ fn guide(l: &mut Layer, s: &State, picture: Option<String>, now: f64) {
     }
     let foot = &body.moved(0.0, 537.0 - 675.0);
     let x = button(l, foot, 305.0, "A", A, "Select");
-    let back = if gd.steps_back() { "Back" } else if gd.over_game && s.in_front().is_some_and(|o| !o.app) { "Back to game" } else { "Close" };
+    let back = if gd.inner.is_some() { "Back" } else if gd.over_game && s.in_front().is_some_and(|o| !o.app) { "Back to game" } else { "Close" };
     button(l, foot, x, "B", B, back);
 }
 
@@ -1182,6 +1233,12 @@ fn toast(over: &mut Layer, s: &State, now: f64) {
 /// What is under a point given in design coordinates.
 pub fn hit(s: &State, x: f64, y: f64, now: f64) -> Option<Hit> {
     if let Some(g) = &s.guide {
+        if g.is_power() {
+            let n = s.guide_rows().len();
+            let ([left, _, w, _], top) = power_rect(matches!(g.inner, Some(Inner::Sure(_))), n);
+            let i = (y - top) / GUIDE_ROW;
+            return (x >= left && x < left + w && i >= 0.0 && i < n as f64).then_some(Hit::GuideRow(i as usize));
+        }
         if !(GUIDE_Y..GUIDE_Y + GUIDE_H).contains(&y) {
             return None;
         }
@@ -1290,6 +1347,27 @@ mod tests {
         for c in CONTROLS {
             let [x, y, w, h] = control_rect(c);
             assert_eq!(hit(&s, x + w / 2.0, y + h / 2.0, 6.0), Some(Hit::Control(c)));
+        }
+    }
+
+    #[test]
+    fn the_power_menu_is_apart_from_the_guide() {
+        let mut s = state(10);
+        s.power_press(true, 1.0);
+        let drawn = build_overlay(&s, &|_| None, 2.0);
+        assert!(!drawn[0].quads.iter().any(|q| q.image.as_ref().is_some_and(|i| i.path.starts_with("side:"))));
+        assert!(!drawn[0].texts.iter().any(|t| t.s == "Guide"));
+        // Its rows can be clicked where they are drawn, also when it asks.
+        for sure in [false, true] {
+            if sure {
+                s.click(Hit::GuideRow(4), 3.0);
+            }
+            let drawn = build_overlay(&s, &|_| None, 4.0);
+            for (i, r) in s.guide_rows().iter().enumerate() {
+                let t = drawn[0].texts.iter().find(|t| t.s == r.label && t.size == 20.0).unwrap();
+                assert_eq!(hit(&s, 640.0, t.y as f64 + 10.0, 5.0), Some(Hit::GuideRow(i)), "{}", r.label);
+            }
+            assert_eq!(hit(&s, 320.0, 300.0, 5.0), None, "no sections beside it");
         }
     }
 

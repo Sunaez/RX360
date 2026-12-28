@@ -47,7 +47,7 @@ guess by a computer model from what a program does. Versions from 0.6.2 on do no
 - It does not read Windows' record of the programs you open, and does not make up key presses.
 - The installer only copies the program and makes the shortcuts. It contains no program of its own.
 - It ends another program only if you choose "End it now", after that program did not close when asked.
-- It turns off or restarts the PC only if you choose that in the power options and confirm it.
+- It turns off or restarts the PC only if you choose that in the power menu and confirm it.
 - It does not ask for administrator rights, and takes the controller and DirectX 12 libraries only from the
   Windows folder.
 
@@ -199,13 +199,14 @@ Profile, Home, Music and Settings, are always all in view. Left and right change
 
 ### Power options
 
-Hold the Guide button, or Back + Start, for a bit more than half a second. This works over a game too, and when the
-dashboard is out of sight. They are also under Power in the Guide's Settings.
+A tap of the Guide button opens the Guide. Hold it, or Back + Start, for one second, and a small power menu opens
+instead. This works over a game too, and when the dashboard is out of sight. The menu is also under Power in the
+Guide's Settings.
 
 - **Exit Dashboard** takes the dashboard off the screen and the taskbar. RX360 goes on in the background, so the
   Guide button still opens the Guide. Choose Home there, or start RX360 again, to have the dashboard back.
 - **Turn Off Controller** turns off the wireless Xbox controller you used last. Windows has no official way to do
-  this, so some controllers, mostly those on Bluetooth, stay on. The Guide then says so.
+  this, so some controllers, mostly those on Bluetooth, stay on. The menu then says so.
 - **Sleep**, **Restart**, **Shut Down** and **Sign Out** are for the PC. All but Sleep ask first. Programs with
   something unsaved can still hold it up, as they can from the Start menu.
 - **Turn Off Launcher** ends RX360. The Guide button does nothing until you start it again.

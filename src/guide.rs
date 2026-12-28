@@ -1,4 +1,5 @@
-//! The Guide: five sections of shortcuts over the dashboard or over a running game.
+//! The Guide: five sections of shortcuts over the dashboard or over a running game. The power menu is a
+//! window of its own to the user, and takes the Guide's place on the screen.
 use crate::{
     anim::{Ease, Tween},
     audio::Sound,
@@ -94,12 +95,13 @@ impl Power {
     }
 }
 
-/// Something shown in place of the rows of a section.
+/// Something shown in place of the rows of a section, or of the whole Guide.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Inner {
     Friends,
+    /// The power menu.
     Power,
-    /// Whether to really do this, which closes everything that is open.
+    /// The same, asking whether to really do this, which closes everything that is open.
     Sure(Power),
 }
 
@@ -150,8 +152,6 @@ pub struct Guide {
     at: usize,
     /// The first row in view.
     pub top: usize,
-    /// It was opened for the power options, so going back from them closes it.
-    held: bool,
     pub control: Control,
     pub opened: f64,
     pub closing: Option<f64>,
@@ -162,9 +162,9 @@ pub struct Guide {
 }
 
 impl Guide {
-    /// Whether Back goes to something else in the Guide, rather than closing it.
-    pub fn steps_back(&self) -> bool {
-        self.inner.is_some_and(|i| i != Inner::Power || !self.held)
+    /// The power menu is there, and nothing of the Guide.
+    pub fn is_power(&self) -> bool {
+        matches!(self.inner, Some(Inner::Power | Inner::Sure(_)))
     }
 
     pub fn row(&self) -> usize {
@@ -341,7 +341,6 @@ impl State {
                     inner: None,
                     at: 0,
                     top: 0,
-                    held: false,
                     control: Control::Play,
                     opened: now,
                     closing: None,
@@ -355,7 +354,7 @@ impl State {
         }
     }
 
-    /// The Guide button was held: show the power options, whether the Guide is open or not.
+    /// The Guide button was held: show the power menu, in place of the Guide if that is open.
     pub fn power_press(&mut self, over_game: bool, now: f64) {
         let opened = self.guide.is_none();
         if opened {
@@ -363,14 +362,19 @@ impl State {
         }
         let Some(g) = self.guide.as_mut().filter(|g| g.closing.is_none()) else { return };
         // Two sources can report the same hold.
-        if matches!(g.inner, Some(Inner::Power | Inner::Sure(_))) {
+        if g.is_power() {
             return;
         }
-        g.held = opened;
+        if !opened {
+            self.play(Sound::GuideOpen);
+        }
+        self.show_power(now);
+    }
+
+    fn show_power(&mut self, now: f64) {
         self.guide_inner(Inner::Power, 0, now);
-        if opened && let Some(g) = &mut self.guide {
-            // It opens as one piece.
-            g.shift = Tween::fixed(0.0);
+        if let Some(g) = &mut self.guide {
+            g.opened = now;
         }
     }
 
@@ -380,8 +384,8 @@ impl State {
         g.shift = Tween::new(26.0, 0.0, now, 0.155, Ease::CubicOut);
     }
 
-    /// Back from what is shown in place of the rows. `leave` closes the Guide if it was opened for just that.
-    fn guide_back(&mut self, leave: bool, now: f64) {
+    /// Back from what is shown in place of the rows.
+    fn guide_back(&mut self, now: f64) {
         let Some(g) = &mut self.guide else { return };
         match g.inner {
             Some(Inner::Sure(p)) => {
@@ -389,7 +393,7 @@ impl State {
                 let at = self.power_rows().iter().position(|r| r.cmd == Cmd::Turn(p)).unwrap_or(0);
                 self.guide.as_mut().unwrap().at = at;
             }
-            Some(Inner::Power) if leave && g.held => return self.close_guide(true, now),
+            Some(Inner::Power) => return self.close_guide(true, now),
             _ => (g.inner, g.top) = (None, 0),
         }
         self.play(Sound::Back);
@@ -492,12 +496,15 @@ impl State {
         let Some(g) = self.guide.as_ref().filter(|g| g.closing.is_none()) else { return };
         // A rescan can shorten a page while it is open.
         let (page, control, inner) = (g.page, g.control, g.inner.is_some());
+        let power = g.is_power();
         let sel = g.row().min(self.guide_rows().len().saturating_sub(1));
         match a {
+            // There are no sections to go to from the power menu.
+            _ if power && !matches!(a, Action::Up | Action::Down | Action::Activate | Action::Back | Action::Options) => {}
             Action::Left | Action::Right | Action::Up | Action::Down | Action::Activate if page == MUSIC && !inner => self.player_input(a, control, now),
             Action::Up => self.guide_row(sel.saturating_sub(1), now),
             Action::Down => self.guide_row(sel + 1, now),
-            Action::Back | Action::Left if inner => self.guide_back(a == Action::Back, now),
+            Action::Back | Action::Left if inner => self.guide_back(now),
             Action::Left | Action::PrevTab => self.guide_page(page.wrapping_sub(1), now),
             Action::Right | Action::NextTab => self.guide_page(page + 1, now),
             Action::Back => self.close_guide(true, now),
@@ -543,8 +550,8 @@ impl State {
                 self.launch(r, now);
             }
             Cmd::SoundSet => self.change_item(Item::SoundSet, true, now),
-            Cmd::Power => self.guide_inner(Inner::Power, 0, now),
-            Cmd::Back => self.guide_back(false, now),
+            Cmd::Power => self.show_power(now),
+            Cmd::Back => self.guide_back(now),
             Cmd::PadOff => self.fx.push(Effect::PadOff),
             // Nothing is lost by sleeping. For the others, Cancel is the one that is selected.
             Cmd::Turn(p) if p != Power::Sleep => self.guide_inner(Inner::Sure(p), 1, now),
@@ -765,21 +772,25 @@ mod tests {
         s.tick(7.0);
         assert!(s.guide.is_none() && s.take_effects().contains(&Effect::GuideGone { back_to_game: true }));
 
-        // From an open Guide, back goes to where that was.
+        // It takes the place of a Guide that is open, whichever section that shows.
+        for page in 0..PAGES {
+            let mut s = open(false);
+            s.guide_page(page, 6.0);
+            s.power_press(false, 6.1);
+            for a in [Action::Down, Action::Left, Action::Right, Action::PrevTab, Action::NextTab, Action::JumpBack, Action::JumpNext] {
+                s.input(a, 6.2);
+            }
+            assert!(s.guide.as_ref().is_some_and(|g| g.is_power() && g.row() == 1), "there is no way from it into the sections");
+            s.input(Action::Back, 6.3);
+            assert!(s.guide.as_ref().unwrap().closing.is_some(), "and the Guide does not come back");
+        }
         let mut s = open(false);
-        s.power_press(false, 6.0);
-        s.input(Action::Back, 6.1);
-        assert_eq!(labels(&s)[0], "Home");
         s.guide_page(PAGES - 1, 6.2);
         select(&mut s, "Power", 6.3);
-        assert_eq!(s.guide_heading(), "Power");
-        s.input(Action::Back, 6.4);
-        assert!(s.guide.as_ref().unwrap().closing.is_none() && labels(&s).contains(&"Power".into()));
-        // The player has no rows of its own, but the power options do there.
-        s.guide_page(MUSIC, 6.5);
-        s.power_press(false, 6.6);
-        s.input(Action::Down, 6.7);
-        assert_eq!(s.guide.as_ref().unwrap().row(), 1);
+        assert!(s.guide.as_ref().unwrap().is_power());
+        // A tap puts it away.
+        s.guide_press(false, 6.4);
+        assert!(s.guide.as_ref().unwrap().closing.is_some());
     }
 
     #[test]

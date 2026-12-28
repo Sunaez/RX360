@@ -54,7 +54,7 @@ const REPEAT: f64 = 0.185;
 const HURRY_AFTER: u32 = 7;
 const HURRY: f64 = 0.090;
 /// Holding the Guide button this long asks for the power options.
-const HOLD: f64 = 0.6;
+const HOLD: f64 = 1.0;
 
 /// A direction that repeats while held.
 #[derive(Default)]
@@ -252,8 +252,8 @@ mod tests {
             let mut p = Pad::default();
             assert_eq!(play(&mut p, btn(b), 1.0, live), []);
             assert!(p.repeating(), "looked at again though the controller reports nothing new");
-            assert_eq!(play(&mut p, btn(b), 1.5, live), []);
-            assert_eq!(play(&mut p, btn(b), 1.61, live), [Action::Power]);
+            assert_eq!(play(&mut p, btn(b), 1.95, live), []);
+            assert_eq!(play(&mut p, btn(b), 2.01, live), [Action::Power]);
             assert!(!p.repeating());
             // The launcher has the controller by now.
             assert_eq!(play(&mut p, btn(b), 3.0, true), []);

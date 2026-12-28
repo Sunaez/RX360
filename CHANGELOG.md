@@ -4,9 +4,9 @@ What is under a version here is what its release says on GitHub.
 
 ## Not released yet
 
-- Hold the Guide button, or Back + Start, for the power options: turn off the controller, or let the PC sleep, restart,
-  shut down or sign out. They are also in the Guide under Settings > Power.
-- Exit Dashboard, among the power options, puts the dashboard away while the Guide button goes on working.
+- Hold the Guide button, or Back + Start, for one second for the power menu: turn off the controller, or let the PC
+  sleep, restart, shut down or sign out. It is also in the Guide under Settings > Power.
+- Exit Dashboard, in the power menu, puts the dashboard away while the Guide button goes on working.
 - The Guide now opens when the button is let go rather than when it is pressed, to tell a press from a hold.
 
 ## 0.7.1

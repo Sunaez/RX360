@@ -13,7 +13,9 @@ use std::{error::Error, sync::Arc, time::Instant};
 
 type Res<T> = Result<T, Box<dyn Error>>;
 
-pub fn gpu(instance: &wgpu::Instance, surface: Option<&wgpu::Surface>, backends: wgpu::Backends, screen: Option<(u32, u32)>) -> Res<(wgpu::AdapterInfo, wgpu::Device, wgpu::Queue, wgpu::Adapter)> {
+pub type Card = (wgpu::AdapterInfo, wgpu::Device, wgpu::Queue, wgpu::Adapter);
+
+pub fn gpu(instance: &wgpu::Instance, surface: Option<&wgpu::Surface>, backends: wgpu::Backends, screen: Option<(u32, u32)>) -> Res<Card> {
     // Best is the card the screen is plugged into.
     let same = screen.and_then(|ids| {
         let mut all = pollster::block_on(instance.enumerate_adapters(backends)).into_iter();
@@ -95,7 +97,7 @@ pub fn run(args: &[String]) -> Res<()> {
     let (w, h) = arg(5).and_then(|s| s.split_once('x')).and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))).unwrap_or((1920u32, 1080u32));
     let (info, device, queue, _) = gpu(&wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle()), None, wgpu::Backends::all(), None)?;
     let format = wgpu::TextureFormat::Rgba8Unorm;
-    let mut r = Renderer::new(device, queue, format, Loader::new(|| {}));
+    let mut r = Renderer::new(device, queue, format, Loader::new(|| {}), crate::render::read_fonts(), false);
     let tex = r.device.create_texture(&wgpu::TextureDescriptor {
         label: None,
         size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },

@@ -15,23 +15,43 @@ public static class Screen {
     [DllImport("gdi32.dll")] static extern uint GetPixel(IntPtr dc, int x, int y);
     static readonly IntPtr All = GetDC(IntPtr.Zero);
     // Inside the tile My Games, which is green, and not where its picture or name is
-    public static bool Green() {
+    static uint Colour() {
         int w = GetSystemMetrics(0), h = GetSystemMetrics(1);
         double s = Math.Min(w / 1280.0, h / 720.0);
-        uint c = GetPixel(All, (int)((w - 1280 * s) / 2 + 240 * s), (int)((h - 720 * s) / 2 + 218 * s));
+        return GetPixel(All, (int)((w - 1280 * s) / 2 + 240 * s), (int)((h - 720 * s) / 2 + 218 * s));
+    }
+    static bool Green(uint c) {
         int r = (int)(c & 255), g = (int)(c >> 8 & 255), b = (int)(c >> 16 & 255);
         return g > r + 25 && g > b + 25;
     }
+    static Process running;
+    // What could be seen there during the last start, and when
+    public static string Seen;
     // Milliseconds until the dashboard can be seen
-    public static double Wait(string program, out int pid) {
+    public static double Wait(string program) {
+        uint last = Colour();
+        Seen = "";
         var t = Stopwatch.StartNew();
-        var p = Process.Start(new ProcessStartInfo(program, "--boot") { UseShellExecute = false });
-        pid = p.Id;
-        while (!Green()) {
-            if (t.ElapsedMilliseconds > 40000 || p.HasExited) return -1;
-            Thread.Sleep(2);
+        running = Process.Start(new ProcessStartInfo(program, "--boot") { UseShellExecute = false });
+        for (;;) {
+            uint c = Colour();
+            double ms = t.Elapsed.TotalMilliseconds;
+            if (c != last) Seen += string.Format(" {0:0}:{1:x2}{2:x2}{3:x2}", ms, c & 255, c >> 8 & 255, c >> 16 & 255);
+            last = c;
+            if (Green(c)) return Math.Round(ms);
+            if (ms > 20000) throw new Exception("the dashboard did not appear");
+            if (running.HasExited) throw new Exception("RX360 stopped with code " + running.ExitCode);
+            Thread.Sleep(1);
         }
-        return t.Elapsed.TotalMilliseconds;
+    }
+    // Only one copy runs at a time, so the last one has to be gone altogether.
+    public static void Stop() {
+        if (running == null) return;
+        if (!running.HasExited) running.Kill();
+        running.WaitForExit();
+        running = null;
+        while (Green(Colour())) Thread.Sleep(20);
+        Thread.Sleep(700);
     }
 }
 '@
@@ -41,15 +61,13 @@ function Measure-Start([string] $what) {
     $took = @{ old = @(); new = @() }
     foreach ($i in 0..$Times) {
         foreach ($k in $programs.Keys) {
-            $id = 0
-            $ms = [Screen]::Wait($programs[$k], [ref] $id)
+            $ms = [Screen]::Wait($programs[$k])
             # The first time, files are read that Windows remembers from then on.
-            if ($i) { $took[$k] += [math]::Round($ms) }
+            if ($i) { $took[$k] += $ms }
+            if ($i -eq $Times) { $said.Add("$what, $k, what could be seen:$([Screen]::Seen)") }
             # Its own account of the last start
             if ($i -eq $Times -and $k -eq 'new') { Start-Sleep 8 }
-            Stop-Process -Id $id -Force -ErrorAction Ignore
-            while (Get-Process -Id $id -ErrorAction Ignore) { Start-Sleep -Milliseconds 50 }
-            while ([Screen]::Green()) { Start-Sleep -Milliseconds 50 }
+            [Screen]::Stop()
         }
     }
     foreach ($k in $programs.Keys) { $said.Add("$what, ${k}: $(Middle $took[$k]) ms ($($took[$k] -join ', '))") }
@@ -68,6 +86,7 @@ try {
 } catch {
     $said.Add("STOPPED: $_ at line $($_.InvocationInfo.ScriptLineNumber)")
 } finally {
+    [Screen]::Stop()
     $busy | Stop-Process -Force -ErrorAction Ignore
     $log = Get-Content "$data\error.log" -Raw -ErrorAction Ignore
     if ($log) { $said.Add("error.log: $log") }

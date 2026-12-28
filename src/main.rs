@@ -153,6 +153,52 @@ struct Gpu {
     device: wgpu::Device,
 }
 
+/// The graphics, got ready while the rest of the program starts. That goes by the screen the
+/// dashboard will most likely be on, before there is a window to ask.
+struct Early {
+    instance: wgpu::Instance,
+    card: shot::Card,
+    /// The card that was looked for.
+    ids: Option<(u32, u32)>,
+    renderer: Renderer,
+}
+
+/// What windows nearly always want. If one does not, its renderer is made again.
+const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
+
+/// DirectX 12 first on Windows, then the others, so one bad driver does not stop the launcher.
+fn backends() -> impl Iterator<Item = (&'static str, wgpu::Backends)> {
+    use wgpu::Backends as B;
+    [("DirectX 12", B::DX12), ("Vulkan", B::VULKAN), ("OpenGL", B::GL)].into_iter().filter(|b| wgpu::Instance::enabled_backend_features().contains(b.1))
+}
+
+fn new_instance(backends: wgpu::Backends) -> wgpu::Instance {
+    let mut desc = wgpu::InstanceDescriptor { backends, ..wgpu::InstanceDescriptor::new_without_display_handle() };
+    // The only DirectX 12 mode in which a window can be see-through, which the Guide needs.
+    desc.backend_options.dx12.presentation_system = wgpu::Dx12SwapchainKind::DxgiFromVisual;
+    wgpu::Instance::new(desc)
+}
+
+fn new_loader(proxy: &Proxy) -> images::Loader {
+    let proxy = proxy.clone();
+    images::Loader::new(move || drop(proxy.send_event(Msg::Picture)))
+}
+
+fn get_ready(screen: &str, glass: bool, proxy: &Proxy) -> Option<Early> {
+    let fonts = render::read_fonts();
+    platform::load_system_libraries();
+    let ids = platform::gpu_of_screen(screen);
+    let (instance, card) = backends().find_map(|(_, b)| {
+        let i = new_instance(b);
+        let card = shot::gpu(&i, None, b, ids).ok()?;
+        Some((i, card))
+    })?;
+    times::step("the graphics card is ready");
+    let renderer = Renderer::new(card.1.clone(), card.2.clone(), FORMAT, new_loader(proxy), fonts, glass);
+    times::step("shaders and fonts are ready");
+    Some(Early { instance, card, ids, renderer })
+}
+
 struct Gfx {
     gpu: Gpu,
     main: View,
@@ -215,6 +261,8 @@ struct App {
     shift: bool,
     ctrl: bool,
     gfx: Option<Gfx>,
+    /// The graphics, until the window is there.
+    early: Option<std::thread::JoinHandle<Option<Early>>>,
 }
 
 type Proxy = EventLoopProxy<Msg>;
@@ -330,6 +378,19 @@ impl App {
     fn scan(&self) {
         let s = &self.state.settings;
         scan_games(self.dir.clone(), self.proxy.clone(), s.download_artwork, s.steamgriddb_key.clone());
+    }
+
+    /// What the first picture can do without, once it is there.
+    fn start_the_rest(&mut self) {
+        if let Some(g) = &self.gfx {
+            g.renderer.finish();
+            platform::animate(&g.main.window, true);
+        }
+        platform::hurry(false);
+        scan_apps(self.dir.clone(), self.proxy.clone());
+        check_tube(self.proxy.clone());
+        self.find_profile();
+        self.state.first_friends(self.now());
     }
 
     fn find_profile(&self) {
@@ -1052,6 +1113,7 @@ impl App {
         }
         if !std::mem::replace(&mut self.seen, true) {
             times::seen(self.dir.join("start-up.txt"), self.by_windows);
+            self.start_the_rest();
         }
     }
 
@@ -1064,15 +1126,17 @@ impl App {
         self.warm = false;
     }
 
-    /// DirectX 12 first on Windows, then the others, so one bad driver does not stop the launcher.
-    fn open_window(&self, el: &ActiveEventLoop) -> Result<Gfx, String> {
-        use wgpu::Backends as B;
+    fn open_window(&mut self, el: &ActiveEventLoop) -> Result<Gfx, String> {
+        // Nearly always this is all.
+        if let Some(e) = self.early.take()
+            && let Ok(g) = self.open_with(el, wgpu::Backends::all(), Some(e))
+        {
+            return Ok(g);
+        }
+        platform::load_system_libraries();
         let mut problems = String::new();
-        for (name, b) in [("DirectX 12", B::DX12), ("Vulkan", B::VULKAN), ("OpenGL", B::GL)] {
-            if !wgpu::Instance::enabled_backend_features().contains(b) {
-                continue;
-            }
-            match self.open_with(el, b) {
+        for (name, b) in backends() {
+            match self.open_with(el, b, None) {
                 Ok(g) => return Ok(g),
                 Err(e) => problems += &format!("{name}: {e}\n"),
             }
@@ -1080,7 +1144,7 @@ impl App {
         Err(problems)
     }
 
-    fn open_with(&self, el: &ActiveEventLoop, backends: wgpu::Backends) -> Result<Gfx, Box<dyn std::error::Error>> {
+    fn open_with(&self, el: &ActiveEventLoop, backends: wgpu::Backends, early: Option<std::thread::JoinHandle<Option<Early>>>) -> Result<Gfx, Box<dyn std::error::Error>> {
         let s = &self.state.settings;
         let mut attrs = Window::default_attributes()
             .with_title("RX360")
@@ -1107,20 +1171,33 @@ impl App {
             window.set_fullscreen(full);
         }
         times::step("the window is made");
-        let mut desc = wgpu::InstanceDescriptor { backends, ..wgpu::InstanceDescriptor::new_without_display_handle() };
-        // The only DirectX 12 mode in which a window can be see-through, which the Guide needs.
-        desc.backend_options.dx12.presentation_system = wgpu::Dx12SwapchainKind::DxgiFromVisual;
-        let instance = wgpu::Instance::new(desc);
-        let surface = instance.create_surface(window.clone())?;
-        let (info, device, queue, adapter) = shot::gpu(&instance, Some(&surface), backends, platform::screen_gpu(&window))?;
+        let ids = platform::screen_gpu(&window);
+        let (instance, surface, card, ready) = match early {
+            Some(e) => {
+                let e = e.join().ok().flatten().ok_or("there is no graphics card")?;
+                let surface = e.instance.create_surface(window.clone())?;
+                if e.ids != ids || !e.card.3.is_surface_supported(&surface) {
+                    return Err("the window is on the screen of another graphics card".into());
+                }
+                (e.instance, surface, e.card, Some(e.renderer))
+            }
+            None => {
+                let instance = new_instance(backends);
+                let surface = instance.create_surface(window.clone())?;
+                let card = shot::gpu(&instance, Some(&surface), backends, ids)?;
+                (instance, surface, card, None)
+            }
+        };
+        let (info, device, queue, adapter) = card;
         let gpu = Gpu { instance, adapter, name: info.name, device };
-        times::step("the graphics card is ready");
         let main = View::new(&gpu, window, surface, false)?;
         times::step("the screen is ready to draw to");
-        let proxy = self.proxy.clone();
-        let loader = images::Loader::new(move || drop(proxy.send_event(Msg::Picture)));
-        let renderer = Renderer::new(gpu.device.clone(), queue, main.config.format, loader);
-        times::step("shaders and fonts are ready");
+        let renderer = match ready.filter(|r| r.format() == main.config.format) {
+            Some(r) => r,
+            None => Renderer::new(gpu.device.clone(), queue, main.config.format, new_loader(&self.proxy), render::read_fonts(), s.tile_style == state::TileStyle::Glass),
+        };
+        // Windows would fade it in, which only makes it later.
+        platform::animate(&main.window, false);
         main.window.set_visible(!self.away);
         if !self.away {
             platform::take_front(&main.window);
@@ -1145,13 +1222,14 @@ impl ApplicationHandler<Msg> for App {
                 return el.exit();
             }
         }
-        self.prepare();
-        times::step("the letters of every screen are drawn");
-        self.warm = true; // again once the games are known
+        self.warm = true; // once there is nothing better to do
         // Start-up work is over: play the entrance from its first frame.
         self.state.entrance.start = self.now();
         if self.booting {
             self.show();
+        }
+        if self.away {
+            self.start_the_rest();
         }
         self.after(el);
     }
@@ -1186,11 +1264,13 @@ impl ApplicationHandler<Msg> for App {
             }
             Msg::Picture => self.redraw(),
             Msg::Games(g) => {
+                times::step("the games are known");
                 self.state.set_games(g);
                 self.warm = true;
                 self.redraw();
             }
             Msg::Apps(a) => {
+                times::step("the apps are known");
                 self.state.set_apps(a);
                 // Now that the dashboard's own apps are among them.
                 art::use_saved(&self.dir.join("art"), &mut self.state.apps);
@@ -1452,7 +1532,6 @@ fn main() {
         return;
     }
     times::step("the program is loaded");
-    platform::load_system_libraries();
     let has = |a: &str| args.iter().any(|b| b == a);
     let background = has("--background");
     // The window code is not there yet, so keep calls from later copies until it is.
@@ -1460,6 +1539,7 @@ fn main() {
     if !platform::only_copy(!background, move || call.send(()).is_ok()) {
         return;
     }
+    platform::hurry(has("--boot"));
     let dir = platform::data_dir();
     let _ = fs::create_dir_all(dir.join("tiles"));
     let log = dir.clone();
@@ -1481,6 +1561,9 @@ fn main() {
     times::step("the settings are read");
     let el = EventLoop::<Msg>::with_user_event().build().expect("event loop");
     let proxy = el.create_proxy();
+    // This takes longest by far, so it comes first and the rest goes on beside it.
+    let (screen, glass, own) = (settings.screen.clone(), settings.tile_style == state::TileStyle::Glass, proxy.clone());
+    let early = std::thread::spawn(move || get_ready(&screen, glass, &own));
     let shared = input::Shared::default();
     let live = shared.live.clone();
     live.store(!background, Ordering::Relaxed);
@@ -1491,8 +1574,6 @@ fn main() {
     let show = proxy.clone();
     std::thread::spawn(move || while calls.recv().is_ok() && show.send_event(Msg::Show).is_ok() {});
     scan_games(dir.clone(), proxy.clone(), settings.download_artwork, settings.steamgriddb_key.clone());
-    scan_apps(dir.clone(), proxy.clone());
-    check_tube(proxy.clone());
     art::clear_previews(&dir.join("art"));
     let song = proxy.clone();
     let media = media::start(dir.join("art/previews"), move |n| song.send_event(Msg::Media(n)).is_ok());
@@ -1513,8 +1594,6 @@ fn main() {
     state.people = people;
     // What is on this PC is there from the first frame.
     state.profile = local_profile().map(|p| p.1);
-    find_profile(dir.clone(), proxy.clone(), state.settings.download_artwork);
-    state.first_friends(0.0);
     // This is not the copy that Windows was told to start, or it was told so in the old way.
     let s = &state.settings;
     let moved = std::env::current_exe().is_ok_and(|e| *e.to_string_lossy() != *s.startup_exe);
@@ -1565,6 +1644,7 @@ fn main() {
         shift: false,
         ctrl: false,
         gfx: None,
+        early: Some(early),
     };
     app.load_pictures();
     app.find_own();

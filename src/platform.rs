@@ -223,6 +223,29 @@ pub fn front() -> Option<Front> {
     }
 }
 
+/// Whether Windows animates this window when it opens, closes or is minimised.
+#[cfg(windows)]
+pub fn animate(w: &winit::window::Window, on: bool) {
+    use windows_sys::Win32::Graphics::Dwm::{DWMWA_TRANSITIONS_FORCEDISABLED, DwmSetWindowAttribute};
+    let off = i32::from(!on);
+    // SAFETY: the value is a BOOL, and is read during the call.
+    unsafe { DwmSetWindowAttribute(handle(w) as _, DWMWA_TRANSITIONS_FORCEDISABLED as u32, (&raw const off).cast(), 4) };
+}
+
+#[cfg(not(windows))]
+pub fn animate(_: &winit::window::Window, _: bool) {}
+
+/// Go a little ahead of the other programs that start when the user signs in, or back in line.
+#[cfg(windows)]
+pub fn hurry(on: bool) {
+    use windows_sys::Win32::System::Threading::{ABOVE_NORMAL_PRIORITY_CLASS, GetCurrentProcess, NORMAL_PRIORITY_CLASS, SetPriorityClass};
+    // SAFETY: no pointers but the handle that always stands for this program.
+    unsafe { SetPriorityClass(GetCurrentProcess(), if on { ABOVE_NORMAL_PRIORITY_CLASS } else { NORMAL_PRIORITY_CLASS }) };
+}
+
+#[cfg(not(windows))]
+pub fn hurry(_: bool) {}
+
 /// Bring one of our windows to the front with the keyboard. Windows often refuses this to a
 /// program in the background, unless it shares its input state with the one in front.
 #[cfg(windows)]
@@ -822,22 +845,41 @@ pub fn screen_gpu(w: &winit::window::Window) -> Option<(u32, u32)> {
     use windows_sys::Win32::Graphics::Gdi::*;
     use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
     let RawWindowHandle::Win32(h) = w.window_handle().ok()?.as_raw() else { return None };
-    // SAFETY: both structs state their own size, as the calls require.
-    unsafe {
+    // SAFETY: the struct states its own size, as the call requires.
+    let name = unsafe {
         let mut m: MONITORINFOEXW = std::mem::zeroed();
         m.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
         if GetMonitorInfoW(MonitorFromWindow(h.hwnd.get() as _, MONITOR_DEFAULTTONEAREST), (&raw mut m).cast()) == 0 {
             return None;
         }
-        for i in 0.. {
+        m.szDevice
+    };
+    gpu_where(|d| d.DeviceName == name)
+}
+
+/// The same for a screen by its name, or for the main one if there is none of that name.
+#[cfg(windows)]
+pub fn gpu_of_screen(name: &str) -> Option<(u32, u32)> {
+    use windows_sys::Win32::Graphics::Gdi::DISPLAY_DEVICE_PRIMARY_DEVICE;
+    let named = |n: &[u16]| String::from_utf16_lossy(n).trim_end_matches('\0') == name;
+    gpu_where(|d| !name.is_empty() && named(&d.DeviceName)).or_else(|| gpu_where(|d| d.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE != 0))
+}
+
+#[cfg(windows)]
+fn gpu_where(is: impl Fn(&windows_sys::Win32::Graphics::Gdi::DISPLAY_DEVICEW) -> bool) -> Option<(u32, u32)> {
+    use windows_sys::Win32::Graphics::Gdi::{DISPLAY_DEVICEW, EnumDisplayDevicesW};
+    for i in 0.. {
+        // SAFETY: the struct states its own size, as the call requires.
+        let d = unsafe {
             let mut d: DISPLAY_DEVICEW = std::mem::zeroed();
             d.cb = size_of::<DISPLAY_DEVICEW>() as u32;
             if EnumDisplayDevicesW(std::ptr::null(), i, &mut d, 0) == 0 {
                 return None;
             }
-            if d.DeviceName == m.szDevice {
-                return pci_ids(&String::from_utf16_lossy(&d.DeviceID));
-            }
+            d
+        };
+        if is(&d) {
+            return pci_ids(&String::from_utf16_lossy(&d.DeviceID));
         }
     }
     None
@@ -845,6 +887,11 @@ pub fn screen_gpu(w: &winit::window::Window) -> Option<(u32, u32)> {
 
 #[cfg(not(windows))]
 pub fn screen_gpu(_: &winit::window::Window) -> Option<(u32, u32)> {
+    None
+}
+
+#[cfg(not(windows))]
+pub fn gpu_of_screen(_: &str) -> Option<(u32, u32)> {
     None
 }
 

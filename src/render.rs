@@ -9,7 +9,10 @@ use glyphon::{
     TextBounds, TextRenderer, Viewport, Weight, Wrap,
     cosmic_text::{Ellipsize, EllipsizeHeightLimit},
 };
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    sync::{Arc, OnceLock},
+};
 
 /// Pictures not on screen are dropped once textures pass this size.
 const BUDGET: usize = 96 << 20;
@@ -75,14 +78,94 @@ impl Fit {
     }
 }
 
+/// The fonts, while they are being read.
+pub type Fonts = std::thread::JoinHandle<FontSystem>;
+
+pub fn read_fonts() -> Fonts {
+    std::thread::spawn(|| {
+        let files = platform::fonts();
+        if files.is_empty() { FontSystem::new() } else { FontSystem::new_with_fonts(files.into_iter().map(glyphon::fontdb::Source::File)) }
+    })
+}
+
+/// What glass is drawn with. It takes a while to make, and most themes do without.
+struct Glass {
+    over: wgpu::RenderPipeline,
+    across: wgpu::RenderPipeline,
+    down: wgpu::RenderPipeline,
+}
+
+/// Everything it takes to make a pipeline, on any thread.
+#[derive(Clone)]
+struct Recipe {
+    device: wgpu::Device,
+    shader: wgpu::ShaderModule,
+    view: wgpu::BindGroupLayout,
+    tex: wgpu::BindGroupLayout,
+    format: wgpu::TextureFormat,
+}
+
+impl Recipe {
+    /// Quads one by one, or a single triangle over the whole target.
+    fn pipeline(&self, vs: &str, fs: &str, pictures: usize) -> wgpu::RenderPipeline {
+        let groups: Vec<_> = std::iter::once(Some(&self.view)).chain(std::iter::repeat_n(Some(&self.tex), pictures)).collect();
+        let layout = self.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &groups, immediate_size: 0 });
+        let attrs = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4];
+        let quads = [Some(wgpu::VertexBufferLayout {
+            array_stride: size_of::<Instance>() as u64,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &attrs,
+        })];
+        self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(fs),
+            layout: Some(&layout),
+            vertex: wgpu::VertexState {
+                module: &self.shader,
+                entry_point: Some(vs),
+                compilation_options: Default::default(),
+                buffers: if vs == "vs" { &quads } else { &[] },
+            },
+            primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleStrip, ..Default::default() },
+            depth_stencil: None,
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &self.shader,
+                entry_point: Some(fs),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: self.format,
+                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        })
+    }
+
+    fn glass(&self) -> Glass {
+        std::thread::scope(|s| {
+            let across = s.spawn(|| self.pipeline("vs_all", "fs_across", 1));
+            let down = s.spawn(|| self.pipeline("vs_all", "fs_down", 1));
+            Glass { over: self.pipeline("vs", "fs_glass", 2), across: across.join().unwrap(), down: down.join().unwrap() }
+        })
+    }
+
+    /// Make the glass out of sight.
+    fn start(&self, glass: &Arc<OnceLock<Glass>>) {
+        let (me, glass) = (self.clone(), glass.clone());
+        std::thread::spawn(move || {
+            glass.get_or_init(|| me.glass());
+        });
+    }
+}
+
 pub struct Renderer {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
     pipeline: wgpu::RenderPipeline,
-    glass: wgpu::RenderPipeline,
-    across: wgpu::RenderPipeline,
-    down: wgpu::RenderPipeline,
-    format: wgpu::TextureFormat,
+    recipe: Recipe,
+    glass: Arc<OnceLock<Glass>>,
     behind: Option<Behind>,
     view_buf: wgpu::Buffer,
     view_bind: wgpu::BindGroup,
@@ -137,8 +220,9 @@ fn instance_buffer(device: &wgpu::Device, count: usize) -> wgpu::Buffer {
 }
 
 impl Renderer {
-    /// `format` must not be sRGB: colours are blended the way WPF blends them.
-    pub fn new(device: wgpu::Device, queue: wgpu::Queue, format: wgpu::TextureFormat, loader: Loader) -> Self {
+    /// `format` must not be sRGB: colours are blended the way WPF blends them. `with_glass` says
+    /// whether glass will be needed at once.
+    pub fn new(device: wgpu::Device, queue: wgpu::Queue, format: wgpu::TextureFormat, loader: Loader, fonts: Fonts, with_glass: bool) -> Self {
         let shader = device.create_shader_module(wgpu::include_wgsl!("shader.wgsl"));
         let view_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: None,
@@ -170,44 +254,20 @@ impl Renderer {
                 count: None,
             }],
         });
-        let attrs = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4];
-        // Quads one by one, or a single triangle over the whole target.
-        let pipeline = |vs: &str, fs: &str, groups: &[Option<&wgpu::BindGroupLayout>]| {
-            let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: groups, immediate_size: 0 });
-            let quads = [Some(wgpu::VertexBufferLayout {
-                array_stride: size_of::<Instance>() as u64,
-                step_mode: wgpu::VertexStepMode::Instance,
-                attributes: &attrs,
-            })];
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(fs),
-                layout: Some(&layout),
-                vertex: wgpu::VertexState {
-                    module: &shader,
-                    entry_point: Some(vs),
-                    compilation_options: Default::default(),
-                    buffers: if vs == "vs" { &quads } else { &[] },
-                },
-                primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleStrip, ..Default::default() },
-                depth_stencil: None,
-                multisample: Default::default(),
-                fragment: Some(wgpu::FragmentState {
-                    module: &shader,
-                    entry_point: Some(fs),
-                    compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format,
-                        blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
-        };
-        let (one, two) = ([Some(&view_layout), Some(&tex_layout)], [Some(&view_layout), Some(&tex_layout), Some(&tex_layout)]);
-        let (quads, glass) = (pipeline("vs", "fs", &one), pipeline("vs", "fs_glass", &two));
-        let (across, down) = (pipeline("vs_all", "fs_across", &one), pipeline("vs_all", "fs_down", &one));
+        let recipe = Recipe { device: device.clone(), shader, view: view_layout.clone(), tex: tex_layout.clone(), format };
+        let glass = Arc::new(OnceLock::new());
+        if with_glass {
+            recipe.start(&glass);
+        }
+        // What takes longest, side by side.
+        let (quads, (viewport, atlas, text)) = std::thread::scope(|s| {
+            let quads = s.spawn(|| recipe.pipeline("vs", "fs", 1));
+            let cache = Cache::new(&device);
+            let viewport = Viewport::new(&device, &cache);
+            let mut atlas = TextAtlas::with_color_mode(&device, &queue, &cache, format, ColorMode::Web);
+            let text = (0..3).map(|_| TextRenderer::new(&mut atlas, &device, Default::default(), None)).collect();
+            (quads.join().unwrap(), (viewport, atlas, text))
+        });
         let view_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
             size: 16,
@@ -228,24 +288,11 @@ impl Renderer {
             ],
         });
         let white = texture(&device, &queue, &tex_layout, 1, 1, &[255; 4]);
-
-        let files = platform::fonts();
-        let fonts = if files.is_empty() {
-            FontSystem::new()
-        } else {
-            FontSystem::new_with_fonts(files.into_iter().map(glyphon::fontdb::Source::File))
-        };
-        let cache = Cache::new(&device);
-        let viewport = Viewport::new(&device, &cache);
-        let mut atlas = TextAtlas::with_color_mode(&device, &queue, &cache, format, ColorMode::Web);
-        let text = (0..3).map(|_| TextRenderer::new(&mut atlas, &device, Default::default(), None)).collect();
         Self {
             instances: instance_buffer(&device, 256),
             pipeline: quads,
+            recipe,
             glass,
-            across,
-            down,
-            format,
             behind: None,
             view_buf,
             view_bind,
@@ -253,7 +300,7 @@ impl Renderer {
             white,
             pictures: HashMap::new(),
             loader,
-            fonts,
+            fonts: fonts.join().unwrap(),
             swash: SwashCache::new(),
             viewport,
             atlas,
@@ -264,6 +311,22 @@ impl Renderer {
             device,
             queue,
         }
+    }
+
+    pub fn format(&self) -> wgpu::TextureFormat {
+        self.recipe.format
+    }
+
+    /// Make what was not needed for the first picture, out of sight.
+    pub fn finish(&self) {
+        if self.glass.get().is_none() {
+            self.recipe.start(&self.glass);
+        }
+    }
+
+    /// Waits for it if it is still being made.
+    fn glass(&self) -> &Glass {
+        self.glass.get_or_init(|| self.recipe.glass())
     }
 
     pub fn loading(&self) -> bool {
@@ -525,7 +588,7 @@ impl Renderer {
                 for (p, r) in runs {
                     match (p, &self.behind) {
                         (Paint::Glass, Some(b)) => {
-                            pass.set_pipeline(&self.glass);
+                            pass.set_pipeline(&self.glass().over);
                             pass.set_bind_group(1, &b.sharp.1, &[]);
                             pass.set_bind_group(2, &b.soft.1, &[]);
                         }
@@ -570,7 +633,7 @@ impl Renderer {
                         mip_level_count: 1,
                         sample_count: 1,
                         dimension: wgpu::TextureDimension::D2,
-                        format: self.format,
+                        format: self.recipe.format,
                         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
                         view_formats: &[],
                     });
@@ -609,7 +672,7 @@ impl Renderer {
             pass.draw(0..4, r.start..r.end.min(shows.len() as u32));
         }
         drop(pass);
-        for (from, to, how) in [(&b.sharp, &b.half_way, &self.across), (&b.half_way, &b.soft, &self.down)] {
+        for (from, to, how) in [(&b.sharp, &b.half_way, &self.glass().across), (&b.half_way, &b.soft, &self.glass().down)] {
             let mut pass = begin(enc, &to.0);
             pass.set_pipeline(how);
             pass.set_bind_group(0, &self.view_bind, &[]);

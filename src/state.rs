@@ -527,6 +527,10 @@ pub struct State {
     /// What is open, and what is being opened or closed.
     pub live: Play,
     pub people: People,
+    /// Nobody is playing, until someone is chosen.
+    pub signed_out: bool,
+    /// The number, from 1 to 8, of the controller that did something last.
+    pub pad_used: Option<u8>,
     /// The screens of this PC: the name Windows has for each, and one for people.
     pub monitors: Vec<(String, String)>,
     /// The user's own languages, themes and folders of sounds.
@@ -596,6 +600,8 @@ impl State {
             gamer: Default::default(),
             live: Play::default(),
             people: People::default(),
+            signed_out: false,
+            pad_used: None,
             monitors: vec![],
             languages: vec![],
             looks: vec![],
@@ -767,6 +773,12 @@ impl State {
     }
 
     pub fn set_pads(&mut self, pads: Pads, now: f64) {
+        // One that is gone is not the one in use.
+        if let Some(i) = self.pad_used.map(|n| n as usize - 1).filter(|&i| i < pads.len() && pads[i].is_none())
+            && self.pads.is_some_and(|old| old[i].is_some())
+        {
+            self.pad_used = None;
+        }
         // Controllers that were there from the start need no announcement.
         if let Some(old) = self.pads.replace(pads) {
             for (i, (a, b)) in old.into_iter().zip(pads).enumerate() {

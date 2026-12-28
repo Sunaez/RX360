@@ -798,7 +798,7 @@ fn people(l: &mut Layer, s: &State, v: &List, pics: Pictures, g: &Group) {
         let current = p.id == s.people.current;
         gamer(l, s, g, art, if current { pics("gamer") } else { p.picture.as_ref().map(|p| file(p)) });
         l.raw(g, &s.person_name(i), 18.0, 600, WHITE, x + 8.0, y + h - 60.0, Align::Centre, w - 16.0, 1);
-        if current {
+        if current && !s.signed_out {
             l.text(g, "Playing now", 14.0, 400, grey(1.0, 0.85), x + 8.0, y + h - 33.0, Align::Centre, w - 16.0, 1);
         }
     }

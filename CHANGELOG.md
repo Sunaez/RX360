@@ -4,6 +4,10 @@ What is under a version here is what its release says on GitHub.
 
 ## Unreleased
 
+- X in the Guide signs out of your profile, after asking. Signed out, the Guide has Sign In and Create Profile, and
+  X signs in. Y in the Guide goes to Home.
+- The Guide shows the number, from 1 to 8, of the controller you are using.
+
 - With more than one profile, RX360 now asks who is playing when it is started or opened again, instead of
   opening as whoever used it last. To turn this off, use Settings > Profile > Ask who is playing.
 

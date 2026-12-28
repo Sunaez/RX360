@@ -162,6 +162,11 @@ they will be gone if those servers ever stop. The one you choose is kept on your
 playing each time it is started or opened again, which can be turned off under Settings > Profile. Profiles have no passwords. Removing one moves
 its files to `%APPDATA%\RX360\profiles\removed`.
 
+In the Guide, **X** signs out, after asking. Signed out, the Guide offers to sign in or to make a new profile, and
+**X** signs in. Games that are open stay open. **Y** goes to Home. At the top of the Guide is the number of the
+controller you are using: Xbox controllers have the number Windows gives them, and others get the next free one,
+up to 8.
+
 Steam is asked with your Steam number and the app numbers of your games. Microsoft
 only sees which pictures are fetched.
 

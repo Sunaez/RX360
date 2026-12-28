@@ -774,8 +774,9 @@ pub fn build(s: &State, pics: Pictures, now: f64) -> Layers {
                 base.fill(g, [x - 14.0, 146.0, w + 28.0, 4.0], YELLOW);
             }
         }
-        base.raw(g, &s.gamertag(), 19.0, 400, grey(1.0, 0.94), 784.0, 48.0, Align::Right, 360.0, 1);
-        gamer(base, s, g, [1153.0, 46.0, 31.0, 31.0], pics("gamer"));
+        let name = if s.signed_out { tr("Signed out").into_owned() } else { s.gamertag() };
+        base.raw(g, &name, 19.0, 400, grey(1.0, 0.94), 784.0, 48.0, Align::Right, 360.0, 1);
+        gamer(base, s, g, [1153.0, 46.0, 31.0, 31.0], pics("gamer").filter(|_| !s.signed_out));
         let time = [if s.settings.show_clock { s.clock.as_str() } else { "" }, s.date.as_str()];
         base.raw(g, time.join("   ").trim(), 19.0, 400, grey(1.0, 0.8), 224.0, 48.0, Align::Left, 540.0, 1);
 
@@ -1091,8 +1092,8 @@ fn power_top(rows: usize) -> f64 {
     POWER[1] + POWER[3] - rows as f64 * POWER_ROW
 }
 
-/// The power menu, with nothing of the Guide around it.
-fn power(l: &mut Layer, s: &State, gd: &Guide, now: f64) {
+/// The power menu or a question, with nothing of the Guide around it.
+fn window(l: &mut Layer, s: &State, gd: &Guide, now: f64) {
     let (t, gone) = (now - gd.opened, gd.closing.map_or(0.0, |c| now - c));
     let full = Group { x: 0.0, y: 0.0, s: 1.0, a: Ease::CubicOut.at(t / 0.110) * (1.0 - Ease::SineIn.at(gone / 0.165)), clip: HUGE };
     // What is behind it stays in view, as it did there.
@@ -1110,11 +1111,13 @@ fn power(l: &mut Layer, s: &State, gd: &Guide, now: f64) {
         l.grad(g, [x, y, w, POWER_HEAD], hex(0xA3ABBD), hex(0x5F687E), [0.0, 1.0]);
         l.fill(g, [x, y, w, 1.0], grey(1.0, 0.5));
     }
-    // The green ball with a question mark.
-    l.round(g, [x + 13.0, y + 11.0, 28.0, 28.0], hex(0x4F8A12), 14.0);
-    l.round(g, [x + 14.5, y + 12.0, 25.0, 24.0], hex(0x7DBB2A), 12.0);
+    // The green ball with a question mark, or a yellow one that warns.
+    let warns = gd.inner == Some(Inner::SignOut);
+    let (rim, ball) = if warns { (hex(0xB57F00), hex(0xF2B705)) } else { (hex(0x4F8A12), hex(0x7DBB2A)) };
+    l.round(g, [x + 13.0, y + 11.0, 28.0, 28.0], rim, 14.0);
+    l.round(g, [x + 14.5, y + 12.0, 25.0, 24.0], ball, 12.0);
     l.round(g, [x + 18.0, y + 13.0, 18.0, 11.0], [1.0, 1.0, 1.0, 0.28], 5.5);
-    l.raw(g, "?", 20.0, 600, WHITE, x + 13.0, y + 11.0, Align::Centre, 28.0, 1);
+    l.raw(g, if warns { "!" } else { "?" }, 20.0, 600, WHITE, x + 13.0, y + 11.0, Align::Centre, 28.0, 1);
     l.text(g, s.guide_heading(), 23.0, 400, WHITE, x + 52.0, y + 9.0, Align::Left, w - 70.0, 1);
     let all = s.guide_rows();
     l.text(g, s.power_note(), 21.0, 400, soft, x + 26.0, y + POWER_HEAD + 22.0, Align::Left, w - 52.0, 5);
@@ -1131,13 +1134,13 @@ fn power(l: &mut Layer, s: &State, gd: &Guide, now: f64) {
     }
     let foot = &g.moved(0.0, y + h + 10.0 - 675.0);
     let next = button(l, foot, x + 4.0, "A", A, "Select");
-    button(l, foot, next, "B", B, if matches!(gd.inner, Some(Inner::Sure(_))) { "Back" } else { "Close" });
+    button(l, foot, next, "B", B, if matches!(gd.inner, Some(Inner::Sure(_) | Inner::SignOut)) { "Back" } else { "Close" });
 }
 
 fn guide(l: &mut Layer, s: &State, picture: Option<String>, now: f64) {
     let Some(gd) = &s.guide else { return };
-    if gd.is_power() {
-        return power(l, s, gd, now);
+    if gd.is_window() {
+        return window(l, s, gd, now);
     }
     let t = now - gd.opened;
     let gone = gd.closing.map_or(0.0, |c| now - c);
@@ -1150,15 +1153,24 @@ fn guide(l: &mut Layer, s: &State, picture: Option<String>, now: f64) {
     l.text(g, "Guide", 23.0, 300, light, 305.0, 163.0, Align::Left, 110.0, 1);
     let x = 305.0 + (tr("Guide").chars().map(wide).sum::<f64>() * 23.0 + 9.0) * l.style.larger;
     l.text(g, s.guide_heading(), 23.0, 600, light, x, 163.0, Align::Left, 600.0 - x, 1);
-    gamer(l, s, g, [616.0, 146.0, 48.0, 48.0], picture);
-    l.raw(g, &s.clock, 21.0, 600, light, 790.0, 164.0, Align::Left, 180.0, 1);
+    gamer(l, s, g, [616.0, 146.0, 48.0, 48.0], picture.filter(|_| !s.signed_out));
+    l.raw(g, &s.clock, 21.0, 600, light, 790.0, 164.0, Align::Left, 115.0, 1);
 
-    if let Some(Battery::Level(n)) = s.pads.iter().flatten().flatten().next() {
+    // Which controller this is: the one used last, or the first there is.
+    let number = s.pad_used.or_else(|| s.pads.and_then(|p| p.iter().position(Option::is_some)).map(|i| i as u8 + 1));
+    if let Some(n) = number {
+        let r = [912.0, 164.0, 28.0, 28.0];
+        l.ring(g, r, rgb([0x6C, 0xC4, 0x17], 0), 14.0, 3.0);
+        l.raw(g, &n.to_string(), 17.0, 600, light, r[0], 167.0, Align::Centre, r[2], 1);
+    }
+
+    let battery = number.and_then(|n| s.pads?.get(n as usize - 1).copied().flatten());
+    if let Some(Battery::Level(n)) = battery {
         // A small battery with up to three bars.
         l.fill(g, [950.0, 172.0, 28.0, 14.0], light);
         l.fill(g, [978.0, 176.0, 3.0, 6.0], light);
         l.fill(g, [952.0, 174.0, 24.0, 10.0], [0.05, 0.05, 0.05, 1.0]);
-        for i in 0..*n {
+        for i in 0..n {
             l.fill(g, [953.0 + i as f64 * 8.0, 175.0, 6.0, 8.0], light);
         }
     }
@@ -1216,7 +1228,11 @@ fn guide(l: &mut Layer, s: &State, picture: Option<String>, now: f64) {
     let foot = &body.moved(0.0, 537.0 - 675.0);
     let x = button(l, foot, 305.0, "A", A, "Select");
     let back = if gd.inner.is_some() { "Back" } else if gd.over_game && s.in_front().is_some_and(|o| !o.app) { "Back to game" } else { "Close" };
-    button(l, foot, x, "B", B, back);
+    let x = button(l, foot, x, "B", B, back);
+    if gd.inner.is_none() {
+        let x = button(l, foot, x, "X", X, if s.signed_out { "Sign In" } else { "Sign Out" });
+        button(l, foot, x, "Y", Y, "Home");
+    }
 }
 
 fn toast(over: &mut Layer, s: &State, now: f64) {
@@ -1236,7 +1252,7 @@ fn toast(over: &mut Layer, s: &State, now: f64) {
 /// What is under a point given in design coordinates.
 pub fn hit(s: &State, x: f64, y: f64, now: f64) -> Option<Hit> {
     if let Some(g) = &s.guide {
-        if g.is_power() {
+        if g.is_window() {
             let n = s.guide_rows().len();
             let i = (y - power_top(n)) / POWER_ROW;
             return (x >= POWER[0] && x < POWER[0] + POWER[2] && i >= 0.0 && i < n as f64).then_some(Hit::GuideRow(i as usize));
@@ -1534,6 +1550,22 @@ mod tests {
             }
             s.pad_off(false, t + 3.0);
             draw(&s, t + 4.0);
+        }
+        // Signing out from there, and what the Guide offers afterwards.
+        {
+            let mut s = state(10);
+            s.people.list.push(crate::people::Person { id: "2".into(), ..Default::default() });
+            s.guide_press(false, t);
+            s.input(Action::Details, t + 1.0);
+            draw(&s, t + 2.0);
+            s.input(Action::Up, t + 2.0);
+            s.input(Action::Activate, t + 2.0);
+            for p in 0..PAGES {
+                s.guide_page(p, t + 3.0);
+                draw(&s, t + 4.0);
+            }
+            s.guide = None;
+            draw(&s, t + 5.0);
         }
         // Lists with their menus, details of games and apps, profiles, friends and questions.
         for which in [Which::Games, Which::Apps, Which::Pins] {

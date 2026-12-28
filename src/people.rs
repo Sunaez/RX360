@@ -171,6 +171,19 @@ impl State {
         self.push_screen(Screen::People(List { sel, scroll: Tween::fixed(0.0), opened: now }), now);
     }
 
+    /// Nobody is playing until someone is chosen. What is open stays open.
+    pub(crate) fn sign_out(&mut self, now: f64) {
+        self.signed_out = true;
+        self.leave_screens(now);
+        self.say("Signed out", now);
+    }
+
+    pub(crate) fn create_person(&mut self, now: f64) {
+        if self.people.list.len() < MOST {
+            self.open_entry(EntryFor::Person, String::new(), now);
+        }
+    }
+
     pub fn person_name(&self, i: usize) -> String {
         let p = &self.people.list[i];
         match p {
@@ -201,6 +214,9 @@ impl State {
             (Action::Activate, Some(p)) => {
                 self.play(Sound::Select);
                 if p.id == self.people.current {
+                    if std::mem::take(&mut self.signed_out) {
+                        self.say(t!("Hello, {}", self.gamertag()), now);
+                    }
                     self.leave_screens(now);
                 } else {
                     self.fx.push(Effect::Switch(p.id));
@@ -233,6 +249,7 @@ impl State {
     pub fn become_person(&mut self, id: String, settings: Settings, book: Book, now: f64) {
         self.leave_screens(now);
         self.leaving = None;
+        self.signed_out = false;
         (self.settings, self.book, self.people.current) = (settings, book, id);
         self.kept.clear();
         self.shows.clear();

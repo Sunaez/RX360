@@ -1310,7 +1310,8 @@ impl ApplicationHandler<Msg> for App {
     fn user_event(&mut self, el: &ActiveEventLoop, m: Msg) {
         match m {
             Msg::Hotkey => self.act(Action::Guide, el),
-            Msg::Pad(input::Event::Action(a)) => {
+            Msg::Pad(input::Event::Action(a, pad)) => {
+                self.state.pad_used = Some(pad);
                 self.show_pointer(false);
                 self.act(a, el);
             }

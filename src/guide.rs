@@ -103,6 +103,8 @@ pub enum Inner {
     Power,
     /// The same, asking whether to really do this, which closes everything that is open.
     Sure(Power),
+    /// Asking whether to really sign out of the profile.
+    SignOut,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -116,6 +118,10 @@ pub enum Cmd {
     Friends,
     Friend(usize),
     Nothing,
+    /// Choose who is playing.
+    SignIn,
+    CreateProfile,
+    SignOut,
     /// The settings section of the dashboard.
     Settings,
     SoundSet,
@@ -167,6 +173,11 @@ impl Guide {
         matches!(self.inner, Some(Inner::Power | Inner::Sure(_)))
     }
 
+    /// A window of its own is there in place of the Guide: the power menu, or a question.
+    pub fn is_window(&self) -> bool {
+        self.is_power() || self.inner == Some(Inner::SignOut)
+    }
+
     pub fn row(&self) -> usize {
         if self.inner.is_some() { self.at } else { self.sel[self.page] }
     }
@@ -190,6 +201,7 @@ impl State {
             Some(Inner::Friends) => self.friend_rows(),
             Some(Inner::Power) => self.power_rows(),
             Some(Inner::Sure(p)) => sure_rows(p),
+            Some(Inner::SignOut) => vec![plain("Yes", "swap", Cmd::SignOut), plain("No", "close", Cmd::Back)],
             None => self.rows_of(g.page, g.over_game),
         })
     }
@@ -200,6 +212,7 @@ impl State {
             Some((Some(Inner::Friends), _)) => "Friends",
             Some((Some(Inner::Power), _)) => "Power",
             Some((Some(Inner::Sure(p)), _)) => p.name(),
+            Some((Some(Inner::SignOut), _)) => "Sign Out",
             Some((None, page)) => self.guide_title(page),
             None => "",
         }
@@ -208,6 +221,9 @@ impl State {
     /// What the power menu says about the row that is selected, or before it does something.
     pub fn power_note(&self) -> &'static str {
         let Some(g) = &self.guide else { return "" };
+        if g.inner == Some(Inner::SignOut) {
+            return "Are you sure you want to sign out? Games that are open stay open.";
+        }
         if let Some(Inner::Sure(_)) = g.inner {
             return "Everything that is open will be closed. Save what you want to keep first.";
         }
@@ -238,6 +254,12 @@ impl State {
             row("Turn Off Launcher", "close", Cmd::Tile(TileAction::Exit)),
         ]);
         v
+    }
+
+    fn sign_in_row(&self) -> Row {
+        let n = self.people.list.len();
+        let label = if n > 1 { t!("Sign In ({} profiles)", n) } else { crate::lang::tr("Sign In").into_owned() };
+        Row { label, value: String::new(), icon: "icon:person".into(), cmd: Cmd::SignIn }
     }
 
     /// Every row of every page, for preparing the letters.
@@ -282,7 +304,9 @@ impl State {
             let n = self.friends.online.len();
             row("Friends", if self.friends.stage == Stage::Ready { t!("{} online", n) } else { String::new() }, "people", Cmd::Friends)
         };
+        let create = || row("Create Profile", String::new(), "plus", Cmd::CreateProfile);
         match page {
+            1 if self.signed_out => vec![self.sign_in_row(), create()],
             0 => {
                 let mut v = vec![games, row("My Apps", self.apps.len().to_string(), "grid", Cmd::Tile(TileAction::MyApps)), pins];
                 v.extend(self.recent.iter().take(3).map(|&r| item(r)));
@@ -300,6 +324,9 @@ impl State {
             ],
             HOME => {
                 let mut v = vec![row("Home", String::new(), "screen", Cmd::Home)];
+                if self.signed_out {
+                    v.extend([self.sign_in_row(), create()]);
+                }
                 let front = self.in_front().filter(|o| over_game && o.app);
                 match (self.open_game(), front) {
                     (Some(g), _) => v.extend([row("Return to Game", g.title.clone(), "resume", Cmd::Resume), row("Close Game", g.title.clone(), "close", Cmd::Close(g.clone()))]),
@@ -310,12 +337,16 @@ impl State {
                 if let Some(a) = self.open_app() {
                     v.push(row("Close App", a.title.clone(), "close", Cmd::Close(a.clone())));
                 }
-                v.push(friends());
+                // Signed out, there are no friends or pins, only what was played last.
+                if !self.signed_out {
+                    v.push(friends());
+                }
                 // Pinned things first, then whatever was open lately.
-                let pinned = self.book.pins.iter().filter_map(|t| self.find(t));
+                let pinned = self.book.pins.iter().filter(|_| !self.signed_out).filter_map(|t| self.find(t));
+                let room = if self.signed_out { 1 } else { ROWS };
                 let mut quick: Vec<Ref> = vec![];
                 for r in pinned.chain(self.recent.iter().copied()) {
-                    if quick.len() < ROWS - v.len() && !quick.contains(&r) {
+                    if quick.len() < room.min(ROWS.saturating_sub(v.len())) && !quick.contains(&r) {
                         quick.push(r);
                     }
                 }
@@ -413,6 +444,7 @@ impl State {
                 self.guide.as_mut().unwrap().at = at;
             }
             Some(Inner::Power) => return self.close_guide(true, now),
+            Some(Inner::SignOut) => (g.inner, g.top) = (None, 0),
             _ => (g.inner, g.top) = (None, 0),
         }
         self.play(Sound::Back);
@@ -515,11 +547,11 @@ impl State {
         let Some(g) = self.guide.as_ref().filter(|g| g.closing.is_none()) else { return };
         // A rescan can shorten a page while it is open.
         let (page, control, inner) = (g.page, g.control, g.inner.is_some());
-        let power = g.is_power();
+        let window = g.is_window();
         let sel = g.row().min(self.guide_rows().len().saturating_sub(1));
         match a {
-            // There are no sections to go to from the power menu.
-            _ if power && !matches!(a, Action::Up | Action::Down | Action::Activate | Action::Back | Action::Options) => {}
+            // There are no sections to go to from a window.
+            _ if window && !matches!(a, Action::Up | Action::Down | Action::Activate | Action::Back | Action::Options) => {}
             Action::Left | Action::Right | Action::Up | Action::Down | Action::Activate if page == MUSIC && !inner => self.player_input(a, control, now),
             Action::Up => self.guide_row(sel.saturating_sub(1), now),
             Action::Down => self.guide_row(sel + 1, now),
@@ -535,6 +567,10 @@ impl State {
             Action::JumpBack => self.guide_page(0, now),
             Action::JumpNext => self.guide_page(PAGES - 1, now),
             Action::Options => self.close_guide(true, now),
+            // X signs out or in, and Y goes home.
+            Action::Details if !inner && self.signed_out => self.guide_run(Cmd::SignIn, now),
+            Action::Details if !inner => self.guide_run(Cmd::SignOut, now),
+            Action::Search if !inner => self.guide_run(Cmd::Home, now),
             Action::Search | Action::Details | Action::Guide | Action::Power | Action::Caps | Action::Symbols => {}
         }
     }
@@ -571,6 +607,23 @@ impl State {
             Cmd::SoundSet => self.change_item(Item::SoundSet, true, now),
             Cmd::Power => self.show_power(now),
             Cmd::Back => self.guide_back(now),
+            // Asked first, with No selected.
+            Cmd::SignOut if self.guide.as_ref().is_some_and(|g| g.inner != Some(Inner::SignOut)) => self.guide_inner(Inner::SignOut, 1, now),
+            Cmd::SignOut => {
+                self.sign_out(now);
+                if let Some(g) = &mut self.guide {
+                    (g.page, g.inner, g.top, g.sel) = (HOME, None, 0, [0; PAGES]);
+                }
+            }
+            Cmd::SignIn | Cmd::CreateProfile => {
+                self.close_guide(false, now);
+                self.fx.push(Effect::ShowLauncher);
+                self.leave_screens(now);
+                self.open_people(now);
+                if cmd == Cmd::CreateProfile {
+                    self.create_person(now);
+                }
+            }
             Cmd::PadOff => self.fx.push(Effect::PadOff),
             // Nothing is lost by sleeping. For the others, Cancel is the one that is selected.
             Cmd::Turn(p) if p != Power::Sleep => self.guide_inner(Inner::Sure(p), 1, now),
@@ -870,6 +923,28 @@ mod tests {
     }
 
     #[test]
+    fn x_signs_out_after_asking_and_then_signs_in() {
+        let mut s = open(true);
+        s.input(Action::Details, 6.0);
+        assert_eq!(s.guide_heading(), "Sign Out");
+        assert_eq!(s.guide_rows()[s.guide.as_ref().unwrap().row()].label, "No");
+        s.input(Action::Activate, 6.1);
+        assert!(!s.signed_out && s.guide.as_ref().unwrap().inner.is_none(), "No goes back");
+        s.input(Action::Details, 6.2);
+        select(&mut s, "Yes", 6.3);
+        assert!(s.signed_out && s.guide.as_ref().unwrap().closing.is_none());
+        let rows: Vec<String> = s.guide_rows().into_iter().map(|r| r.label).collect();
+        assert!(["Sign In", "Create Profile"].iter().all(|l| rows.iter().any(|r| r == l)) && !rows.iter().any(|r| r == "Friends"), "{rows:?}");
+        s.input(Action::Details, 6.4);
+        assert!(s.take_effects().contains(&Effect::ShowLauncher));
+        assert!(matches!(s.screens.last(), Some(crate::shelf::Screen::People(_))));
+        // Choosing whoever was here before signs in again.
+        s.tick(7.0);
+        s.input(Action::Activate, 7.0);
+        assert!(!s.signed_out && s.screens.is_empty());
+    }
+
+    #[test]
     fn rests_when_nothing_moves() {
         let mut s = open(true);
         assert_eq!(s.wake(5.1), Wake::Now);
@@ -879,8 +954,9 @@ mod tests {
 
     #[test]
     fn every_page_fits_and_has_real_icons() {
-        for over in [false, true] {
+        for (over, signed_out) in [(false, false), (true, false), (false, true), (true, true)] {
             let mut s = open(over);
+            s.signed_out = signed_out;
             s.set_games(
                 (0..9)
                     .map(|i| crate::library::Game { title: format!("G{i}"), target: format!("x{i}"), last_played: i, ..Default::default() })

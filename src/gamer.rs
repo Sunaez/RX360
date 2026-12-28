@@ -218,6 +218,7 @@ impl State {
                 None => self.say("That one could not be fetched", now),
             },
             Cell::Steam(_) => {
+                self.wants_steam();
                 self.fx.push(Effect::SteamPicture);
                 self.pop_screen(now);
             }

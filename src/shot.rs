@@ -270,7 +270,7 @@ pub fn run(args: &[String]) -> Res<()> {
             "others" => {
                 for (i, n) in ["Mara", "Tobi"].iter().enumerate() {
                     let picture = arg(6).map(|d| format!("{d}/cover{i}.png").into());
-                    s.people.list.push(crate::people::Person { id: (i + 1).to_string(), name: n.to_string(), picture });
+                    s.people.list.push(crate::people::Person { id: (i + 1).to_string(), name: n.to_string(), picture, ..Default::default() });
                 }
                 continue;
             }
@@ -341,6 +341,12 @@ pub fn run(args: &[String]) -> Res<()> {
             }
             "battery" => {
                 s.pads = Some([Some(crate::pad::Battery::Level(2)), None, None, None]);
+                continue;
+            }
+            // The very first start, with a Steam account on the PC.
+            "welcome" => {
+                s.profile = Some(crate::state::Profile { name: "SteamName".into(), picture: None });
+                s.open_welcome(t);
                 continue;
             }
             "guide" | "over" => {

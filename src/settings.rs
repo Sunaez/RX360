@@ -49,7 +49,7 @@ pub enum Item {
     ThemeFolder,
     Reset,
     People,
-    AskWho,
+    AutoSignIn,
     Gamertag,
     GamerPicture,
     UseSteam,
@@ -120,7 +120,7 @@ impl Page {
                 Theme, Background, Pattern, Accent, Style, Corners, Opacity, Gap, Selected, Names, Brands, GuideColours, Picture, Dim, OwnBackground, OwnAccent, SaveTheme,
                 ThemeFolder, Reset,
             ],
-            Page::Profile => &[GamerPicture, Gamertag, UseSteam, SteamProfile, Friends, People, AskWho],
+            Page::Profile => &[GamerPicture, Gamertag, UseSteam, SteamProfile, Friends, People, AutoSignIn],
             Page::Sound => &[SoundSet, Volume, Sounds, Listen, OwnSounds],
             Page::Display => &[Fullscreen, Screen, Clock, Date, Buttons, StartIn, Meter],
             Page::Access => &[Language, TextSize, Contrast, Motion, AddLanguage],
@@ -234,7 +234,7 @@ impl State {
             Item::GuideColours => ("person", "Colours of the Guide", tr(s.guide_colours.name()), ""),
             Item::ThemeFolder => ("folder", "Open the themes folder", none(), ""),
             Item::People => ("people", "Switch profile", self.people.list.len().to_string(), "Everyone can have pins, a history, a theme and a picture of their own. Games and apps are shared."),
-            Item::AskWho => ("person", "Ask who is playing", on(self.people.ask), "Shows the profiles each time the dashboard is opened, if there is more than one."),
+            Item::AutoSignIn => ("person", "Auto Sign-In", on(self.people.auto.as_ref() == Some(&self.people.current)), "Signs you in without asking when RX360 starts. Only one profile on this PC can have it."),
             Item::Picture => ("folder", "Choose my picture", none(), ""),
             Item::Dim => ("brush", "Darken pictures", format!("{}%", s.background_dim), ""),
             Item::Accent => ("grid", "Tile colour", tr(self.accent_index().map_or("Custom", |i| ACCENTS[i].0)), ""),
@@ -319,7 +319,7 @@ impl State {
         use Item::*;
         let steps = matches!(
             i,
-            Theme | Background | Pattern | Dim | Accent | Style | Opacity | Corners | Gap | Selected | Names | Brands | GuideColours | AskWho | Sounds | SoundSet | Volume
+            Theme | Background | Pattern | Dim | Accent | Style | Opacity | Corners | Gap | Selected | Names | Brands | GuideColours | AutoSignIn | Sounds | SoundSet | Volume
                 | Fullscreen | Screen | Clock | Date | Buttons | StartIn | Meter | Language | TextSize | Contrast | Motion | LaunchScreen | Hide | ComeBack | Sites | Artwork
                 | Startup | Boot | AutoUpdate
         );
@@ -386,8 +386,9 @@ impl State {
                 // The one that says most about a set.
                 return self.play(Sound::Select);
             }
-            Item::AskWho => {
-                self.people.ask = !self.people.ask;
+            Item::AutoSignIn => {
+                let me = Some(self.people.current.clone());
+                self.people.auto = if self.people.auto == me { None } else { me };
                 self.fx.push(Effect::SavePeople);
             }
             _ => {}
@@ -485,6 +486,7 @@ impl State {
                 self.open_entry(EntryFor::Gamertag, g, now);
             }
             Item::UseSteam => {
+                self.wants_steam();
                 self.settings.gamertag.clear();
                 self.fx.extend([Effect::SaveSettings, Effect::SteamPicture]);
                 self.say(if self.profile.is_some() { "Using your Steam name and picture" } else { "No Steam account was found on this PC" }, now);

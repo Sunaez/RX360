@@ -22,6 +22,8 @@ pub struct Person {
     /// The name of their folder. Empty for the first one.
     pub id: String,
     pub name: String,
+    /// Has no Steam picture standing in for one of their own.
+    pub plain: bool,
     #[serde(skip)]
     pub picture: Option<PathBuf>,
 }
@@ -31,17 +33,33 @@ pub struct Person {
 #[serde(default)]
 pub struct People {
     pub current: String,
-    /// Ask who it is when the dashboard starts, so it does not open as whoever had it last. Up to 0.8.1
-    /// this was `ask` and off unless chosen, so what was saved then is not read.
-    #[serde(rename = "ask_at_start")]
-    pub ask: bool,
+    /// Auto Sign-In: who is signed in when the dashboard starts, without being asked. Only one can be,
+    /// as on the console. With nobody, and more than one to choose from, it asks.
+    pub auto: Option<String>,
     pub list: Vec<Person>,
 }
 
 impl Default for People {
     fn default() -> Self {
-        Self { current: String::new(), ask: true, list: vec![Person::default()] }
+        Self { current: String::new(), auto: None, list: vec![Person::default()] }
     }
+}
+
+impl People {
+    /// Whether to ask who it is, so that it does not open as whoever had it last.
+    pub fn should_ask(&self) -> bool {
+        self.auto.is_none() && self.list.len() > 1
+    }
+}
+
+/// What can be chosen at the very first start.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Welcome {
+    /// The name and picture of the Steam account on this PC.
+    Steam,
+    /// The name Windows has, and no picture.
+    Default,
+    Create,
 }
 
 /// Side by side, and rows of them on screen.
@@ -75,6 +93,10 @@ pub fn load(dir: &Path, problems: &mut Vec<Problem>) -> People {
     p.list.truncate(MOST);
     if !p.list.iter().any(|x| x.id == p.current) {
         p.current.clear();
+    }
+    p.auto = p.auto.filter(|a| p.list.iter().any(|x| x.id == *a));
+    if let Some(a) = &p.auto {
+        p.current = a.clone();
     }
     p
 }
@@ -143,7 +165,7 @@ pub fn add(dir: &Path, people: &mut People, name: &str, now: &Settings) -> Resul
         ..Default::default()
     };
     crate::library::save(&home(dir, &id).join("settings.json"), &s)?;
-    people.list.push(Person { id: id.clone(), name: name.into(), picture: None });
+    people.list.push(Person { id: id.clone(), name: name.into(), ..Default::default() });
     Ok(id)
 }
 
@@ -159,6 +181,9 @@ pub fn remove(dir: &Path, people: &mut People, id: &str) -> Result<(), String> {
     let to = (0..).map(|n| away.join(if n == 0 { name.clone() } else { format!("{name} {n}") })).find(|p| !p.exists()).unwrap();
     fs::rename(home(dir, id), to).map_err(|e| e.to_string())?;
     people.list.retain(|p| p.id != id);
+    if people.auto.as_deref() == Some(id) {
+        people.auto = None;
+    }
     if people.current == id {
         people.current.clear();
     }
@@ -166,7 +191,48 @@ pub fn remove(dir: &Path, people: &mut People, id: &str) -> Result<(), String> {
 }
 
 impl State {
+    /// The very first start: choose who is signing in.
+    pub fn open_welcome(&mut self, now: f64) {
+        self.open_people(now);
+        self.welcome = true;
+    }
+
+    pub fn welcome_choices(&self) -> Vec<Welcome> {
+        let steam = self.profile.is_some().then_some(Welcome::Steam);
+        steam.into_iter().chain([Welcome::Default, Welcome::Create]).collect()
+    }
+
+    /// How many cards the screen with the profiles has.
+    pub(crate) fn people_cards(&self) -> usize {
+        if self.welcome { self.welcome_choices().len() } else { (self.people.list.len() + 1).min(MOST) }
+    }
+
+    /// Start with this name, or with Steam's if it is empty.
+    pub(crate) fn welcome_as(&mut self, name: String, now: f64) {
+        self.welcome = false;
+        let plain = !name.is_empty();
+        self.settings.gamertag = name;
+        let id = self.people.current.clone();
+        if let Some(p) = self.people.list.iter_mut().find(|p| p.id == id) {
+            p.plain = plain;
+        }
+        self.note_name();
+        self.pop_screen(now);
+        self.fx.extend([Effect::SaveSettings, Effect::SavePeople, Effect::SteamPicture]);
+        self.say(t!("Hello, {}", self.gamertag()), now);
+    }
+
+    /// Their Steam picture is wanted after all.
+    pub(crate) fn wants_steam(&mut self) {
+        let id = self.people.current.clone();
+        if let Some(p) = self.people.list.iter_mut().find(|p| p.id == id && p.plain) {
+            p.plain = false;
+            self.fx.push(Effect::SavePeople);
+        }
+    }
+
     pub(crate) fn open_people(&mut self, now: f64) {
+        self.welcome = false;
         let sel = self.people.list.iter().position(|p| p.id == self.people.current).unwrap_or(0);
         self.push_screen(Screen::People(List { sel, scroll: Tween::fixed(0.0), opened: now }), now);
     }
@@ -206,6 +272,15 @@ impl State {
     }
 
     pub(crate) fn people_input(&mut self, a: Action, sel: usize, now: f64) {
+        if self.welcome {
+            let Some(&choice) = self.welcome_choices().get(sel).filter(|_| a == Action::Activate) else { return };
+            self.play(Sound::Select);
+            return match choice {
+                Welcome::Steam => self.welcome_as(String::new(), now),
+                Welcome::Default => self.welcome_as(crate::platform::user_name(), now),
+                Welcome::Create => self.open_entry(EntryFor::Person, String::new(), now),
+            };
+        }
         match (a, self.people.list.get(sel).cloned()) {
             (Action::Activate, None) => {
                 self.play(Sound::Select);
@@ -304,18 +379,48 @@ mod tests {
     }
 
     #[test]
-    fn who_is_playing_is_asked_unless_that_was_turned_off() {
-        let read = |t: &str| serde_json::from_str::<People>(t).unwrap().ask;
-        assert!(read("{}") && read(r#"{"ask":false}"#), "the old setting was never a choice to begin with");
-        let off = People { ask: false, ..Default::default() };
-        assert!(!read(&serde_json::to_string(&off).unwrap()));
+    fn auto_sign_in_goes_before_whoever_was_last_and_nobody_is_asked() {
+        let dir = std::env::temp_dir().join(format!("rx360-people-auto-{}", std::process::id()));
+        fs::create_dir_all(dir.join("profiles/2")).unwrap();
+        let mut p = People::default();
+        p.list.push(Person { id: "2".into(), ..Default::default() });
+        assert!(p.should_ask());
+        (p.auto, p.current) = (Some(String::new()), "2".into());
+        crate::library::save(&dir.join("profiles.json"), &p).unwrap();
+        let p = load(&dir, &mut vec![]);
+        assert!(p.current.is_empty() && !p.should_ask());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_first_start_offers_steam_a_default_and_a_new_profile() {
+        let mut s = state();
+        assert_eq!(s.welcome_choices(), [Welcome::Default, Welcome::Create], "no Steam on this PC");
+        s.profile = Some(crate::state::Profile { name: "Ann".into(), picture: None });
+        s.open_welcome(1.0);
+        s.input(Action::Activate, 2.0);
+        assert!(s.screens.is_empty() && !s.people.list[0].plain && s.gamertag() == "Ann");
+        assert!(s.take_effects().contains(&Effect::SavePeople), "so it is not asked again");
+
+        s.open_welcome(3.0);
+        s.input(Action::Right, 3.0);
+        s.input(Action::Activate, 3.0);
+        assert!(s.people.list[0].plain && s.gamertag() == crate::platform::user_name());
+
+        s.open_welcome(4.0);
+        s.input(Action::Right, 4.0);
+        s.input(Action::Right, 4.0);
+        s.input(Action::Activate, 4.0);
+        "Bo".chars().for_each(|c| s.type_char(c));
+        s.finish_entry(5.0);
+        assert!(s.people.list.len() == 1 && s.people.list[0].plain && s.gamertag() == "Bo" && s.screens.is_empty());
     }
 
     #[test]
     fn someone_else_starts_with_a_history_of_their_own() {
         let mut s = state();
         s.set_games(games(4));
-        s.people.list.push(Person { id: "2".into(), name: "Ben".into(), picture: None });
+        s.people.list.push(Person { id: "2".into(), name: "Ben".into(), ..Default::default() });
         assert_eq!(s.item(s.recent[0]).title, "G003");
         s.open_people(1.0);
         s.input(Action::Right, 1.0);

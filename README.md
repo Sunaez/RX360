@@ -158,8 +158,10 @@ and Steam's own servers when you look at a folder. They belong to Microsoft and 
 they will be gone if those servers ever stop. The one you choose is kept on your PC.
 
 **Several people** can each have a profile, with pins, a history, a theme, a name and a picture of their own: Settings
-> Profile > Switch profile. When there is more than one, RX360 asks who is
-playing each time it is started or opened again, which can be turned off under Settings > Profile. Profiles have no passwords. Removing one moves
+> Profile > Switch profile. The first time RX360 starts, it asks who is
+signing in: your Steam profile, a default one with your Windows name, or a new one. When there is more than one
+profile, it asks who is playing each time it is started or opened again. **Auto Sign-In**, in the Guide under
+Settings > Profile, signs one profile in without asking. Profiles have no passwords. Removing one moves
 its files to `%APPDATA%\RX360\profiles\removed`.
 
 In the Guide, **X** signs out, after asking. Signed out, the Guide offers to sign in or to make a new profile, and

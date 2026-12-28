@@ -1551,6 +1551,13 @@ mod tests {
             s.pad_off(false, t + 3.0);
             draw(&s, t + 4.0);
         }
+        // The very first start.
+        {
+            let mut s = state(10);
+            s.profile = Some(crate::state::Profile { name: "Ann".into(), picture: None });
+            s.open_welcome(t);
+            draw(&s, t + 1.0);
+        }
         // Signing out from there, and what the Guide offers afterwards.
         {
             let mut s = state(10);

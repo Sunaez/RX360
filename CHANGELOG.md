@@ -8,8 +8,10 @@ What is under a version here is what its release says on GitHub.
   X signs in. Y in the Guide goes to Home.
 - The Guide shows the number, from 1 to 8, of the controller you are using.
 
+- The first time RX360 starts, it asks who is signing in: your Steam profile, a default one, or a new one.
 - With more than one profile, RX360 now asks who is playing when it is started or opened again, instead of
-  opening as whoever used it last. To turn this off, use Settings > Profile > Ask who is playing.
+  opening as whoever used it last. Settings > Profile > Auto Sign-In signs one profile in without asking. It
+  replaces Ask who is playing.
 
 ## 0.8.1
 

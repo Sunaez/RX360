@@ -538,7 +538,7 @@ impl App {
             }
             w.set_visible(true);
             self.state.entrance.start = now;
-            if self.state.people.ask && self.state.people.list.len() > 1 && self.state.screens.is_empty() {
+            if self.state.people.should_ask() && self.state.screens.is_empty() {
                 self.state.open_people(now);
             }
             // Steam may have started, or someone else signed in, since this program did.
@@ -967,12 +967,12 @@ impl App {
         self.pictures = find_pictures(&self.home);
         // The one who has Steam here is most likely whoever had the launcher first.
         let steam = self.state.profile.as_ref().and_then(|p| p.picture.clone());
-        if let Some(p) = steam.as_ref().filter(|_| self.state.people.current.is_empty() && !self.pictures.contains_key("gamer")) {
+        if let Some(p) = steam.as_ref().filter(|_| self.state.people.current.is_empty() && !self.state.people.list.iter().any(|p| p.id.is_empty() && p.plain) && !self.pictures.contains_key("gamer")) {
             self.pictures.insert("gamer".into(), p.to_string_lossy().into_owned());
         }
         for p in &mut self.state.people.list {
             let own = find_pictures(&people::home(&self.dir, &p.id)).remove("gamer").map(PathBuf::from);
-            p.picture = own.or_else(|| steam.clone().filter(|_| p.id.is_empty()));
+            p.picture = own.or_else(|| steam.clone().filter(|_| p.id.is_empty() && !p.plain));
         }
         if let Some(g) = &mut self.gfx {
             g.renderer.forget_pictures();
@@ -1635,6 +1635,8 @@ fn main() {
     let log = dir.clone();
     std::panic::set_hook(Box::new(move |p| report(&log, &format!("RX360 stopped working.\n\n{p}"))));
     let mut problems = vec![];
+    // Nothing has been saved yet, so this is the very first start.
+    let first = !dir.join("profiles.json").exists() && !dir.join("settings.json").exists();
     let people = people::load(&dir, &mut problems);
     let settings: Settings = people::settings(&dir, &people.current, &mut problems).unwrap_or_else(|| {
         let (clock_24, high_contrast, still) = platform::preferences();
@@ -1740,7 +1742,9 @@ fn main() {
     app.load_pictures();
     app.find_own();
     app.restyle();
-    if app.state.people.ask && app.state.people.list.len() > 1 && !background {
+    if first && !background {
+        app.state.open_welcome(0.0);
+    } else if app.state.people.should_ask() && !background {
         app.state.open_people(0.0);
     }
     times::step("everything else is started");

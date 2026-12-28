@@ -527,6 +527,8 @@ pub struct State {
     /// What is open, and what is being opened or closed.
     pub live: Play,
     pub people: People,
+    /// The screen with the profiles is the one of the very first start.
+    pub welcome: bool,
     /// Nobody is playing, until someone is chosen.
     pub signed_out: bool,
     /// The number, from 1 to 8, of the controller that did something last.
@@ -600,6 +602,7 @@ impl State {
             gamer: Default::default(),
             live: Play::default(),
             people: People::default(),
+            welcome: false,
             signed_out: false,
             pad_used: None,
             monitors: vec![],

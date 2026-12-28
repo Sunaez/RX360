@@ -345,16 +345,13 @@ and `rx360 --bench 540` times frames against a 540 Hz screen.
 
 ### Making a release
 
-[The workflow](.github/workflows/build.yml) tests every change, and tries the installer on Windows. To make a
-release, raise the version in `Cargo.toml`, run `cargo build` so that `Cargo.lock` follows, describe it in
-`CHANGELOG.md`, commit, and push a tag with that version:
+[The workflow](.github/workflows/build.yml) tests every change, and tries the installer on Windows. **Every push to
+`main` that passes is released as a new version**, which installed copies then offer as an update. The number is the
+next one after the newest release, such as 0.8.3 after 0.8.2. To skip ahead, say to 0.9.0, raise the version in
+`Cargo.toml` and run `cargo build` so that `Cargo.lock` follows.
 
-```bash
-git tag v0.7.0
-git push origin v0.7.0
-```
-
-The release then appears by itself, with the installer, the program and their checksums.
+The release notes are the section of `CHANGELOG.md` with that number. Without one, they are the messages of the
+commits since the last release. Put `[skip ci]` in the last commit message to push without releasing.
 
 ## Code
 

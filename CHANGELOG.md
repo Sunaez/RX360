@@ -1,6 +1,7 @@
 # Changes
 
-What is under a version here is what its release says on GitHub.
+What is under a version here is what its release says on GitHub. A version without a section here lists its commits
+there instead.
 
 ## 0.8.2
 

@@ -1,5 +1,7 @@
-# Builds and tests RX360 on every change. When a version tag such as v0.7.0 is pushed, it also puts the
-# program and its installer on the Releases page, with the notes of that version from CHANGELOG.md.
+# Builds and tests RX360 on every change. Every push to main is also released as a new version, which the
+# installed RX360 then offers as an update: the program and its installer go on the Releases page. The number
+# is the next one after the newest release (see installer/version.sh). A version tag such as v0.7.0 does the
+# same for that version. Put [skip ci] in the last commit message to push without building or releasing.
 name: Build
 on:
   push:
@@ -10,6 +12,11 @@ on:
 
 permissions:
   contents: read
+
+# One at a time on main, so that no two pushes are given the same number. Of those waiting, only the newest runs.
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   test:
@@ -23,13 +30,28 @@ jobs:
 
   build:
     runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          # With the tags, to know which number comes next
+          fetch-depth: 0
       - name: Check that the tag is the version in Cargo.toml
         if: startsWith(github.ref, 'refs/tags/v')
         run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml || { echo "::error::Cargo.toml has another version than the tag $GITHUB_REF_NAME"; exit 1; }
+      - name: Version
+        id: version
+        run: |
+          if [ "$GITHUB_REF" = refs/heads/main ] && [ "$GITHUB_EVENT_NAME" = push ]; then
+            version=$(installer/version.sh next)
+            installer/version.sh set "$version"
+          else
+            version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "::notice title=Version::$version"
       - name: Tools
         run: |
           sudo apt-get update -q
@@ -96,7 +118,7 @@ jobs:
           installer/start.ps1 -New dist/rx360.exe -Old old.exe
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && github.event_name == 'push')
     needs: [test, build, windows]
     runs-on: ubuntu-24.04
     permissions:
@@ -104,19 +126,30 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.build.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: RX360
           path: dist
       - name: Release
         run: |
-          # The part of the change log about this version
-          awk -v v="## ${GITHUB_REF_NAME#v}" 'index($0, "## ") == 1 { on = $0 == v || index($0, v " ") == 1; next } on' CHANGELOG.md > notes.md
+          # The part of the change log about this version, or else what was committed since the last one
+          awk -v v="## $VERSION" 'index($0, "## ") == 1 { on = $0 == v || index($0, v " ") == 1; next } on' CHANGELOG.md > notes.md
+          if [ ! -s notes.md ]; then
+            last=$(git tag -l 'v*' --merged HEAD --sort=-v:refname | grep -vx "v$VERSION" | head -n 1)
+            git log --no-merges --format='- %s' ${last:+"$last.."}HEAD > notes.md
+          fi
           [ -s notes.md ] || echo "See CHANGELOG.md." > notes.md
-          # It is there already if it was made on the website
-          gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --verify-tag --title "RX360 ${GITHUB_REF_NAME#v}" --notes-file notes.md
-          gh release upload "$GITHUB_REF_NAME" --clobber dist/RX360.msi dist/rx360.exe dist/SHA256SUMS.txt
+          files="dist/RX360.msi dist/rx360.exe dist/SHA256SUMS.txt"
+          if gh release view "v$VERSION" > /dev/null 2>&1; then
+            # Made on the website, or this run is being repeated
+            gh release upload "v$VERSION" --clobber $files
+          else
+            # The tag is made with it, and it is seen only once all files are there.
+            gh release create "v$VERSION" $files --target "$GITHUB_SHA" --title "RX360 $VERSION" --notes-file notes.md
+          fi

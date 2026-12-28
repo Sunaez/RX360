@@ -141,6 +141,12 @@ impl State {
         self.people.list.iter().find(|p| p.id == self.people.current)?.xbox.as_ref()
     }
 
+    /// Where the games write down the achievements of the one using the dashboard.
+    pub(crate) fn xbox_records(&self) -> Option<PathBuf> {
+        let id = profile::Xuid::parse(&self.xbox_id()?.xuid)?;
+        Some(profile::package(&self.xbox.seen.xenia.as_ref()?.content, id))
+    }
+
     fn set_xbox_id(&mut self, id: Id) {
         let me = self.people.current.clone();
         if let Some(p) = self.people.list.iter_mut().find(|p| p.id == me) {
@@ -811,7 +817,7 @@ pub(crate) mod tests {
         s
     }
     /// One that has all it takes to play.
-    fn ready() -> State {
+    pub(crate) fn ready() -> State {
         let mut s = new();
         s.set_xbox_id(Id { xuid: "E030000000000001".into(), gamertag: "Marlowe".into(), country: 103, language: 1 });
         s.xbox_event(xenia(&[(0xE030_0000_0000_0001, "Marlowe")]), 0.0);

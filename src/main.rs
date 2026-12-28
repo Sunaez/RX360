@@ -903,6 +903,12 @@ impl App {
                         art::all_achievements(art::Sites::default(), &key, platform::steam_user(), apps, &dir.join("art/achievements"), send);
                     });
                 }
+                Effect::XboxAchievements(folder, id) => self.away(move |dir, proxy| {
+                    let _ = proxy.send_event(Msg::Achievements(xbox::gpd::achievements(&folder, id, &dir.join("art/achievements"))));
+                }),
+                Effect::XboxProgress(folder, ids) => self.away(move |_, proxy| {
+                    let _ = proxy.send_event(Msg::Achievements(achievements::Reply::Xbox(xbox::gpd::progress(&folder, &ids))));
+                }),
                 Effect::ShowFile(p) => {
                     let r = platform::show_file(&p);
                     self.check("Could not open the folder", r);

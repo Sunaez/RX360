@@ -584,6 +584,9 @@ impl State {
             v.push(row("Steam Properties", "gear", Do::Open("steam://gameproperties/")));
         }
         if g.source == Source::Xbox {
+            if crate::xbox::library::id_of(&g.target).is_some() {
+                v.push(row("Achievements", "trophy", Do::Achievements));
+            }
             v.push(row("Xbox 360 Settings", "gear", Do::XboxSettings));
         }
         if g.source == Source::Own {
@@ -658,8 +661,8 @@ impl State {
                         self.fx.push(Effect::Open { target: format!("{url}{id}"), args: String::new(), what: What::Link });
                     }
                     Do::Achievements => {
-                        if let Some(app) = target.rsplit('/').next().and_then(|id| id.parse().ok()) {
-                            self.open_achievements(app, g.title, now);
+                        if let Some(of) = crate::achievements::Of::target(&target) {
+                            self.open_achievements(of, g.title, now);
                         }
                     }
                     Do::XboxSettings => self.open_xbox_game(target, now),

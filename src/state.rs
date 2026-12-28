@@ -381,6 +381,10 @@ pub enum Effect {
     Achievements(u32),
     /// Ask Steam how far along these games are.
     AllAchievements(Vec<u32>),
+    /// Read the achievements of an Xbox 360 game, from the folder of the profile.
+    XboxAchievements(PathBuf, u32),
+    /// Read how far along these are.
+    XboxProgress(PathBuf, Vec<u32>),
     /// Ask SteamGridDB; the answers carry the same number.
     Grid(u64, Ask),
     /// Find a large picture to go behind the details of this one.

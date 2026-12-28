@@ -194,7 +194,7 @@ pub fn folder(content: &Path, id: Xuid) -> PathBuf {
 }
 
 /// The profile itself: a folder, or a file from a console.
-fn package(content: &Path, id: Xuid) -> PathBuf {
+pub(super) fn package(content: &Path, id: Xuid) -> PathBuf {
     let n = id.to_string();
     folder(content, id).join(DASHBOARD).join(KIND).join(n)
 }

@@ -792,7 +792,7 @@ fn refused(c: &Client, key: &str, app: &str) -> &'static str {
 
 /// Ask Steam how many achievements of each of these games the user has. What it said last time comes first.
 pub fn all_achievements(sites: Sites, key: &str, user: Option<u64>, apps: Vec<u32>, dir: &Path, send: impl Fn(achievements::Reply) -> bool + Sync) {
-    use achievements::{Progress, Reply as R};
+    use achievements::{Of, Progress, Reply as R};
     let Some(user) = user else {
         send(R::AllGames(Some("Open Steam on this PC and sign in first.")));
         return;
@@ -801,7 +801,7 @@ pub fn all_achievements(sites: Sites, key: &str, user: Option<u64>, apps: Vec<u3
     let mut known: HashMap<u32, Progress> = fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
     for app in &apps {
         if let Some(p) = known.get(app)
-            && !send(R::Progress(*app, *p))
+            && !send(R::Progress(Of::Steam(*app), *p))
         {
             return;
         }
@@ -832,7 +832,7 @@ pub fn all_achievements(sites: Sites, key: &str, user: Option<u64>, apps: Vec<u3
                     match one(&app.to_string()) {
                         Ok(p) => {
                             found.lock().unwrap().push((app, p));
-                            if !send(R::Progress(app, p)) {
+                            if !send(R::Progress(Of::Steam(app), p)) {
                                 return;
                             }
                         }
@@ -856,9 +856,9 @@ pub fn all_achievements(sites: Sites, key: &str, user: Option<u64>, apps: Vec<u3
 /// Ask Steam what a game's achievements are and which the user has, then get their pictures.
 /// `language` is the code of one of ours.
 pub fn achievements(sites: Sites, key: &str, user: Option<u64>, app: u32, language: &str, dir: &Path, send: impl Fn(achievements::Reply) -> bool + Sync) {
-    use achievements::Reply as R;
+    use achievements::{Of, Reply as R};
     let fail = |why| {
-        send(R::Failed(app, why));
+        send(R::Failed(Of::Steam(app), why));
     };
     let Some(user) = user else { return fail("Open Steam on this PC and sign in first.") };
     let c = Client::new(sites, "");
@@ -913,7 +913,7 @@ pub fn achievements(sites: Sites, key: &str, user: Option<u64>, app: u32, langua
     let mut seen = std::collections::HashSet::new();
     let pictures: Vec<String> = list.iter().map(|a| a.picture.clone()).filter(|p| !p.is_empty() && seen.insert(p.clone())).collect();
     let dir = dir.join(&id);
-    if !send(R::List { app, list }) || fs::create_dir_all(&dir).is_err() {
+    if !send(R::List { of: Of::Steam(app), list }) || fs::create_dir_all(&dir).is_err() {
         return;
     }
     // Some are named after the achievement, and the grey one then differs only by its ending.
@@ -929,7 +929,7 @@ pub fn achievements(sites: Sites, key: &str, user: Option<u64>, app: u32, langua
                     let from = format!("{}/steamcommunity/public/images/apps/{app}/{picture}", c.sites.cdn);
                     // They are 64 pixels wide, and smaller for some old games.
                     if let Some(p) = have.or_else(|| c.save_from(&[from], &to, 16).ok())
-                        && !send(R::Icon(app, picture, p))
+                        && !send(R::Icon(Of::Steam(app), picture, p))
                     {
                         return;
                     }
@@ -1337,7 +1337,7 @@ mod tests {
 
     #[test]
     fn achievements_say_how_many_players_have_them() {
-        use crate::achievements::Reply as R;
+        use crate::achievements::{Of, Reply as R};
         let ask = |private: bool, schema: bool| {
             let (sites, log) = server(move |p| {
                 if p.contains("GetGameAchievements") {
@@ -1364,18 +1364,18 @@ mod tests {
             (out.into_inner().unwrap(), log)
         };
         let (r, log) = ask(false, true);
-        let R::List { app: 620, list } = &r[0] else { panic!("{r:?}") };
+        let R::List { of: Of::Steam(620), list } = &r[0] else { panic!("{r:?}") };
         assert_eq!(list.iter().map(|a| (a.unlocked, a.players, a.secret)).collect::<Vec<_>>(), [(Some(9), Some(739), false), (None, Some(13), true), (None, Some(1), false), (None, None, false)]);
         assert!(log[0].contains("language=german") && !log[0].contains("KEY"), "{}", log[0]);
         assert!(["/apps/620/A.jpg", "/apps/620/B_BW.jpg", "/apps/620/D.jpg"].iter().all(|f| log[2..].iter().any(|l| l.ends_with(f))), "{log:?}");
         assert!(r.len() == 4 && log.len() == 5, "a name that leads elsewhere is not fetched");
-        assert!(matches!(ask(true, true).0[..], [R::Failed(620, why)] if why.contains("private")));
-        assert!(matches!(ask(true, false).0[..], [R::Failed(620, why)] if why.contains("key")));
+        assert!(matches!(ask(true, true).0[..], [R::Failed(Of::Steam(620), why)] if why.contains("private")));
+        assert!(matches!(ask(true, false).0[..], [R::Failed(Of::Steam(620), why)] if why.contains("key")));
     }
 
     #[test]
     fn progress_in_all_games_is_asked_for_and_kept() {
-        use crate::achievements::Reply as R;
+        use crate::achievements::{Of, Reply as R};
         let d = dir("progress");
         let run = |refuse: bool| {
             let (sites, _) = server(move |p| {
@@ -1393,7 +1393,7 @@ mod tests {
             });
             let mut why = None;
             let mut v: Vec<_> = out.into_inner().unwrap().into_iter().filter_map(|r| match r {
-                R::Progress(a, p) => Some((a, p)),
+                R::Progress(Of::Steam(a), p) => Some((a, p)),
                 R::AllGames(w) => { why = Some(w); None }
                 r => panic!("{r:?}"),
             }).collect();

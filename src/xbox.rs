@@ -1,5 +1,6 @@
 //! Xbox 360 games, played with the emulator Xenia Canary.
 pub mod config;
+pub mod gpd;
 pub mod library;
 pub mod menu;
 pub mod names;

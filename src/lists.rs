@@ -206,7 +206,7 @@ impl State {
             Some(Screen::Chooser(p, _)) => self.choices(p).len(),
             Some(Screen::Friends(_)) => self.friends.online.len(),
             Some(Screen::Achievements(_)) => self.achievements.list.len(),
-            Some(Screen::AllAchievements(_)) if self.achievements.games_stage == crate::achievements::Stage::NoKey => 0,
+            Some(Screen::AllAchievements(_)) if self.achievements.all_stage() == crate::achievements::Stage::NoKey => 0,
             Some(Screen::AllAchievements(_)) => self.achievement_games().len(),
             Some(Screen::People(_)) => self.people_cards(),
             Some(Screen::Settings(p, _)) => p.items().len(),

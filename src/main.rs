@@ -567,6 +567,7 @@ impl App {
             // Nothing is drawn while minimised, so an earlier close may still be waiting.
             self.state.tick(now);
             self.effects(el);
+            self.state.dark = platform::dark_apps();
             self.state.guide_press(!self.main_focus, now);
         } else {
             self.state.input(a, now);
@@ -1216,6 +1217,7 @@ impl ApplicationHandler<Msg> for App {
             Ok(g) => {
                 self.hz = refresh_rate(&g.main.window);
                 self.state.window = Fit::new(g.main.config.width, g.main.config.height).window();
+                self.state.dark = platform::dark_apps();
                 self.gfx = Some(g);
             }
             Err(e) => {
@@ -1405,6 +1407,10 @@ impl ApplicationHandler<Msg> for App {
                 }
             }
             // Perhaps onto another screen, with another refresh rate.
+            WindowEvent::ThemeChanged(_) => {
+                self.state.dark = platform::dark_apps();
+                self.redraw();
+            }
             WindowEvent::Moved(_) if !overlay => {
                 let hz = refresh_rate(&g.main.window);
                 if hz != self.hz {

@@ -308,6 +308,11 @@ pub fn run(args: &[String]) -> Res<()> {
                 s.grid_reply(ticket, r, t);
                 continue;
             }
+            // Windows shows apps in dark colours.
+            "dark" => {
+                s.dark = true;
+                continue;
+            }
             "battery" => {
                 s.pads = Some([Some(crate::pad::Battery::Level(2)), None, None, None]);
                 continue;

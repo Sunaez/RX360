@@ -5,7 +5,7 @@ use crate::{
     friends::Stage,
     library::Game,
     lists::{Answer, EntryFor, File, Keys, List, Purpose, Question},
-    looks::{self, ACCENTS, Buttons, Corners, DateStyle, Look, Motion, Names, Pattern, Selected, Sites, THEMES},
+    looks::{self, ACCENTS, Buttons, Corners, DateStyle, GuideColours, Look, Motion, Names, Pattern, Selected, Sites, THEMES},
     shelf::{Screen, Show, Which},
     state::{Effect, Own, Settings, State, TileAction, TileStyle},
     t,
@@ -45,7 +45,7 @@ pub enum Item {
     Selected,
     Names,
     Brands,
-    DarkGuide,
+    GuideColours,
     ThemeFolder,
     Reset,
     People,
@@ -114,7 +114,7 @@ impl Page {
         use Item::*;
         match self {
             Page::Personalise => &[
-                Theme, Background, Pattern, Accent, Style, Corners, Opacity, Gap, Selected, Names, Brands, DarkGuide, Picture, Dim, OwnBackground, OwnAccent, SaveTheme,
+                Theme, Background, Pattern, Accent, Style, Corners, Opacity, Gap, Selected, Names, Brands, GuideColours, Picture, Dim, OwnBackground, OwnAccent, SaveTheme,
                 ThemeFolder, Reset,
             ],
             Page::Profile => &[GamerPicture, Gamertag, UseSteam, SteamProfile, Friends, People, AskWho],
@@ -227,7 +227,7 @@ impl State {
             Item::Gap => ("grid", "Space between tiles", tr(GAPS.iter().rev().find(|g| g.1 <= s.gap).unwrap_or(&GAPS[0]).0), ""),
             Item::Selected => ("resume", "What is selected", tr(s.selected.name()), ""),
             Item::Names => ("pencil", "Names on tiles", tr(s.names.name()), ""),
-            Item::DarkGuide => ("person", "Dark Guide", on(s.dark_guide), ""),
+            Item::GuideColours => ("person", "Colours of the Guide", tr(s.guide_colours.name()), ""),
             Item::ThemeFolder => ("folder", "Open the themes folder", none(), ""),
             Item::People => ("people", "Switch profile", self.people.list.len().to_string(), "Everyone can have pins, a history, a theme and a picture of their own. Games and apps are shared."),
             Item::AskWho => ("person", "Ask who is playing", on(self.people.ask), "Shows the profiles each time the dashboard is opened, if there is more than one."),
@@ -299,7 +299,7 @@ impl State {
         use Item::*;
         let steps = matches!(
             i,
-            Theme | Background | Pattern | Dim | Accent | Style | Opacity | Corners | Gap | Selected | Names | Brands | DarkGuide | AskWho | Sounds | SoundSet | Volume
+            Theme | Background | Pattern | Dim | Accent | Style | Opacity | Corners | Gap | Selected | Names | Brands | GuideColours | AskWho | Sounds | SoundSet | Volume
                 | Fullscreen | Screen | Clock | Date | Buttons | StartIn | Meter | Language | TextSize | Contrast | Motion | LaunchScreen | Hide | ComeBack | Sites | Artwork
                 | Startup | Boot
         );
@@ -319,6 +319,7 @@ impl State {
             Item::Corners => turn!(corners, Corners),
             Item::Selected => turn!(selected, Selected),
             Item::Names => turn!(names, Names),
+            Item::GuideColours => turn!(guide_colours, GuideColours),
             Item::Buttons => turn!(buttons, Buttons),
             Item::Sites => turn!(sites, Sites),
             Item::Date => {
@@ -374,7 +375,6 @@ impl State {
         match i {
             Item::Opacity => s.opacity = OPACITIES[step(&OPACITIES, &s.opacity, forward)],
             Item::Gap => s.gap = GAPS[step(&GAPS.map(|g| g.1), &s.gap, forward)].1,
-            Item::DarkGuide => s.dark_guide = !s.dark_guide,
             Item::LaunchScreen => s.launch_screen = !s.launch_screen,
             Item::ComeBack => s.come_back = !s.come_back,
             Item::Contrast => s.high_contrast = !s.high_contrast,
@@ -490,7 +490,7 @@ impl State {
             Item::Reset => {
                 let d = Settings::default();
                 Look::default().put_on(&mut self.settings);
-                (self.settings.background_dim, self.settings.names) = (d.background_dim, d.names);
+                (self.settings.background_dim, self.settings.names, self.settings.guide_colours) = (d.background_dim, d.names, d.guide_colours);
                 self.say("The original look is back", now);
                 self.fx.push(Effect::SaveSettings);
             }
@@ -541,7 +541,7 @@ mod tests {
         s.set_games(g);
         assert_eq!(s.backdrop(None), Ok("wide.jpg".into()));
         use Item::*;
-        for i in [Theme, Accent, Style, Brands, Dim, Pattern, Corners, Opacity, Gap, Selected, Names, DarkGuide] {
+        for i in [Theme, Accent, Style, Brands, Dim, Pattern, Corners, Opacity, Gap, Selected, Names, GuideColours] {
             let before = s.show_item(i).value;
             s.change_item(i, true, 4.0);
             assert_ne!(s.show_item(i).value, before);

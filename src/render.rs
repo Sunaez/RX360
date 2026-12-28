@@ -2,7 +2,7 @@
 use crate::{
     images::{Key, Loader},
     platform,
-    scene::{Align, ImageRef, Kind, Layer, Quad},
+    scene::{Align, ImageRef, Kind, LAYERS, Layers, Quad},
 };
 use glyphon::{
     Attrs, Buffer, Cache, Color, ColorMode, Family, FontSystem, Metrics, Resolution, Shaping, SwashCache, TextArea, TextAtlas,
@@ -265,7 +265,7 @@ impl Renderer {
             let cache = Cache::new(&device);
             let viewport = Viewport::new(&device, &cache);
             let mut atlas = TextAtlas::with_color_mode(&device, &queue, &cache, format, ColorMode::Web);
-            let text = (0..3).map(|_| TextRenderer::new(&mut atlas, &device, Default::default(), None)).collect();
+            let text = (0..LAYERS).map(|_| TextRenderer::new(&mut atlas, &device, Default::default(), None)).collect();
             (quads.join().unwrap(), (viewport, atlas, text))
         });
         let view_buf = device.create_buffer(&wgpu::BufferDescriptor {
@@ -405,7 +405,7 @@ impl Renderer {
 
     /// Prepare the letters of these layers without showing them, so their first appearance does not
     /// cost a frame. Letters are kept at quarter-pixel steps, and a slide passes through all four.
-    pub fn warm(&mut self, layers: &[Layer; 3], w: u32, h: u32) {
+    pub fn warm(&mut self, layers: &Layers, w: u32, h: u32) {
         self.viewport.update(&self.queue, Resolution { width: w, height: h });
         let fit = Fit::new(w, h);
         for i in layers.iter().flat_map(|l| &l.soon) {
@@ -425,7 +425,7 @@ impl Renderer {
         }
     }
 
-    fn place_text(&mut self, layers: &[Layer; 3], fit: Fit, nudge: f32) {
+    fn place_text(&mut self, layers: &Layers, fit: Fit, nudge: f32) {
         for (layer, text) in layers.iter().zip(&mut self.text) {
             let mut placed = vec![];
             for t in &layer.texts {
@@ -483,7 +483,7 @@ impl Renderer {
     }
 
     /// `clear` shows wherever nothing is drawn.
-    pub fn draw(&mut self, layers: &[Layer; 3], w: u32, h: u32, target: &wgpu::TextureView, clear: wgpu::Color) {
+    pub fn draw(&mut self, layers: &Layers, w: u32, h: u32, target: &wgpu::TextureView, clear: wgpu::Color) {
         self.frame += 1;
         let fit = Fit::new(w, h);
         self.queue.write_buffer(&self.view_buf, 0, bytemuck::cast_slice(&[w as f32, h as f32, 0.0, 0.0]));
@@ -491,7 +491,7 @@ impl Renderer {
 
         // Quads, grouped into runs that share a picture.
         let mut inst: Vec<Instance> = vec![];
-        let mut runs: [Vec<(Paint, std::ops::Range<u32>)>; 3] = Default::default();
+        let mut runs: [Vec<(Paint, std::ops::Range<u32>)>; LAYERS] = Default::default();
         let (mut glass, mut backdrop) = (false, 0);
         for (li, (layer, runs)) in layers.iter().zip(&mut runs).enumerate() {
             for (qi, q) in layer.quads.iter().enumerate() {

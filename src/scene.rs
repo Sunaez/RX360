@@ -6,7 +6,7 @@ use crate::{
     guide::{Control, MUSIC, OPENING, PAGES, ROWS as GUIDE_ROWS},
     lang::tr,
     library::Game,
-    looks::{Buttons, Corners, Names, Pattern, Selected},
+    looks::{Buttons, Corners, GuideColours, Names, Pattern, Selected},
     osk::Osk,
     pad::Battery,
     picker::{Kind as Art, LIST, Stage},
@@ -99,11 +99,16 @@ impl Default for Style {
     }
 }
 
-fn layers(s: &State) -> [Layer; 3] {
+fn layers(s: &State) -> Layers {
     let s = &s.settings;
     let style = Style { larger: s.text_size.clamp(100, 130) as f64 / 100.0, contrast: s.high_contrast, buttons: s.buttons };
     std::array::from_fn(|_| Layer { style, ..Default::default() })
 }
+
+/// What is drawn over one another. Within a layer, letters are over everything that is not one. So what
+/// covers letters has to be in a layer further up.
+pub const LAYERS: usize = 4;
+pub type Layers = [Layer; LAYERS];
 
 #[derive(Default)]
 pub struct Layer {
@@ -669,24 +674,25 @@ fn picker(l: &mut Layer, top: &mut Layer, s: &State, g: &Group, now: f64) {
 }
 
 /// Everything a tab slide, My Games or the Guide could show next, for preparing ahead of time.
-pub fn upcoming(s: &State, pics: Pictures) -> Vec<[Layer; 3]> {
+pub fn upcoming(s: &State, pics: Pictures) -> Vec<Layers> {
     let g = Group { x: 0.0, y: CONTENT_Y, s: 1.0, a: 1.0, clip: HUGE };
     (0..s.layout.tabs.len())
         .map(|i| {
-            let [mut l, a, b] = layers(s);
+            let mut out = layers(s);
             for t in &s.layout.tabs[i].tiles {
-                tile(&mut l, s, pics, t, &g, 0.0);
+                tile(&mut out[0], s, pics, t, &g, 0.0);
             }
-            [l, a, b]
+            out
         })
         .chain([next_screens(s)])
         .collect()
 }
 
-fn next_screens(s: &State) -> [Layer; 3] {
+fn next_screens(s: &State) -> Layers {
     let g = Group { x: 0.0, y: 0.0, s: 1.0, a: 1.0, clip: HUGE };
-    let [mut l, mut top, mut over] = layers(s);
-    screens::shelf(&mut l, &mut top, s, &s.a_shelf(Which::Games, 0.0), &g, 0.0);
+    let mut out = layers(s);
+    let [l, top, _, over] = &mut out;
+    screens::shelf(l, top, s, &s.a_shelf(Which::Games, 0.0), &g, 0.0);
     for (i, r) in s.rows_everywhere().iter().enumerate() {
         over.raw(&g, &r.label, 20.0, 600, WHITE, 438.0, 211.0 + (i % 7) as f64 * GUIDE_ROW, Align::Left, 270.0, 1);
         over.raw(&g, &r.value, 20.0, 400, WHITE, 745.0, 211.0, Align::Right, 160.0, 1);
@@ -701,7 +707,7 @@ fn next_screens(s: &State) -> [Layer; 3] {
     for i in ["previous", "next", "pause", "resume", "minus", "plus", "mute", "sound"] {
         over.soon.push(ImageRef { path: format!("icon:{i}"), w: 20, h: 20 });
     }
-    [l, top, over]
+    out
 }
 
 /// The picture with the name of a section of the Guide on its side.
@@ -709,18 +715,18 @@ fn side(s: &State, page: usize) -> String {
     format!("side:{}:{}", s.settings.text_size as usize / 5, tr(s.guide_title(page)))
 }
 
-/// Three layers: dashboard, raised tiles, then messages on top.
-pub fn build(s: &State, pics: Pictures, now: f64) -> [Layer; 3] {
+/// The dashboard, raised tiles, what asks for something, and then the Guide and messages on top.
+pub fn build(s: &State, pics: Pictures, now: f64) -> Layers {
     let mut out = layers(s);
-    let [base, top, over] = &mut out;
+    let [base, top, over, last] = &mut out;
     let full = Group { x: 0.0, y: 0.0, s: 1.0, a: 1.0, clip: HUGE };
     // Behind the launch screen nothing has to be drawn. The game needs the graphics card now.
     if s.live.starting.as_ref().is_some_and(|x| x.leaving.is_none() && now >= x.opened + crate::play::STARTING_IN) {
         screens::starting(base, s, pics, now);
         if s.guide.as_ref().is_some_and(|g| !g.over_game) {
-            guide(over, s, pics("gamer"), now);
+            guide(last, s, pics("gamer"), now);
         }
-        toast(over, s, now);
+        toast(last, s, now);
         return out;
     }
 
@@ -829,12 +835,12 @@ pub fn build(s: &State, pics: Pictures, now: f64) -> [Layer; 3] {
     }
     screens::starting(over, s, pics, now);
     if s.guide.as_ref().is_some_and(|g| !g.over_game) {
-        guide(over, s, pics("gamer"), now);
+        guide(last, s, pics("gamer"), now);
     }
-    toast(over, s, now);
+    toast(last, s, now);
     if let Some(m) = &s.meter {
-        over.fill(&full, [8.0, 8.0, 620.0, 26.0], [0.0, 0.0, 0.0, 0.75]);
-        over.raw(&full, m, 14.0, 400, WHITE, 16.0, 11.0, Align::Left, 604.0, 1);
+        last.fill(&full, [8.0, 8.0, 620.0, 26.0], [0.0, 0.0, 0.0, 0.75]);
+        last.raw(&full, m, 14.0, 400, WHITE, 16.0, 11.0, Align::Left, 604.0, 1);
     }
     out
 }
@@ -858,10 +864,10 @@ fn lights(l: &mut Layer, s: &State, g: &Group, c: Rgba) {
 }
 
 /// The Guide alone, for its own see-through window over a game.
-pub fn build_overlay(s: &State, pics: Pictures, now: f64) -> [Layer; 3] {
+pub fn build_overlay(s: &State, pics: Pictures, now: f64) -> Layers {
     let mut out = layers(s);
     guide(&mut out[0], s, pics("gamer"), now);
-    toast(&mut out[2], s, now);
+    toast(&mut out[3], s, now);
     out
 }
 
@@ -952,7 +958,12 @@ fn shades(s: &State) -> Shades {
         let (black, white) = (hex(0), WHITE);
         return Shades { page: black, line: grey(1.0, 0.6), ink: white, soft: white, bar: grey(0.45, 1.0), knob: grey(0.25, 1.0), held: grey(0.5, 1.0), strips: [(black, white); 3], edge: white };
     }
-    if s.settings.dark_guide {
+    let dark = match s.settings.guide_colours {
+        GuideColours::System => s.dark,
+        GuideColours::Light => false,
+        GuideColours::Dark => true,
+    };
+    if dark {
         return Shades {
             page: hex(0x1E2326),
             line: hex(0x353C40),
@@ -1292,6 +1303,39 @@ mod tests {
             assert!((l[0] + r[0] + r[2] - 1280.0).abs() < 0.01, "centred");
         }
         assert!(!s.guide_moving(10.3), "and done soon");
+    }
+
+    #[test]
+    fn the_guide_covers_letters_of_what_is_behind_it() {
+        let mut s = state(3);
+        s.use_item(crate::settings::Item::ClearRecent, 1.0);
+        s.guide_press(false, 2.0);
+        let drawn = build(&s, &|_| None, 5.0);
+        let layer_of = |text: &str| drawn.iter().position(|l| l.texts.iter().any(|t| t.s == text)).unwrap();
+        assert!(layer_of("Clear history?") < layer_of("Home"), "letters of one layer are all over its quads");
+        let cover = &drawn[LAYERS - 1].quads[0];
+        assert_eq!((layer_of("Home"), cover.rect), (LAYERS - 1, HUGE), "it darkens all that is under it");
+    }
+
+    #[test]
+    fn the_guide_is_light_or_dark_like_windows() {
+        let mut s = state(3);
+        let bright = |s: &State| shades(s).page[0] > 0.5;
+        assert!(bright(&s));
+        s.dark = true;
+        assert!(!bright(&s));
+        // A theme leaves that alone.
+        for _ in 0..crate::looks::built_in().len() {
+            s.change_item(crate::settings::Item::Theme, true, 1.0);
+            assert_eq!(s.settings.guide_colours, GuideColours::System);
+        }
+        for (one, dark) in [(GuideColours::Light, false), (GuideColours::Dark, true)] {
+            s.settings.guide_colours = one;
+            for windows in [false, true] {
+                s.dark = windows;
+                assert_eq!(bright(&s), !dark);
+            }
+        }
     }
 
     #[test]

@@ -92,6 +92,10 @@ choices!(
     /// Whose names the buttons at the bottom go by.
     Buttons { Xbox = "Xbox", Playstation = "PlayStation", Nintendo = "Nintendo" }
 );
+choices!(
+    /// Light or dark, as Windows shows apps, or always one of them.
+    GuideColours { System = "As in Windows", Light = "Light", Dark = "Dark" }
+);
 choices!(Motion { Full = "Full", Fast = "Fast", Off = "Off" });
 choices!(DateStyle { Short = "Short", Long = "Long", Numbers = "Numbers", Off = "Off" });
 choices!(
@@ -125,7 +129,6 @@ pub struct Look {
     pub gap: u8,
     pub selected: Selected,
     pub brand_colours: bool,
-    pub dark_guide: bool,
 }
 
 impl Default for Look {
@@ -142,7 +145,6 @@ impl Default for Look {
             gap: 0,
             selected: Selected::Grow,
             brand_colours: true,
-            dark_guide: false,
         }
     }
 }
@@ -160,30 +162,29 @@ pub fn built_in() -> Vec<Look> {
         pattern,
         ..Default::default()
     };
-    let dark = |l: Look| Look { dark_guide: true, ..l };
     let one_colour = |l: Look| Look { brand_colours: false, ..l };
     vec![
         Look::default(),
         look("Metro", "Silver", "Green", Flat, Square, 3, P::None),
-        dark(look("First Generation", "Emerald", "Lime", Gradient, Soft, 3, P::Rings)),
-        dark(one_colour(look("Blackout", "Black", "Green", Flat, Square, 0, P::None))),
-        dark(look("Next Generation", "Carbon", "Green", Gradient, Soft, 6, P::None)),
+        look("First Generation", "Emerald", "Lime", Gradient, Soft, 3, P::Rings),
+        one_colour(look("Blackout", "Black", "Green", Flat, Square, 0, P::None)),
+        look("Next Generation", "Carbon", "Green", Gradient, Soft, 6, P::None),
         look("Liquid Glass", "Ocean", "Blue", Glass, Round, 0, P::None),
-        dark(look("Northern Lights", "Aurora", "Mint", Glass, Round, 0, P::Waves)),
-        dark(look("Vapour", "Neon", "Magenta", Glass, Round, 0, P::Squares)),
+        look("Northern Lights", "Aurora", "Mint", Glass, Round, 0, P::Waves),
+        look("Vapour", "Neon", "Magenta", Glass, Round, 0, P::Squares),
         look("Deep Sea", "Lagoon", "Navy", Gradient, Soft, 3, P::Waves),
         look("Arctic", "Arctic", "Sky", Flat, Soft, 3, P::Hexagons),
         look("Royal", "Royal", "Indigo", Gradient, Square, 0, P::Dots),
-        dark(look("Racing", "Carbon", "Red", Flat, Square, 3, P::Stripes)),
-        dark(one_colour(look("Trophy", "Black", "Gold", Gradient, Soft, 3, P::Hexagons))),
+        look("Racing", "Carbon", "Red", Flat, Square, 3, P::Stripes),
+        one_colour(look("Trophy", "Black", "Gold", Gradient, Soft, 3, P::Hexagons)),
         look("Sunset Drive", "Sunset", "Purple", Gradient, Round, 6, P::Stripes),
         look("Cherry Blossom", "Sakura", "Rose", Flat, Round, 6, P::Dots),
-        dark(look("Arcade", "Midnight", "Orange", Flat, Square, 6, P::Squares)),
+        look("Arcade", "Midnight", "Orange", Flat, Square, 6, P::Squares),
         look("Woodland", "Forest", "Olive", Gradient, Soft, 3, P::None),
         one_colour(look("Coffee House", "Coffee", "Brown", Flat, Soft, 6, P::None)),
         look("Desert", "Sand", "Amber", Gradient, Square, 3, P::Waves),
-        dark(look("Red Velvet", "Wine", "Crimson", Gradient, Round, 3, P::None)),
-        dark(one_colour(look("Graphite", "Storm", "Graphite", Flat, Soft, 3, P::Dots))),
+        look("Red Velvet", "Wine", "Crimson", Gradient, Round, 3, P::None),
+        one_colour(look("Graphite", "Storm", "Graphite", Flat, Soft, 3, P::Dots)),
         look("Candy", "Twilight", "Pink", Gradient, Round, 6, P::Dots),
     ]
 }
@@ -202,7 +203,6 @@ impl Look {
             gap: s.gap,
             selected: s.selected,
             brand_colours: s.brand_colours,
-            dark_guide: s.dark_guide,
         }
     }
 
@@ -210,7 +210,7 @@ impl Look {
         let l = self.clone();
         (s.background, s.own_background, s.pattern, s.accent, s.tile_style) = (l.background, l.own_background, l.pattern, l.accent, l.tile_style);
         (s.corners, s.opacity, s.gap, s.selected) = (l.corners, l.opacity.clamp(30, 100), l.gap.min(8), l.selected);
-        (s.brand_colours, s.dark_guide) = (l.brand_colours, l.dark_guide);
+        s.brand_colours = l.brand_colours;
     }
 
     /// Whether two look the same, whatever they are called.

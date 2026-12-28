@@ -202,6 +202,19 @@ pub fn preferences() -> (bool, bool, bool) {
     (false, false, false)
 }
 
+/// Whether apps are to be dark: Settings > Personalisation > Colours in Windows.
+pub fn dark_apps() -> bool {
+    #[cfg(windows)]
+    {
+        windows_registry::CURRENT_USER
+            .open(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")
+            .and_then(|k| k.get_u32("AppsUseLightTheme"))
+            .is_ok_and(|light| light == 0)
+    }
+    #[cfg(not(windows))]
+    false
+}
+
 /// The window in front, so the Guide can cover its screen and give control back.
 #[derive(Clone, Copy, Debug)]
 pub struct Front {

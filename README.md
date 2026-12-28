@@ -225,7 +225,7 @@ store and kept in `%APPDATA%\RX360\art`. No account or key is needed.
 
 | Menu | What is in it |
 |---|---|
-| Personalise | theme, background, pattern, colours, tile style, corners, gaps, what is selected, names, dark Guide |
+| Personalise | theme, background, pattern, colours, tile style, corners, gaps, what is selected, names, colours of the Guide |
 | Profile | gamer picture, name, Steam friends, switching profile |
 | Sounds | style, volume, on or off, your own sounds |
 | Display | full screen, which screen, clock, date, button names, first tab, frame rate |

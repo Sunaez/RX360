@@ -534,7 +534,7 @@ fn settings(l: &mut Layer, s: &State, page: Page, v: &List, pics: Pictures, g: &
 fn preview(l: &mut Layer, s: &State, on: Item, pics: Pictures, g: &Group) {
     let (x, y, k) = (700.0, 176.0, 0.6);
     let small = Group { s: g.s * k, clip: g.rect([x, 100.0, 520.0, 560.0]), ..g.moved(x - 214.0 * k, y - 31.0 * k) };
-    if on == Item::DarkGuide {
+    if on == Item::GuideColours {
         return sample(l, s, g, [780.0, 190.0, 340.0, 0.0]);
     }
     if let Some(t) = s.layout.tabs.iter().find(|t| t.key == "home") {

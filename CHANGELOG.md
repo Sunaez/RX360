@@ -4,6 +4,9 @@ What is under a version here is what its release says on GitHub.
 
 ## 0.7.1
 
+- The Guide is light or dark like the apps in Windows, and changes along with them. To always have one of the two,
+  use Settings > Personalise > Colours of the Guide. This replaces Dark Guide, and themes no longer change it.
+- Questions and open menus no longer show through the Guide.
 - The dashboard opens sooner. On the test PC it took 0.27 instead of 0.40 seconds, and 0.31 instead of 0.69 while
   the PC was busy, as it is just after signing in. The graphics card, shaders and fonts are now got ready side by
   side, and looking for apps and updates waits until the dashboard is there.

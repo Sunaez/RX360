@@ -7,7 +7,7 @@ use crate::{
     guide::{Control, Guide, MediaKey, Player},
     library::{Book, Game, Source, Swap, unix_now},
     lists::{Answer, Entry, Keys, Question},
-    looks::{ACCENTS, Buttons, Corners, DateStyle, Look, Motion, Names, Pattern, Selected, Sites},
+    looks::{ACCENTS, Buttons, Corners, DateStyle, GuideColours, Look, Motion, Names, Pattern, Selected, Sites},
     osk::Osk,
     pad::{Battery, Pads},
     people::People,
@@ -241,7 +241,7 @@ pub struct Settings {
     pub names: Names,
     /// Brand tiles in their own colour rather than the tile colour.
     pub brand_colours: bool,
-    pub dark_guide: bool,
+    pub guide_colours: GuideColours,
     pub buttons: Buttons,
     /// The section to start in, by its key.
     pub start_section: String,
@@ -298,7 +298,7 @@ impl Default for Settings {
             selected: Selected::Grow,
             names: Names::Always,
             brand_colours: true,
-            dark_guide: false,
+            guide_colours: GuideColours::System,
             buttons: Buttons::Xbox,
             start_section: String::new(),
             show_clock: true,
@@ -509,10 +509,12 @@ pub struct State {
     /// The F3 frame rate display.
     pub meter: Option<String>,
     pub(crate) last_guide: f64,
-    /// These two are kept up to date by the window code. The second is everything the window
+    /// These are kept up to date by the window code. The last is everything the window
     /// shows, in design coordinates; it is larger than 1280x720 unless the window is 16:9.
     pub clock: String,
     pub date: String,
+    /// Whether Windows shows apps in dark colours.
+    pub dark: bool,
     pub window: [f64; 4],
     pub(crate) fx: Vec<Effect>,
 }
@@ -569,6 +571,7 @@ impl State {
             last_guide: -1.0,
             clock: String::new(),
             date: String::new(),
+            dark: false,
             window: [0.0, 0.0, 1280.0, 720.0],
             fx: vec![],
         };

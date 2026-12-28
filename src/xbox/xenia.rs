@@ -607,7 +607,7 @@ pub(crate) mod tests {
 
     #[test]
     fn choices_survive_a_newer_or_older_rx360() {
-        let k: Kept = serde_json::from_str(r#"{"folders": ["D:\\Games"], "games": {"xenia:1": {"quality": "High"}}, "from the future": 1}"#).unwrap();
+        let k: Kept = serde_json::from_str(r#"{"folders": ["D:\\Games"], "games": {"xenia:1": {"quality": "high"}}, "from the future": 1}"#).unwrap();
         assert!(k.auto_update && k.every.optimised && k.folders.len() == 1);
         assert_eq!(k.games["xenia:1"].quality, Some(config::Quality::High));
         assert_eq!(serde_json::from_str::<Kept>(&serde_json::to_string(&k).unwrap()).unwrap(), k);

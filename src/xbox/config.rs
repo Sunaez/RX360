@@ -150,6 +150,7 @@ impl Known {
 
 /// How games look. "Automatic" leaves it to Xenia.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Quality {
     #[default]
     Automatic,
@@ -159,6 +160,7 @@ pub enum Quality {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Sharpening {
     #[default]
     Automatic,
@@ -168,6 +170,7 @@ pub enum Sharpening {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Graphics {
     #[default]
     Automatic,
@@ -176,6 +179,7 @@ pub enum Graphics {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Vsync {
     #[default]
     Automatic,
@@ -649,7 +653,7 @@ mod tests {
         assert_eq!((Quality::Highest.next(false), Quality::Automatic.next(true)), (Quality::Automatic, Quality::Highest));
         let own = Own { graphics: Some(Graphics::Vulkan), frames: Some(60), ..Own::default() };
         let s = serde_json::to_string(&own).unwrap();
-        assert_eq!(s, r#"{"graphics":"Vulkan","frames":60}"#);
+        assert_eq!(s, r#"{"graphics":"vulkan","frames":60}"#);
         assert_eq!(serde_json::from_str::<Own>(&s).unwrap(), own);
         assert_eq!(serde_json::to_string(&Own::default()).unwrap(), "{}");
         assert!(serde_json::from_str::<Every>("{}").unwrap().optimised);

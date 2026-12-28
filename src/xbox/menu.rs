@@ -1129,6 +1129,18 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn folders_are_added_where_people_look_for_it() {
+        let mut s = new();
+        s.open_chooser(Purpose::AddGame, 1.0);
+        s.input(Action::Down, 2.0);
+        s.input(Action::Activate, 3.0);
+        assert!(s.take_effects().contains(&Effect::Choose(File::XboxFolder)));
+        s.xbox.kept.folders = vec!["/a".into()];
+        s.input(Action::Activate, 4.0);
+        assert!(matches!(s.screens.last(), Some(Screen::Chooser(Purpose::XboxFolders, _))), "those there are already can be seen");
+    }
+
+    #[test]
     fn folders_are_added_and_taken_off() {
         let mut s = new();
         row(&mut s, Row::Folders, Action::Activate, 1.0);

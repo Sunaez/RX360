@@ -359,7 +359,7 @@ pub mod console {
     pub fn set(storage: &Path, language: u8, country: u8) -> bool {
         let file = storage.join(FILE);
         let Ok(mut b) = fs::read(&file) else {
-            note!(Info, "xbox.profile", "the console has no settings yet, so games start in English"; language = language);
+            note!(Info, "xbox.profile", "the console has no settings before its first start, so the language counts from the second"; language = language);
             return false;
         };
         let now = b.get(LANGUAGE..LANGUAGE + 4).map(|l| u32::from_be_bytes(l.try_into().unwrap()));

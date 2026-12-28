@@ -3,6 +3,21 @@
 What is under a version here is what its release says on GitHub. A version without a section here lists its commits
 there instead.
 
+## 0.8.5
+
+- **Xbox 360 games.** Add a folder with your own games under Add a game > Xbox 360 games, and they are in My Games with
+  their names and covers. Press A to play. The first time, RX360 gets Xenia, a free program by other people, and makes
+  you an Xbox 360 profile; after that a game starts at once.
+- Everyone who has a profile in RX360 has one in Xbox 360 games to match, with saved games of their own. If you change
+  your name, RX360 asks whether your gamertag should follow.
+- The settings that A1eNaz's list has for a game are used from the start. Settings > Xbox 360 has choices for all
+  games, and X > Xbox 360 Settings has them for one: quality, sharpening, V-Sync, DirectX 12 or Vulkan, frame rate.
+- If a game stops right after it started, RX360 offers to try safer settings.
+- RX360 looks for a newer Xenia once a day, copies your profiles before it puts it in, and can go back to the version
+  before. You can also use a Xenia you have already.
+- RX360 writes down what it does and what goes wrong in `logs\rx360.log`. Settings > System has Open the log folder, and
+  Make a report, which puts what helps to find a mistake into one file without your keys and names.
+
 ## 0.8.4
 
 - Nothing changes in RX360 itself. A build that gets stuck now stops after 20 minutes, so it cannot hold up the

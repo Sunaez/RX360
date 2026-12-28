@@ -25,6 +25,20 @@ RX360 contains the logos of the services on its tiles as shapes, in `src/brands.
 > IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR
 > THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
+## Xbox 360 games
+
+Nothing of these is in RX360. Your PC gets them from their own pages when they are needed:
+
+- **Xenia Canary** (https://github.com/xenia-canary/xenia-canary), copyright (c) the Xenia project, under the 3-clause BSD
+  licence. The licence is next to the program, in `xenia\builds`.
+- **Xenia-Game-Settings** (https://github.com/A1eNaz/Xenia-Game-Settings) by A1eNaz and contributors: which settings a game
+  needs. RX360 reads the pages of the games you have, and links to them.
+- **x360db** (https://github.com/xenia-manager/x360db): names, numbers and pictures of games. The pictures belong to the
+  makers of the games.
+
+The code that makes Xbox 360 profiles was written for RX360, from descriptions of the file. It has no code of Velocity or
+of any other tool.
+
 ## Sounds
 
 Three of the sound styles are the sounds of other systems. The files are the originals, only renamed. They

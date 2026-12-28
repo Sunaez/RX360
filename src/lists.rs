@@ -129,6 +129,7 @@ pub enum Pick {
     Browse,
     PutBack,
     App(Ref),
+    XboxFolders,
     /// One of a list that belongs to Xbox 360 games.
     Xbox(usize),
 }
@@ -165,6 +166,9 @@ impl State {
             return self.xbox_choices(p);
         }
         let mut v = vec![Choice { label: t!("Browse for a program"), note: "", icon: Some("icon:folder".into()), what: Pick::Browse }];
+        if *p == Purpose::AddGame {
+            v.push(Choice { label: t!("Xbox 360 games"), note: "A folder with games", icon: Some("icon:play".into()), what: Pick::XboxFolders });
+        }
         if let Purpose::Replace(id) = p
             && self.book.tiles.contains_key(id)
         {
@@ -274,6 +278,7 @@ impl State {
         match c.what {
             Pick::Browse if p == Purpose::XboxFolders => self.fx.push(Effect::Choose(File::XboxFolder)),
             Pick::Browse => self.fx.push(Effect::Choose(File::Program(p))),
+            Pick::XboxFolders => self.use_xbox(crate::xbox::menu::Row::Folders, now),
             Pick::Xbox(i) => self.chose_xbox(p, i, now),
             Pick::PutBack => {
                 if let Purpose::Replace(id) = &p {

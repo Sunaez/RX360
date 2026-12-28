@@ -499,10 +499,14 @@ impl App {
         ];
         let people = s.people.list.iter().flat_map(|p| [p.name.clone(), p.xbox.as_ref().map_or(String::new(), |i| i.gamertag.clone())]);
         let names: Vec<String> = people.chain([s.gamertag(), platform::user_name()]).chain(s.profile.iter().map(|p| p.name.clone())).collect();
-        let r = report::write(&self.dir, &facts, &names).and_then(|p| platform::show_file(&p).map_err(|e| e.to_string()));
-        if self.check("The report was not made", r) {
+        let r = report::write(&self.dir, &facts, &names);
+        let file = r.as_ref().ok().cloned();
+        self.check("The report was not made", r.map(drop));
+        if let Some(p) = file {
             let now = self.now();
             self.state.say("The report is report.txt in the log folder", now);
+            let r = platform::show_file(&p);
+            self.check("Could not open the folder", r);
         }
     }
 

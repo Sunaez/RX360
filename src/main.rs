@@ -86,6 +86,8 @@ pub enum Msg {
     Chosen(File, PathBuf, Option<Game>),
     /// Something went wrong out of sight.
     Say(String),
+    /// A file the user can put right has something wrong with it.
+    Mistake(library::Problem),
     /// The program was started again while this copy was running.
     Show,
     /// Windows wants the program to stop.
@@ -274,7 +276,10 @@ type Proxy = EventLoopProxy<Msg>;
 fn scan_games(dir: PathBuf, proxy: Proxy, download: bool, key: String) {
     std::thread::spawn(move || {
         let (art, icons) = (dir.join("art"), dir.join("icons"));
-        let mut games = library::load(&dir);
+        let (mut games, problem) = library::load(&dir);
+        if let Some(p) = problem {
+            let _ = proxy.send_event(Msg::Mistake(p));
+        }
         let missing = art::use_saved(&art, &mut games);
         art::use_info(&art, &mut games);
         apps::saved_icons(&icons, &mut games);
@@ -296,7 +301,10 @@ fn scan_games(dir: PathBuf, proxy: Proxy, download: bool, key: String) {
 fn scan_apps(dir: PathBuf, proxy: Proxy) {
     std::thread::spawn(move || {
         let icons = dir.join("icons");
-        let own = library::own(&dir.join("apps.json"));
+        let own = library::own(&dir.join("apps.json")).unwrap_or_else(|p| {
+            let _ = proxy.send_event(Msg::Mistake(p));
+            vec![]
+        });
         let mut found = apps::scan(&icons);
         // What the user added comes first, under the name they gave it.
         found.retain(|f| !own.iter().any(|o| o.target.eq_ignore_ascii_case(&f.target)));
@@ -475,13 +483,17 @@ impl App {
     /// Someone else is going to use the dashboard.
     fn become_person(&mut self, id: String) {
         self.state.note_name();
-        let settings = people::settings(&self.dir, &id).unwrap_or_default();
-        let (book, problem) = people::book(&self.dir, &id).map_or_else(|e| (Default::default(), Some(e)), |b| (b, None));
+        let mut problems = vec![];
+        let settings = people::settings(&self.dir, &id, &mut problems).unwrap_or_default();
+        let book = people::book(&self.dir, &id).unwrap_or_else(|e| {
+            problems.push(e);
+            Default::default()
+        });
         self.home = people::home(&self.dir, &id);
         let now = self.now();
         self.state.become_person(id, settings, book, now);
-        if let Some(p) = problem {
-            self.state.say(p, now);
+        for p in problems {
+            self.state.warn(p);
         }
         self.save_people();
         self.use_sounds();
@@ -1403,6 +1415,10 @@ impl ApplicationHandler<Msg> for App {
                 self.chosen(what, path, game);
                 self.after(el);
             }
+            Msg::Mistake(p) => {
+                self.state.warn(p);
+                self.redraw();
+            }
             Msg::Say(text) => {
                 let now = self.now();
                 self.state.say(text, now);
@@ -1617,15 +1633,15 @@ fn main() {
     let _ = fs::create_dir_all(dir.join("tiles"));
     let log = dir.clone();
     std::panic::set_hook(Box::new(move |p| report(&log, &format!("RX360 stopped working.\n\n{p}"))));
-    let people = people::load(&dir);
-    let settings: Settings = people::settings(&dir, &people.current).unwrap_or_else(|| {
+    let mut problems = vec![];
+    let people = people::load(&dir, &mut problems);
+    let settings: Settings = people::settings(&dir, &people.current, &mut problems).unwrap_or_else(|| {
         let (clock_24, high_contrast, still) = platform::preferences();
         Settings { clock_24, high_contrast, motion: if still { looks::Motion::Off } else { looks::Motion::Full }, ..Default::default() }
     });
-    let mut problem = None;
     let layout = match fs::read_to_string(dir.join("layout.json")) {
         Ok(t) => Layout::parse(&t).unwrap_or_else(|e| {
-            problem = Some(format!("layout.json ignored: {e}"));
+            problems.push(library::Problem::Layout(e.to_string()));
             Layout::built_in()
         }),
         Err(_) => Layout::built_in(),
@@ -1662,7 +1678,7 @@ fn main() {
     let mut state = State::new(layout, settings, 0.0);
     match people::book(&dir, &people.current) {
         Ok(book) => state.book = book,
-        Err(e) => problem = Some(e),
+        Err(e) => problems.push(e),
     }
     state.people = people;
     // What is on this PC is there from the first frame.
@@ -1673,8 +1689,8 @@ fn main() {
     if !background && ((s.startup || s.boot) && moved || s.boot && !s.startup_listed) {
         state.ask_startup(0.0);
     }
-    if let Some(p) = problem {
-        state.say(p, 0.0);
+    for p in problems {
+        state.warn(p);
     }
     if has("--windowed") {
         state.settings.fullscreen = false;

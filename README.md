@@ -312,6 +312,10 @@ Versions before 0.4.1 were called Metro360; their folder is moved here the first
 - `layout.json` replaces the tabs and tiles. Copy `layout.example.json`, which appears when you
   open the data folder from Settings, and edit it.
 - `settings.json` holds the settings.
+
+If `games.json` or `apps.json` has a mistake in it, RX360 says which line and leaves the file as it is. A damaged
+`settings.json`, `profiles.json` or `library.json` is renamed, for example to `settings-damaged.json`, so that it
+is not written over.
 - `start-up.txt` tells how long the last start took, step by step.
 
 Use Settings > Games & Apps > Look for games and apps again after changing games or pictures. Restart after changing the other files.
@@ -371,6 +375,9 @@ The release then appears by itself, with the installer, the program and their ch
 - Sounds: [KDE Ocean](https://invent.kde.org/plasma/ocean-sound-theme) (CC BY-SA 4.0), [Ubuntu Yaru](https://github.com/ubuntu/yaru) (CC BY-SA 4.0) and Android (Apache 2.0).
 - Artwork from Steam and [SteamGridDB](https://www.steamgriddb.com), and gamer pictures from Xbox and Steam, downloaded on your PC.
 - [x360db](https://github.com/xenia-manager/x360db): the numbers of Xbox 360 games, used to find their gamer pictures.
+
+RX360's own code is under the [MIT licence](LICENSE). The sounds, logos and other work above keep their own
+licences.
 
 The full notices are in [THIRD-PARTY.md](THIRD-PARTY.md). Names and logos belong to their owners. RX360 is
 not connected with Microsoft, Xbox, Valve, Google or any of the services on its tiles.

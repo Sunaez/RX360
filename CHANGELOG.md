@@ -11,6 +11,9 @@ What is under a version here is what its release says on GitHub.
   sleep, restart, shut down or sign out. It is also in the Guide under Settings > Power.
 - Exit Dashboard, in the power menu, puts the dashboard away while the Guide button goes on working.
 - The Guide now opens when the button is let go rather than when it is pressed, to tell a press from a hold.
+- A mistake in `games.json` or `apps.json` is now said, with its line, instead of your games just disappearing.
+- A damaged settings or profiles file is kept under another name and you are told, instead of being written over.
+- RX360 now has a licence: MIT.
 
 ## 0.7.1
 

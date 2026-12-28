@@ -74,6 +74,35 @@ impl Player {
     }
 }
 
+/// What the PC can be told to do.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Power {
+    Sleep,
+    Restart,
+    ShutDown,
+    SignOut,
+}
+
+impl Power {
+    pub fn name(self) -> &'static str {
+        match self {
+            Power::Sleep => "Sleep",
+            Power::Restart => "Restart",
+            Power::ShutDown => "Shut Down",
+            Power::SignOut => "Sign Out",
+        }
+    }
+}
+
+/// Something shown in place of the rows of a section.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Inner {
+    Friends,
+    Power,
+    /// Whether to really do this, which closes everything that is open.
+    Sure(Power),
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Cmd {
     Home,
@@ -88,6 +117,16 @@ pub enum Cmd {
     /// The settings section of the dashboard.
     Settings,
     SoundSet,
+    /// The power options.
+    Power,
+    /// Leave the dashboard, and have the Guide button still work.
+    Leave,
+    PadOff,
+    /// Ask first, if there is something to lose.
+    Turn(Power),
+    Do(Power),
+    /// Back to what was shown before.
+    Back,
     /// Something the dashboard's tiles can do too.
     Tile(TileAction),
 }
@@ -106,10 +145,13 @@ pub struct Guide {
     pub over_game: bool,
     pub page: usize,
     pub sel: [usize; PAGES],
-    /// Showing friends in place of the page's rows, with this row first.
-    pub friends: bool,
+    /// Shown in place of the page's rows, and the row that is selected in there.
+    pub inner: Option<Inner>,
+    at: usize,
+    /// The first row in view.
     pub top: usize,
-    friend: usize,
+    /// It was opened for the power options, so going back from them closes it.
+    held: bool,
     pub control: Control,
     pub opened: f64,
     pub closing: Option<f64>,
@@ -120,9 +162,22 @@ pub struct Guide {
 }
 
 impl Guide {
-    pub fn row(&self) -> usize {
-        if self.friends { self.friend } else { self.sel[self.page] }
+    /// Whether Back goes to something else in the Guide, rather than closing it.
+    pub fn steps_back(&self) -> bool {
+        self.inner.is_some_and(|i| i != Inner::Power || !self.held)
     }
+
+    pub fn row(&self) -> usize {
+        if self.inner.is_some() { self.at } else { self.sel[self.page] }
+    }
+}
+
+fn plain(label: &str, icon: &str, cmd: Cmd) -> Row {
+    Row { label: crate::lang::tr(label).into_owned(), value: String::new(), icon: format!("icon:{icon}"), cmd }
+}
+
+fn sure_rows(p: Power) -> Vec<Row> {
+    vec![plain(p.name(), "power", Cmd::Do(p)), plain("Cancel", "close", Cmd::Back)]
 }
 
 impl State {
@@ -131,12 +186,45 @@ impl State {
     }
 
     pub fn guide_rows(&self) -> Vec<Row> {
-        self.guide.as_ref().map_or(vec![], |g| if g.friends { self.friend_rows() } else { self.rows_of(g.page, g.over_game) })
+        self.guide.as_ref().map_or(vec![], |g| match g.inner {
+            Some(Inner::Friends) => self.friend_rows(),
+            Some(Inner::Power) => self.power_rows(),
+            Some(Inner::Sure(p)) => sure_rows(p),
+            None => self.rows_of(g.page, g.over_game),
+        })
+    }
+
+    /// What stands above the rows.
+    pub fn guide_heading(&self) -> &'static str {
+        match self.guide.as_ref().map(|g| (g.inner, g.page)) {
+            Some((Some(Inner::Friends), _)) => "Friends",
+            Some((Some(Inner::Power), _)) => "Power",
+            Some((Some(Inner::Sure(p)), _)) => p.name(),
+            Some((None, page)) => self.guide_title(page),
+            None => "",
+        }
+    }
+
+    fn power_rows(&self) -> Vec<Row> {
+        let row = |label: &str, icon, cmd| plain(label, icon, cmd);
+        let mut v = vec![];
+        if !self.away {
+            v.push(Row { value: t!("Guide stays on"), ..row("Exit Dashboard", "exit", Cmd::Leave) });
+        }
+        v.extend([
+            row("Turn Off Controller", "pad", Cmd::PadOff),
+            row(Power::Sleep.name(), "moon", Cmd::Turn(Power::Sleep)),
+            row(Power::Restart.name(), "refresh", Cmd::Turn(Power::Restart)),
+            row(Power::ShutDown.name(), "power", Cmd::Turn(Power::ShutDown)),
+            row(Power::SignOut.name(), "person", Cmd::Turn(Power::SignOut)),
+            row("Turn Off Launcher", "close", Cmd::Tile(TileAction::Exit)),
+        ]);
+        v
     }
 
     /// Every row of every page, for preparing the letters.
     pub fn rows_everywhere(&self) -> Vec<Row> {
-        (0..PAGES).flat_map(|p| self.rows_of(p, true)).collect()
+        (0..PAGES).flat_map(|p| self.rows_of(p, true)).chain(self.power_rows()).collect()
     }
 
     fn friend_rows(&self) -> Vec<Row> {
@@ -229,7 +317,7 @@ impl State {
                 if !over_game {
                     v.push(set("Full Screen", "screen", TileAction::Fullscreen));
                 }
-                v.extend([row("All Settings", String::new(), "gear", Cmd::Settings), tile("Turn Off Launcher", "power", TileAction::Exit)]);
+                v.extend([row("All Settings", String::new(), "gear", Cmd::Settings), row("Power", String::new(), "power", Cmd::Power)]);
                 v
             }
         }
@@ -250,9 +338,10 @@ impl State {
                     over_game,
                     page: HOME,
                     sel: [0; PAGES],
-                    friends: false,
+                    inner: None,
+                    at: 0,
                     top: 0,
-                    friend: 0,
+                    held: false,
                     control: Control::Play,
                     opened: now,
                     closing: None,
@@ -263,6 +352,55 @@ impl State {
                 self.play(Sound::GuideOpen);
                 self.fx.push(Effect::GuideShown { over_game });
             }
+        }
+    }
+
+    /// The Guide button was held: show the power options, whether the Guide is open or not.
+    pub fn power_press(&mut self, over_game: bool, now: f64) {
+        let opened = self.guide.is_none();
+        if opened {
+            self.guide_press(over_game, now);
+        }
+        let Some(g) = self.guide.as_mut().filter(|g| g.closing.is_none()) else { return };
+        // Two sources can report the same hold.
+        if matches!(g.inner, Some(Inner::Power | Inner::Sure(_))) {
+            return;
+        }
+        g.held = opened;
+        self.guide_inner(Inner::Power, 0, now);
+        if opened && let Some(g) = &mut self.guide {
+            // It opens as one piece.
+            g.shift = Tween::fixed(0.0);
+        }
+    }
+
+    fn guide_inner(&mut self, i: Inner, at: usize, now: f64) {
+        let Some(g) = &mut self.guide else { return };
+        (g.inner, g.at, g.top) = (Some(i), at, 0);
+        g.shift = Tween::new(26.0, 0.0, now, 0.155, Ease::CubicOut);
+    }
+
+    /// Back from what is shown in place of the rows. `leave` closes the Guide if it was opened for just that.
+    fn guide_back(&mut self, leave: bool, now: f64) {
+        let Some(g) = &mut self.guide else { return };
+        match g.inner {
+            Some(Inner::Sure(p)) => {
+                self.guide_inner(Inner::Power, 0, now);
+                let at = self.power_rows().iter().position(|r| r.cmd == Cmd::Turn(p)).unwrap_or(0);
+                self.guide.as_mut().unwrap().at = at;
+            }
+            Some(Inner::Power) if leave && g.held => return self.close_guide(true, now),
+            _ => (g.inner, g.top) = (None, 0),
+        }
+        self.play(Sound::Back);
+    }
+
+    /// Whether the controller is off now. If not, the Guide stays to say so.
+    pub fn pad_off(&mut self, off: bool, now: f64) {
+        if off {
+            self.close_guide(true, now);
+        } else {
+            self.say("Only a wireless Xbox controller can be turned off from here", now);
         }
     }
 
@@ -297,16 +435,16 @@ impl State {
     }
 
     pub fn guide_page(&mut self, to: usize, now: f64) {
-        let Some(g) = self.guide.as_mut().filter(|g| to < PAGES && (to != g.page || g.friends)) else { return };
+        let Some(g) = self.guide.as_mut().filter(|g| to < PAGES && (to != g.page || g.inner.is_some())) else { return };
         g.shift = Tween::new(if to >= g.page { 26.0 } else { -26.0 }, 0.0, now, 0.155, Ease::CubicOut);
-        (g.page, g.friends, g.top, g.control) = (to, false, 0, Control::Play);
+        (g.page, g.inner, g.top, g.control) = (to, None, 0, Control::Play);
         self.play(Sound::Tab);
     }
 
     pub fn guide_row(&mut self, to: usize, now: f64) {
         let rows = self.guide_rows().len();
         let Some(g) = self.guide.as_mut().filter(|g| to < rows && to != g.row()) else { return };
-        if g.friends { g.friend = to } else { g.sel[g.page] = to }
+        if g.inner.is_some() { g.at = to } else { g.sel[g.page] = to }
         g.top = keep_in_view(g.top, to, ROWS);
         g.nudge = Tween::new(5.0, 0.0, now, 0.105, Ease::CubicOut);
         self.play(Sound::Focus);
@@ -353,17 +491,13 @@ impl State {
     pub(crate) fn guide_input(&mut self, a: Action, now: f64) {
         let Some(g) = self.guide.as_ref().filter(|g| g.closing.is_none()) else { return };
         // A rescan can shorten a page while it is open.
-        let (page, control, friends) = (g.page, g.control, g.friends);
+        let (page, control, inner) = (g.page, g.control, g.inner.is_some());
         let sel = g.row().min(self.guide_rows().len().saturating_sub(1));
         match a {
-            Action::Left | Action::Right | Action::Up | Action::Down | Action::Activate if page == MUSIC => self.player_input(a, control, now),
+            Action::Left | Action::Right | Action::Up | Action::Down | Action::Activate if page == MUSIC && !inner => self.player_input(a, control, now),
             Action::Up => self.guide_row(sel.saturating_sub(1), now),
             Action::Down => self.guide_row(sel + 1, now),
-            Action::Back | Action::Left if friends => {
-                let g = self.guide.as_mut().unwrap();
-                (g.friends, g.top) = (false, 0);
-                self.play(Sound::Back);
-            }
+            Action::Back | Action::Left if inner => self.guide_back(a == Action::Back, now),
             Action::Left | Action::PrevTab => self.guide_page(page.wrapping_sub(1), now),
             Action::Right | Action::NextTab => self.guide_page(page + 1, now),
             Action::Back => self.close_guide(true, now),
@@ -375,7 +509,7 @@ impl State {
             Action::JumpBack => self.guide_page(0, now),
             Action::JumpNext => self.guide_page(PAGES - 1, now),
             Action::Options => self.close_guide(true, now),
-            Action::Search | Action::Details | Action::Guide | Action::Caps | Action::Symbols => {}
+            Action::Search | Action::Details | Action::Guide | Action::Power | Action::Caps | Action::Symbols => {}
         }
     }
 
@@ -397,9 +531,7 @@ impl State {
                 self.ask_close(o, now);
             }
             Cmd::Friends => {
-                let g = self.guide.as_mut().unwrap();
-                (g.friends, g.friend, g.top) = (true, 0, 0);
-                g.shift = Tween::new(26.0, 0.0, now, 0.155, Ease::CubicOut);
+                self.guide_inner(Inner::Friends, 0, now);
                 self.look_for_friends(now);
             }
             Cmd::Friend(n) => {
@@ -411,6 +543,25 @@ impl State {
                 self.launch(r, now);
             }
             Cmd::SoundSet => self.change_item(Item::SoundSet, true, now),
+            Cmd::Power => self.guide_inner(Inner::Power, 0, now),
+            Cmd::Back => self.guide_back(false, now),
+            Cmd::PadOff => self.fx.push(Effect::PadOff),
+            // Nothing is lost by sleeping. For the others, Cancel is the one that is selected.
+            Cmd::Turn(p) if p != Power::Sleep => self.guide_inner(Inner::Sure(p), 1, now),
+            Cmd::Turn(p) | Cmd::Do(p) => {
+                self.close_guide(true, now);
+                self.fx.push(Effect::Power(p));
+            }
+            Cmd::Leave => {
+                self.stop_following();
+                self.close_guide(true, now);
+                // Nothing is drawn once the dashboard is gone, so there is no time to close slowly.
+                if self.guide.as_ref().is_some_and(|g| !g.over_game) {
+                    self.guide = None;
+                    self.fx.push(Effect::GuideGone { back_to_game: false });
+                }
+                self.fx.push(Effect::Leave);
+            }
             Cmd::Home | Cmd::Settings => {
                 self.close_guide(false, now);
                 self.fx.push(Effect::ShowLauncher);
@@ -593,7 +744,99 @@ mod tests {
         select(&mut s, "Friends", 6.0);
         assert_eq!(s.guide_rows()[0].label, "Set up friends");
         s.input(Action::Back, 7.0);
-        assert!(s.guide.as_ref().is_some_and(|g| !g.friends && g.closing.is_none()), "back to the section first");
+        assert!(s.guide.as_ref().is_some_and(|g| g.inner.is_none() && g.closing.is_none()), "back to the section first");
+    }
+
+    fn labels(s: &State) -> Vec<String> {
+        s.guide_rows().into_iter().map(|r| r.label).collect()
+    }
+
+    #[test]
+    fn holding_the_button_shows_the_power_options() {
+        let mut s = State::new(Layout::built_in(), Settings::default(), 0.0);
+        s.power_press(true, 5.0);
+        assert!(s.take_effects().contains(&Effect::GuideShown { over_game: true }));
+        assert_eq!(labels(&s), ["Exit Dashboard", "Turn Off Controller", "Sleep", "Restart", "Shut Down", "Sign Out", "Turn Off Launcher"]);
+        assert!(s.guide_rows().iter().all(|r| crate::images::has_icon(&r.icon["icon:".len()..])));
+        s.input(Action::Down, 5.5);
+        s.power_press(true, 5.6);
+        assert_eq!(s.guide.as_ref().unwrap().row(), 1, "reported twice, shown once");
+        s.input(Action::Back, 6.0);
+        s.tick(7.0);
+        assert!(s.guide.is_none() && s.take_effects().contains(&Effect::GuideGone { back_to_game: true }));
+
+        // From an open Guide, back goes to where that was.
+        let mut s = open(false);
+        s.power_press(false, 6.0);
+        s.input(Action::Back, 6.1);
+        assert_eq!(labels(&s)[0], "Home");
+        s.guide_page(PAGES - 1, 6.2);
+        select(&mut s, "Power", 6.3);
+        assert_eq!(s.guide_heading(), "Power");
+        s.input(Action::Back, 6.4);
+        assert!(s.guide.as_ref().unwrap().closing.is_none() && labels(&s).contains(&"Power".into()));
+        // The player has no rows of its own, but the power options do there.
+        s.guide_page(MUSIC, 6.5);
+        s.power_press(false, 6.6);
+        s.input(Action::Down, 6.7);
+        assert_eq!(s.guide.as_ref().unwrap().row(), 1);
+    }
+
+    #[test]
+    fn the_pc_is_only_turned_off_after_asking() {
+        for (label, p) in [("Restart", Power::Restart), ("Shut Down", Power::ShutDown), ("Sign Out", Power::SignOut)] {
+            let mut s = open(true);
+            s.power_press(true, 6.0);
+            select(&mut s, label, 6.1);
+            // Pressing the same button once more changes nothing.
+            s.input(Action::Activate, 6.2);
+            assert!(!s.take_effects().iter().any(|e| matches!(e, Effect::Power(_))));
+            assert_eq!(s.guide_rows()[s.guide.as_ref().unwrap().row()].label, label, "back at the same row");
+            s.input(Action::Activate, 6.3);
+            s.input(Action::Up, 6.4);
+            s.input(Action::Activate, 6.5);
+            assert!(s.take_effects().contains(&Effect::Power(p)));
+        }
+        let mut s = open(true);
+        s.power_press(true, 6.0);
+        select(&mut s, "Sleep", 6.1);
+        assert!(s.take_effects().contains(&Effect::Power(Power::Sleep)));
+    }
+
+    #[test]
+    fn the_dashboard_can_be_left_and_called_back() {
+        let mut s = open(false);
+        s.power_press(false, 6.0);
+        select(&mut s, "Exit Dashboard", 6.1);
+        let fx = s.take_effects();
+        let at = |e| fx.iter().position(|f| *f == e).unwrap();
+        assert!(at(Effect::GuideGone { back_to_game: false }) < at(Effect::Leave) && s.guide.is_none(), "all done before nothing is drawn any more");
+        assert!(!fx.contains(&Effect::Exit));
+        s.away = true;
+        s.guide_press(true, 9.0);
+        assert!(labels(&s).contains(&"Home".into()));
+        s.power_press(true, 9.1);
+        assert!(!labels(&s).contains(&"Exit Dashboard".into()), "it is not there to be left");
+
+        // Over a game, the Guide closes as usual and the game gets the screen back.
+        let mut s = open(true);
+        s.power_press(true, 6.0);
+        select(&mut s, "Exit Dashboard", 6.1);
+        assert!(s.take_effects().contains(&Effect::Leave) && s.guide.is_some());
+        s.tick(7.0);
+        assert!(s.take_effects().contains(&Effect::GuideGone { back_to_game: true }));
+    }
+
+    #[test]
+    fn the_guide_stays_if_the_controller_does() {
+        let mut s = open(true);
+        s.power_press(true, 6.0);
+        select(&mut s, "Turn Off Controller", 6.1);
+        assert!(s.take_effects().contains(&Effect::PadOff));
+        s.pad_off(false, 8.0);
+        assert!(s.toast.is_some() && s.guide.as_ref().unwrap().closing.is_none());
+        s.pad_off(true, 9.0);
+        assert!(s.guide.as_ref().unwrap().closing.is_some());
     }
 
     #[test]

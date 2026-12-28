@@ -103,7 +103,7 @@ impl State {
 
     fn friends_on_screen(&self) -> bool {
         matches!(self.screens.last(), Some(Screen::Friends(_)))
-            || self.guide.as_ref().is_some_and(|g| g.friends)
+            || self.guide.as_ref().is_some_and(|g| g.inner == Some(crate::guide::Inner::Friends))
             || self.screens.is_empty() && self.guide.is_none() && self.layout.tabs[self.tab].key == "social"
     }
 

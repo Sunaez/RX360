@@ -305,6 +305,11 @@ impl State {
         }
     }
 
+    /// The dashboard was left, so it does not come back by itself when what was opened from it ends.
+    pub(crate) fn stop_following(&mut self) {
+        (self.live.starting, self.live.playing) = (None, None);
+    }
+
     /// Close something that is open. A game may have progress to lose, so that is asked about first.
     pub(crate) fn ask_close(&mut self, o: Open, now: f64) {
         if o.app {

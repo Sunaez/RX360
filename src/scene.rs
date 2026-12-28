@@ -3,7 +3,7 @@
 use crate::{
     anim::Ease,
     brands::brand,
-    guide::{Control, MUSIC, OPENING, PAGES, ROWS as GUIDE_ROWS},
+    guide::{Control, Inner, MUSIC, OPENING, PAGES, ROWS as GUIDE_ROWS},
     lang::tr,
     library::Game,
     looks::{Buttons, Corners, GuideColours, Names, Pattern, Selected},
@@ -1091,7 +1091,7 @@ fn guide(l: &mut Layer, s: &State, picture: Option<String>, now: f64) {
     let light = hex(0xE8EAEB);
     l.text(g, "Guide", 23.0, 300, light, 305.0, 163.0, Align::Left, 110.0, 1);
     let x = 305.0 + (tr("Guide").chars().map(wide).sum::<f64>() * 23.0 + 9.0) * l.style.larger;
-    l.text(g, if gd.friends { "Friends" } else { s.guide_title(gd.page) }, 23.0, 600, light, x, 163.0, Align::Left, 600.0 - x, 1);
+    l.text(g, s.guide_heading(), 23.0, 600, light, x, 163.0, Align::Left, 600.0 - x, 1);
     gamer(l, s, g, [616.0, 146.0, 48.0, 48.0], picture);
     l.raw(g, &s.clock, 21.0, 600, light, 790.0, 164.0, Align::Left, 180.0, 1);
 
@@ -1128,7 +1128,7 @@ fn guide(l: &mut Layer, s: &State, picture: Option<String>, now: f64) {
     }
 
     let (x, w) = guide_column(gd.page, gd.page);
-    if gd.page == MUSIC {
+    if gd.page == MUSIC && gd.inner.is_none() {
         player(l, s, body, gd.control, now);
     }
     let all = s.guide_rows();
@@ -1150,6 +1150,10 @@ fn guide(l: &mut Layer, s: &State, picture: Option<String>, now: f64) {
             l.image(g, [x + 451.0, y + 6.0, 30.0, 30.0], r.icon.clone());
         }
     }
+    if let Some(Inner::Sure(_)) = gd.inner {
+        let y = GUIDE_Y + all.len() as f64 * GUIDE_ROW + 16.0;
+        l.text(body, "Everything that is open will be closed. Save what you want to keep first.", 17.0, 400, c.soft, x + 18.0, y, Align::Left, w - 36.0, 3);
+    }
     if all.len() > GUIDE_ROWS {
         // How much of a long list is in view.
         let (h, n) = (GUIDE_ROW * GUIDE_ROWS as f64, all.len() as f64);
@@ -1157,7 +1161,7 @@ fn guide(l: &mut Layer, s: &State, picture: Option<String>, now: f64) {
     }
     let foot = &body.moved(0.0, 537.0 - 675.0);
     let x = button(l, foot, 305.0, "A", A, "Select");
-    let back = if gd.friends { "Back" } else if gd.over_game && s.in_front().is_some_and(|o| !o.app) { "Back to game" } else { "Close" };
+    let back = if gd.steps_back() { "Back" } else if gd.over_game && s.in_front().is_some_and(|o| !o.app) { "Back to game" } else { "Close" };
     button(l, foot, x, "B", B, back);
 }
 
@@ -1188,7 +1192,7 @@ pub fn hit(s: &State, x: f64, y: f64, now: f64) -> Option<Hit> {
         if p != g.page {
             return Some(Hit::GuidePage(p));
         }
-        if p == MUSIC {
+        if p == MUSIC && g.inner.is_none() {
             let on = |c: &Control| {
                 let [l, t, w, h] = control_rect(*c);
                 x >= l && y >= t && x < l + w && y < t + h
@@ -1413,6 +1417,16 @@ mod tests {
                 s.guide_page(p, t);
                 draw(&s, t + 1.0);
             }
+            s.power_press(over, t);
+            draw(&s, t + 1.0);
+            for _ in 0..4 {
+                s.input(Action::Down, t + 1.0);
+                s.input(Action::Activate, t + 1.0);
+                draw(&s, t + 2.0);
+                s.input(Action::Back, t + 2.0);
+            }
+            s.pad_off(false, t + 3.0);
+            draw(&s, t + 4.0);
         }
         // Lists with their menus, details of games and apps, profiles, friends and questions.
         for which in [Which::Games, Which::Apps, Which::Pins] {

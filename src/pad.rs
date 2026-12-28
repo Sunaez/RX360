@@ -31,7 +31,7 @@ pub struct Snap {
     pub right: (f32, f32),
 }
 
-const PRESS: [(u16, Action); 9] = [
+const PRESS: [(u16, Action); 8] = [
     (A, Action::Activate),
     (B, Action::Back),
     (X, Action::Details),
@@ -40,7 +40,6 @@ const PRESS: [(u16, Action); 9] = [
     (RB, Action::NextTab),
     (LS, Action::Caps),
     (RS, Action::Symbols),
-    (GUIDE, Action::Guide),
 ];
 const DPAD: [(u16, Action); 4] = [(UP, Action::Up), (DOWN, Action::Down), (LEFT, Action::Left), (RIGHT, Action::Right)];
 
@@ -54,6 +53,8 @@ const REPEAT: f64 = 0.185;
 /// Holding a direction speeds up after this many steps.
 const HURRY_AFTER: u32 = 7;
 const HURRY: f64 = 0.090;
+/// Holding the Guide button this long asks for the power options.
+const HOLD: f64 = 0.6;
 
 /// A direction that repeats while held.
 #[derive(Default)]
@@ -95,6 +96,8 @@ pub struct Pad {
     rt: bool,
     /// Back and Start were pressed together, so letting them go means nothing.
     chord: bool,
+    /// Since when the Guide button, or Back and Start, are down, and whether that was long enough already.
+    guide: Option<(f64, bool)>,
     left_dir: Option<Action>,
     right_dir: Option<Action>,
     moving: Held,
@@ -102,9 +105,9 @@ pub struct Pad {
 }
 
 impl Pad {
-    /// Something is held down that will repeat without the controller reporting a change.
+    /// Something is held down that will do more without the controller reporting a change.
     pub fn repeating(&self) -> bool {
-        self.moving.dir.is_some() || self.paging.dir.is_some()
+        self.moving.dir.is_some() || self.paging.dir.is_some() || matches!(self.guide, Some((_, false)))
     }
 
     /// `live` is false while a game has the controller. Only the Guide works then, and a button
@@ -116,10 +119,7 @@ impl Pad {
 
         let both = BACK | START;
         if s.buttons & both == both {
-            if !self.chord {
-                self.chord = true;
-                send(Action::Guide);
-            }
+            self.chord = true;
         } else if s.buttons & both == 0 {
             if !self.chord && live {
                 // These act on release, because until then they might be half of the pair.
@@ -132,6 +132,23 @@ impl Pad {
             self.chord = false;
         }
 
+        // A press opens the Guide when it is let go, because until then it might become a hold.
+        let down = s.buttons & GUIDE != 0 || s.buttons & both == both;
+        match self.guide {
+            None if down => self.guide = Some((now, false)),
+            Some((since, false)) if down && now >= since + HOLD => {
+                self.guide = Some((since, true));
+                send(Action::Power);
+            }
+            Some((_, held)) if !down => {
+                self.guide = None;
+                if !held {
+                    send(Action::Guide);
+                }
+            }
+            _ => {}
+        }
+
         let level = |v: f32, was: bool| v > if was { TRIGGER_OFF } else { TRIGGER_ON };
         let (lt, rt) = (level(s.lt, self.lt), level(s.rt, self.rt));
         let (lt_down, rt_down) = (lt && !self.lt, rt && !self.rt);
@@ -141,7 +158,7 @@ impl Pad {
         self.right_dir = stick(s.right, self.right_dir);
 
         for (b, a) in PRESS {
-            if pressed & b != 0 && (live || a == Action::Guide) {
+            if live && pressed & b != 0 {
                 send(a);
             }
         }
@@ -223,9 +240,26 @@ mod tests {
         for first in [BACK, START] {
             let mut p = Pad::default();
             assert_eq!(play(&mut p, btn(first), 1.0, true), []);
-            assert_eq!(play(&mut p, btn(BACK | START), 1.1, true), [Action::Guide]);
-            assert_eq!(play(&mut p, btn(first), 1.2, true), []);
+            assert_eq!(play(&mut p, btn(BACK | START), 1.1, true), []);
+            assert_eq!(play(&mut p, btn(first), 1.2, true), [Action::Guide]);
             assert_eq!(play(&mut p, btn(0), 1.3, true), []);
+        }
+    }
+
+    #[test]
+    fn holding_the_guide_button_asks_for_the_power_options_once() {
+        for (b, live) in [(GUIDE, true), (GUIDE, false), (BACK | START, true), (BACK | START, false)] {
+            let mut p = Pad::default();
+            assert_eq!(play(&mut p, btn(b), 1.0, live), []);
+            assert!(p.repeating(), "looked at again though the controller reports nothing new");
+            assert_eq!(play(&mut p, btn(b), 1.5, live), []);
+            assert_eq!(play(&mut p, btn(b), 1.61, live), [Action::Power]);
+            assert!(!p.repeating());
+            // The launcher has the controller by now.
+            assert_eq!(play(&mut p, btn(b), 3.0, true), []);
+            assert_eq!(play(&mut p, btn(0), 3.1, true), [], "letting go does not open or close the Guide");
+            assert_eq!(play(&mut p, btn(b), 4.0, live), []);
+            assert_eq!(play(&mut p, btn(0), 4.1, live), [Action::Guide]);
         }
     }
 
@@ -233,7 +267,8 @@ mod tests {
     fn a_game_keeps_the_controller_except_for_the_guide() {
         let mut p = Pad::default();
         assert_eq!(play(&mut p, Snap { buttons: A | LEFT, lt: 1.0, right: (1.0, 0.0), ..Default::default() }, 1.0, false), []);
-        assert_eq!(play(&mut p, btn(A | LEFT | GUIDE), 2.0, false), [Action::Guide]);
+        assert_eq!(play(&mut p, btn(A | LEFT | GUIDE), 2.0, false), []);
+        assert_eq!(play(&mut p, btn(A | LEFT), 2.1, false), [Action::Guide]);
         // Back in the launcher with A and left still down.
         assert_eq!(play(&mut p, btn(A | LEFT), 3.0, true), []);
         assert_eq!(play(&mut p, btn(0), 3.1, true), []);

@@ -14,6 +14,7 @@ mod input;
 mod interlude;
 mod lang;
 mod library;
+mod log;
 mod lists;
 mod looks;
 mod media;
@@ -35,6 +36,7 @@ mod state;
 mod times;
 mod tube;
 mod update;
+mod xbox;
 
 use library::Game;
 use lists::{File, Keys};

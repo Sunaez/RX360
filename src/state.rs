@@ -5,7 +5,7 @@ use crate::{
     audio::{Sound, SoundSet},
     friends::Friends,
     guide::{Control, Guide, MediaKey, Player, Power},
-    library::{Book, Game, Source, Swap, unix_now},
+    library::{Book, Game, Problem, Source, Swap, unix_now},
     lists::{Answer, Entry, Keys, Question},
     looks::{ACCENTS, Buttons, Corners, DateStyle, GuideColours, Look, Motion, Names, Pattern, Selected, Sites},
     osk::Osk,
@@ -504,7 +504,7 @@ pub struct State {
     pub entry: Option<Entry>,
     pub question: Option<Question>,
     /// Waiting for the question that is open to be answered.
-    warnings: std::collections::VecDeque<String>,
+    warnings: std::collections::VecDeque<Problem>,
     pub(crate) last_ticket: u64,
     pub pads: Option<Pads>,
     pub friends: Friends,
@@ -1155,19 +1155,19 @@ impl State {
     }
 
     /// Say that something is wrong with a file, in a box that stays until it is answered. Several
-    /// take their turn.
-    pub fn warn(&mut self, text: String, now: f64) {
-        if self.question.as_ref().is_none_or(|q| q.text != text) && !self.warnings.contains(&text) {
-            self.warnings.push_back(text);
+    /// take their turn. The box opens with the next frame, by when the language has been chosen.
+    pub fn warn(&mut self, problem: Problem) {
+        let open = self.question.as_ref().is_some_and(|q| q.text == problem.words());
+        if !open && !self.warnings.contains(&problem) {
+            self.warnings.push_back(problem);
         }
-        self.next_warning(now);
     }
 
     pub(crate) fn next_warning(&mut self, now: f64) {
         if self.question.is_none()
-            && let Some(text) = self.warnings.pop_front()
+            && let Some(p) = self.warnings.pop_front()
         {
-            self.question = Some(Question { title: t!("File problem"), text, answers: vec![("OK", Answer::Nothing)], sel: 0, opened: now });
+            self.question = Some(Question { title: t!("File problem"), text: p.words(), answers: vec![("OK", Answer::Nothing)], sel: 0, opened: now });
         }
     }
 
@@ -1639,16 +1639,23 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn warnings_wait_their_turn_and_stay_until_answered() {
+    fn warnings_wait_their_turn_and_are_worded_when_shown() {
         let mut s = State::new(Layout::built_in(), Settings::default(), 0.0);
-        s.warn("one".into(), 1.0);
-        s.warn("two".into(), 1.0);
-        s.warn("two".into(), 1.0);
+        let one = Problem::Mistake("games.json".into(), 2);
+        let two = Problem::Damaged("settings.json".into(), "settings-damaged.json".into());
+        s.warn(one.clone());
+        s.warn(two.clone());
+        s.warn(two.clone());
+        assert!(s.question.is_none(), "not before the first frame");
+        // As at start-up: the language is chosen after the problems are found.
+        crate::lang::choose("de", std::path::Path::new("none"));
         s.tick(100.0);
-        assert_eq!(s.question.as_ref().map(|q| q.text.as_str()), Some("one"));
+        let shown = s.question.as_ref().map(|q| q.text.clone()).unwrap();
+        assert!(shown.starts_with("games.json hat einen Fehler in Zeile 2"), "{shown}");
+        crate::lang::choose("en", std::path::Path::new("none"));
         s.input(Action::Activate, 101.0);
         s.tick(101.0);
-        assert_eq!(s.question.as_ref().map(|q| q.text.as_str()), Some("two"));
+        assert_eq!(s.question.as_ref().map(|q| q.text.clone()), Some(two.words()));
         s.input(Action::Back, 102.0);
         s.tick(102.0);
         assert!(s.question.is_none(), "the same one is only said once");

@@ -3,7 +3,7 @@
 use crate::{
     anim::Tween,
     audio::Sound,
-    library::Book,
+    library::{Book, Problem},
     lists::{Answer, EntryFor, List, Question},
     looks::ACCENTS,
     shelf::Screen,
@@ -53,14 +53,14 @@ pub fn home(dir: &Path, id: &str) -> PathBuf {
 }
 
 /// A file that may not be there. What is wrong with a damaged one is added to `problems`.
-fn read<T: serde::de::DeserializeOwned>(p: &Path, problems: &mut Vec<String>) -> Option<T> {
+fn read<T: serde::de::DeserializeOwned>(p: &Path, problems: &mut Vec<Problem>) -> Option<T> {
     crate::library::read_kept(p).unwrap_or_else(|e| {
         problems.push(e);
         None
     })
 }
 
-pub fn load(dir: &Path, problems: &mut Vec<String>) -> People {
+pub fn load(dir: &Path, problems: &mut Vec<Problem>) -> People {
     let mut p: People = read(&dir.join("profiles.json"), problems).unwrap_or_default();
     // The names of folders, so nothing that leads somewhere else.
     let safe = |id: &str| id.len() < 12 && id.bytes().all(|b| b.is_ascii_digit());
@@ -97,7 +97,7 @@ fn shared(from: &Settings, to: Settings) -> Settings {
 }
 
 /// Nothing if this is the first start.
-pub fn settings(dir: &Path, id: &str, problems: &mut Vec<String>) -> Option<Settings> {
+pub fn settings(dir: &Path, id: &str, problems: &mut Vec<Problem>) -> Option<Settings> {
     let first: Option<Settings> = read(&dir.join("settings.json"), problems);
     if id.is_empty() {
         return first;
@@ -109,13 +109,13 @@ pub fn save_settings(dir: &Path, id: &str, s: &Settings) -> Result<(), String> {
     if !id.is_empty() {
         crate::library::save(&home(dir, id).join("settings.json"), s)?;
         // The first one's own choices are in there too, so a damaged file is not simply replaced.
-        let first: Settings = crate::library::read_kept(&dir.join("settings.json"))?.unwrap_or_default();
+        let first: Settings = crate::library::read_kept(&dir.join("settings.json")).map_err(|p| p.words())?.unwrap_or_default();
         return crate::library::save(&dir.join("settings.json"), &shared(s, first));
     }
     crate::library::save(&dir.join("settings.json"), s)
 }
 
-pub fn book(dir: &Path, id: &str) -> Result<Book, String> {
+pub fn book(dir: &Path, id: &str) -> Result<Book, Problem> {
     crate::library::read_kept(&home(dir, id).join("library.json")).map(Option::unwrap_or_default)
 }
 

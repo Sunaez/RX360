@@ -85,7 +85,7 @@ pub enum Msg {
     /// Something went wrong out of sight.
     Say(String),
     /// A file the user can put right has something wrong with it.
-    Mistake(String),
+    Mistake(library::Problem),
     /// The program was started again while this copy was running.
     Show,
     /// Windows wants the program to stop.
@@ -487,7 +487,7 @@ impl App {
         let now = self.now();
         self.state.become_person(id, settings, book, now);
         for p in problems {
-            self.state.warn(p, now);
+            self.state.warn(p);
         }
         self.save_people();
         self.use_sounds();
@@ -1391,9 +1391,8 @@ impl ApplicationHandler<Msg> for App {
                 self.chosen(what, path, game);
                 self.after(el);
             }
-            Msg::Mistake(text) => {
-                let now = self.now();
-                self.state.warn(text, now);
+            Msg::Mistake(p) => {
+                self.state.warn(p);
                 self.redraw();
             }
             Msg::Say(text) => {
@@ -1618,7 +1617,7 @@ fn main() {
     });
     let layout = match fs::read_to_string(dir.join("layout.json")) {
         Ok(t) => Layout::parse(&t).unwrap_or_else(|e| {
-            problems.push(format!("layout.json ignored: {e}"));
+            problems.push(library::Problem::Layout(e.to_string()));
             Layout::built_in()
         }),
         Err(_) => Layout::built_in(),
@@ -1667,7 +1666,7 @@ fn main() {
         state.ask_startup(0.0);
     }
     for p in problems {
-        state.warn(p, 0.0);
+        state.warn(p);
     }
     if has("--windowed") {
         state.settings.fullscreen = false;

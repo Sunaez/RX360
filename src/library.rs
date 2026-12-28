@@ -223,8 +223,32 @@ pub fn scan_steam(steam: &Path) -> Vec<Game> {
     games
 }
 
+/// What is wrong with one of the files. It is only put into words when it is shown: that happens on
+/// the thread that knows the language, after one has been chosen.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Problem {
+    /// Its name, and why.
+    Unreadable(String, String),
+    /// Its name, and the name it is now kept under.
+    Damaged(String, String),
+    /// Its name, and the line.
+    Mistake(String, usize),
+    Layout(String),
+}
+
+impl Problem {
+    pub fn words(&self) -> String {
+        match self {
+            Self::Unreadable(name, why) => t!("{} could not be read: {}", name, why),
+            Self::Damaged(name, aside) => t!("{} is damaged, so RX360 started without it. The old file is kept as {}.", name, aside),
+            Self::Mistake(name, line) => t!("{} has a mistake on line {}, so what you added to it is not shown. Correct it, then choose Rescan Games.", name, line),
+            Self::Layout(why) => format!("layout.json ignored: {why}"),
+        }
+    }
+}
+
 /// Steam games plus the user's own `games.json`, sorted by title, and what is wrong with that file.
-pub fn load(data_dir: &Path) -> (Vec<Game>, Option<String>) {
+pub fn load(data_dir: &Path) -> (Vec<Game>, Option<Problem>) {
     let mut games = crate::platform::steam_dir().map(|d| scan_steam(&d)).unwrap_or_default();
     let problem = own(&data_dir.join("games.json")).map(|v| games.extend(v)).err();
     sort(&mut games);
@@ -241,13 +265,12 @@ fn name_of(file: &Path) -> String {
 }
 
 /// One of the launcher's own files, or nothing if there is none yet. A damaged one is moved out of
-/// the way, so that the next save does not write over what a person could still rescue. The error
-/// says so, in words for the screen.
-pub fn read_kept<T: serde::de::DeserializeOwned>(file: &Path) -> Result<Option<T>, String> {
+/// the way, so that the next save does not write over what a person could still rescue.
+pub fn read_kept<T: serde::de::DeserializeOwned>(file: &Path) -> Result<Option<T>, Problem> {
     let text = match fs::read(file) {
         Ok(b) => String::from_utf8_lossy(&b).into_owned(),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(t!("{} could not be read: {}", name_of(file), e)),
+        Err(e) => return Err(Problem::Unreadable(name_of(file), e.to_string())),
     };
     match parse(&text) {
         Ok(v) => Ok(Some(v)),
@@ -259,8 +282,8 @@ pub fn read_kept<T: serde::de::DeserializeOwned>(file: &Path) -> Result<Option<T
                 .find(|p| !p.exists())
                 .unwrap();
             Err(match fs::rename(file, &aside) {
-                Ok(()) => t!("{} is damaged, so RX360 started without it. The old file is kept as {}.", name_of(file), name_of(&aside)),
-                Err(_) => t!("{} could not be read: {}", name_of(file), e),
+                Ok(()) => Problem::Damaged(name_of(file), name_of(&aside)),
+                Err(_) => Problem::Unreadable(name_of(file), e.to_string()),
             })
         }
     }
@@ -268,13 +291,13 @@ pub fn read_kept<T: serde::de::DeserializeOwned>(file: &Path) -> Result<Option<T
 
 /// The user's own list, `games.json` or `apps.json`. One with a mistake in it stays where it is,
 /// to be put right.
-pub fn own(file: &Path) -> Result<Vec<Game>, String> {
+pub fn own(file: &Path) -> Result<Vec<Game>, Problem> {
     let text = match fs::read(file) {
         Ok(b) => String::from_utf8_lossy(&b).into_owned(),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
-        Err(e) => return Err(t!("{} could not be read: {}", name_of(file), e)),
+        Err(e) => return Err(Problem::Unreadable(name_of(file), e.to_string())),
     };
-    let mut v: Vec<Game> = parse(&text).map_err(|e| t!("{} has a mistake on line {}, so what you added to it is not shown. Correct it, then choose Rescan Games.", name_of(file), e.line()))?;
+    let mut v: Vec<Game> = parse(&text).map_err(|e| Problem::Mistake(name_of(file), e.line()))?;
     for g in &mut v {
         g.place = Some(PathBuf::from(&g.target)).filter(|p| p.is_file());
     }
@@ -427,7 +450,7 @@ mod tests {
         assert_eq!(read_kept::<Value>(&f), Ok(Some(json!({ "a": 1 }))), "saved by Notepad");
         for (bad, aside) in [("{one", "settings-damaged.json"), ("{two", "settings-damaged-2.json")] {
             fs::write(&f, bad).unwrap();
-            let said = read_kept::<Value>(&f).unwrap_err();
+            let said = read_kept::<Value>(&f).unwrap_err().words();
             assert!(said.contains(aside), "{said}");
             assert!(!f.exists());
             assert_eq!(fs::read_to_string(d.join(aside)).unwrap(), bad);
@@ -442,7 +465,7 @@ mod tests {
         let f = d.join("games.json");
         let bad = "[\n{ \"title\": \"A\", \"target\": \"C:\\Games\\a.exe\" }]";
         fs::write(&f, bad).unwrap();
-        let said = own(&f).unwrap_err();
+        let said = own(&f).unwrap_err().words();
         assert!(said.starts_with("games.json has a mistake on line 2"), "{said}");
         assert_eq!(fs::read_to_string(&f).unwrap(), bad);
         fs::remove_dir_all(d).unwrap();

@@ -779,22 +779,9 @@ fn person_rect(i: usize) -> [f64; 4] {
     [LIST_X + (i % CARDS.0) as f64 * (w + CARD_GAP), LIST_Y + (i / CARDS.0) as f64 * (h + CARD_GAP), w, h]
 }
 
-/// Steam's mark on its dark blue, in the corner of the account's picture if there is one.
-fn steam_art(l: &mut Layer, g: &Group, [x, y, w, h]: [f64; 4], picture: Option<String>) {
-    let (light, dark) = (hex(0x2A475E), hex(0x1B2838));
-    match picture {
-        Some(p) => {
-            l.image(g, [x, y, w, h], p);
-            let k = w * 0.3;
-            let at = [x + w - k - 4.0, y + h - k - 4.0, k, k];
-            l.round(g, at, dark, k / 2.0);
-            l.image(g, [at[0] + 3.0, at[1] + 3.0, k - 6.0, k - 6.0], "logo:steam".into());
-        }
-        None => {
-            l.grad(g, [x, y, w, h], light, dark, [1.0, 1.0]);
-            l.image(g, [x + w * 0.16, y + h * 0.16, w * 0.68, h * 0.68], "logo:steam".into());
-        }
-    }
+/// Steam's mark in the bottom right corner of the card of the Steam account.
+fn steam_mark(l: &mut Layer, g: &Group, [x, y, w, h]: [f64; 4]) {
+    l.image(g, [x + w - 34.0, y + h - 34.0, 26.0, 26.0], "logo:steam".into());
 }
 
 /// The very first start: who is signing in.
@@ -810,7 +797,8 @@ fn welcome(l: &mut Layer, s: &State, v: &List, g: &Group) {
         let steam = s.profile.as_ref();
         let (name, what) = match c {
             Welcome::Steam => {
-                steam_art(l, g, art, steam.and_then(|p| p.picture.as_ref()).map(|p| file(p)));
+                gamer(l, s, g, art, steam.and_then(|p| p.picture.as_ref()).map(|p| file(p)));
+                steam_mark(l, g, r);
                 (steam.map_or(String::new(), |p| p.name.clone()), "Steam profile")
             }
             Welcome::Default => {
@@ -851,11 +839,10 @@ fn people(l: &mut Layer, s: &State, v: &List, pics: Pictures, g: &Group) {
         };
         let current = p.id == s.people.current;
         let picture = if current { pics("gamer") } else { p.picture.as_ref().map(|p| file(p)) };
+        gamer(l, s, g, art, picture);
         // The first profile is the one of the Steam account, unless it was chosen otherwise.
         if p.id.is_empty() && !p.plain && s.profile.is_some() {
-            steam_art(l, g, art, picture);
-        } else {
-            gamer(l, s, g, art, picture);
+            steam_mark(l, g, r);
         }
         l.raw(g, &s.person_name(i), 18.0, 600, WHITE, x + 8.0, y + h - 60.0, Align::Centre, w - 16.0, 1);
         if current && !s.signed_out {

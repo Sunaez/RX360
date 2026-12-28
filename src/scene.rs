@@ -209,6 +209,8 @@ impl Layer {
     /// A name, or a text that is in the right language already.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn raw(&mut self, g: &Group, s: &str, size: f64, weight: u16, mut colour: Rgba, x: f64, y: f64, align: Align, width: f64, lines: usize) {
+        // Light, regular and semibold are what `platform::fonts` reads on Windows.
+        debug_assert!(matches!(weight, 300 | 400 | 600), "no font of weight {weight} for {s}");
         if s.is_empty() || g.a <= 0.0 {
             return;
         }
@@ -1484,6 +1486,30 @@ mod tests {
                     }
                 }
             }
+        }
+        // Achievements: without a key, while asking, when it fails, and with one that is secret.
+        {
+            use crate::achievements::{Achievement, Reply};
+            let mut s = state(10);
+            s.open_achievements(1, "G001".into(), t);
+            draw(&s, t + 0.5);
+            s.settings.steam_key = "0".repeat(32);
+            s.look_for_achievements();
+            draw(&s, t + 0.5);
+            s.achievements_reply(Reply::Failed(1, "This game has no achievements."), t);
+            draw(&s, t + 0.5);
+            let list = vec![Achievement { secret: true, ..Default::default() }, Achievement { unlocked: Some(1), players: Some(13), ..Default::default() }];
+            s.achievements_reply(Reply::List { app: 1, list }, t);
+            draw(&s, t + 0.5);
+            s.input(Action::Details, t + 1.0);
+            draw(&s, t + 1.5);
+            s.screens.clear();
+            s.open_all_achievements(t);
+            draw(&s, t + 0.5);
+            s.achievements_reply(Reply::AllGames(None), t);
+            draw(&s, t + 0.5);
+            s.set_games(vec![]);
+            draw(&s, t + 0.5);
         }
         // The Guide, over the dashboard and over a game.
         for over in [false, true] {

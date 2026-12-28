@@ -4,6 +4,9 @@ What is under a version here is what its release says on GitHub.
 
 ## Not released yet
 
+- A Steam game's achievements are shown in RX360, with their pictures, descriptions, how many players have
+  them and when you unlocked them.
+- Achievements in the Guide, under Profile: all your Steam games, with how far along you are in each.
 - Hold the Guide button, or Back + Start, for one second for the power menu: turn off the controller, or let the PC
   sleep, restart, shut down or sign out. It is also in the Guide under Settings > Power.
 - Exit Dashboard, in the power menu, puts the dashboard away while the Guide button goes on working.

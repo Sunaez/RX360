@@ -7,7 +7,7 @@ use crate::{
     osk::Osk,
     play::Open,
     shelf::{Screen, Which, keep_in_view},
-    state::{Action, Effect, Ref, State, YOUTUBE},
+    state::{Action, Effect, Ref, State, What, YOUTUBE},
     t,
 };
 
@@ -73,6 +73,13 @@ pub enum Answer {
     TubeSite,
     OpenYoutube,
     SkipUpdate,
+    /// Of RX360 itself.
+    UpdateNow,
+    UpdatePage,
+    UpdateNotes,
+    UpdateSkip,
+    Uninstall,
+    ShowProgram,
     Remove { app: bool, target: String },
     /// Whether this copy of the program is to start with Windows.
     StartHere(bool),
@@ -334,6 +341,12 @@ impl State {
                     Answer::Nothing => {}
                     Answer::TubePage => self.youtube_page(now),
                     Answer::TubeSite => self.youtube_site(now),
+                    Answer::UpdateNow => self.download_update(now),
+                    Answer::UpdatePage | Answer::UpdateNotes => self.update_page(),
+                    Answer::UpdateSkip => self.skip_update(),
+                    // Windows' own list, where it is uninstalled.
+                    Answer::Uninstall => self.fx.push(Effect::Open { target: "ms-settings:appsfeatures".into(), args: String::new(), what: What::Link }),
+                    Answer::ShowProgram => self.fx.push(Effect::ShowFile(std::env::current_exe().unwrap_or_default())),
                     Answer::GoTo(o) => {
                         self.stop_closing();
                         self.enter(o, now);

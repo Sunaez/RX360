@@ -88,6 +88,9 @@ pub enum Item {
     DataFolder,
     Website,
     About,
+    Update,
+    AutoUpdate,
+    Uninstall,
     Exit,
 }
 
@@ -124,7 +127,7 @@ impl Page {
             Page::Library => &[Artwork, GridKey, AddGame, AddApp, Hidden, ClearRecent, Rescan],
             Page::Launching => &[LaunchScreen, Hide, ComeBack, Sites],
             Page::Startup => &[Startup, Boot],
-            Page::System => &[DataFolder, Website, About, Exit],
+            Page::System => &[DataFolder, Website, About, Update, AutoUpdate, Uninstall, Exit],
         }
     }
 }
@@ -146,6 +149,7 @@ const GAPS: [(&str, u8); 4] = [("No gap", 0), ("Small", 3), ("Medium", 6), ("Lar
 pub const TEXT_SIZES: [u8; 4] = [100, 110, 120, 130];
 /// What the clock looks like: an example, whether it shows, and whether it goes up to 24.
 const CLOCKS: [(&str, bool, bool); 3] = [("8:45 PM", true, false), ("20:45", true, true), ("Off", false, false)];
+use crate::update::Stage as Updating;
 const WEBSITE: &str = "https://github.com/Sunaez/RX360";
 
 fn step<T: PartialEq>(all: &[T], now: &T, forward: bool) -> usize {
@@ -294,6 +298,22 @@ impl State {
             Item::DataFolder => ("folder", "Open the data folder", none(), "Settings, artwork and pictures of your own are kept there."),
             Item::Website => ("globe", "RX360 on GitHub", none(), "New versions, help and the source code."),
             Item::About => ("info", "Version", env!("CARGO_PKG_VERSION").into(), "RX360, after DashX360 by zivvoz."),
+            Item::Update => {
+                let new = self.update.latest.as_deref().unwrap_or_default();
+                let (label, value) = match self.update.stage {
+                    Updating::Newer => ("Update RX360", t!("Version {}", new)),
+                    Updating::Ready(_) => ("Install the update", t!("Version {}", new)),
+                    Updating::Unknown => ("Check for updates", none()),
+                    Updating::Checking => ("Check for updates", tr("Checking")),
+                    Updating::UpToDate => ("Check for updates", tr("Up to date")),
+                    Updating::Downloading => ("Update RX360", tr("Downloading")),
+                    Updating::Installing => ("Update RX360", tr("Installing")),
+                    Updating::Failed => ("Check for updates", tr("Did not work")),
+                };
+                ("refresh", label, value, "Looks on GitHub for a newer version of RX360, and can install it for you.")
+            }
+            Item::AutoUpdate => ("globe", "Check automatically", on(s.check_updates), "Looks for a newer RX360 when the dashboard is opened. Nothing is installed without asking you."),
+            Item::Uninstall => ("close", "Uninstall RX360", none(), "Removes RX360 from this PC. Your settings, pins and pictures are kept."),
             Item::Exit => ("power", "Exit", none(), "Turns the launcher off. The Guide button does nothing until it is started again."),
         };
         use Item::*;
@@ -301,7 +321,7 @@ impl State {
             i,
             Theme | Background | Pattern | Dim | Accent | Style | Opacity | Corners | Gap | Selected | Names | Brands | GuideColours | AskWho | Sounds | SoundSet | Volume
                 | Fullscreen | Screen | Clock | Date | Buttons | StartIn | Meter | Language | TextSize | Contrast | Motion | LaunchScreen | Hide | ComeBack | Sites | Artwork
-                | Startup | Boot
+                | Startup | Boot | AutoUpdate
         );
         Shown { label, value, help, steps, icon }
     }
@@ -316,6 +336,7 @@ impl State {
         }
         match i {
             Item::Pattern => turn!(pattern, Pattern),
+            Item::AutoUpdate => self.settings.check_updates ^= true,
             Item::Corners => turn!(corners, Corners),
             Item::Selected => turn!(selected, Selected),
             Item::Names => turn!(names, Names),
@@ -487,6 +508,15 @@ impl State {
             Item::Website => self.run(TileAction::Open(WEBSITE.into()), now),
             Item::About => self.run(TileAction::About, now),
             Item::Exit => self.run(TileAction::Exit, now),
+            Item::Update => self.update_row(now),
+            Item::Uninstall => {
+                let (first, text) = if self.update.installed {
+                    (("Open Installed apps", Answer::Uninstall), t!("Windows opens its list of apps. Choose Uninstall next to RX360 there."))
+                } else {
+                    (("Show the file", Answer::ShowProgram), t!("This copy was not installed. Turn off Start with Windows, close RX360, and delete the file."))
+                };
+                self.question = Some(Question { title: t!("Uninstall RX360?"), text, answers: vec![first, ("Keep it", Answer::Nothing)], sel: 1, opened: now });
+            }
             Item::Reset => {
                 let d = Settings::default();
                 Look::default().put_on(&mut self.settings);

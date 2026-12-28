@@ -86,6 +86,8 @@ fn shared(from: &Settings, to: Settings) -> Settings {
         startup_exe: f.startup_exe,
         startup_listed: f.startup_listed,
         tube_skip: f.tube_skip,
+        check_updates: f.check_updates,
+        update_skip: f.update_skip,
         screen: f.screen,
         place: f.place,
         ..to

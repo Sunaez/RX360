@@ -4,6 +4,10 @@ What is under a version here is what its release says on GitHub.
 
 ## Not released yet
 
+- RX360 can update itself. When the dashboard is opened it looks for a newer version, and Update now downloads
+  it, checks it, installs it and opens RX360 again. Settings > System has Check for updates, and a switch to stop
+  checking on its own.
+- Settings > System > Uninstall RX360 opens Windows' list of installed apps.
 - Hold the Guide button, or Back + Start, for one second for the power menu: turn off the controller, or let the PC
   sleep, restart, shut down or sign out. It is also in the Guide under Settings > Power.
 - Exit Dashboard, in the power menu, puts the dashboard away while the Guide button goes on working.

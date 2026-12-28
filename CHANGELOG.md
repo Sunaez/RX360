@@ -2,7 +2,7 @@
 
 What is under a version here is what its release says on GitHub.
 
-## Unreleased
+## 0.8.2
 
 - New animations for starting, signing in, putting the dashboard away and turning the launcher off. At the
   start, streaks of light circle in, and the name comes out of a flash.

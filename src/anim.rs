@@ -19,6 +19,16 @@ pub fn set_pace(p: f64) {
     PACE.set(p);
 }
 
+/// How many times faster than usual everything moves.
+pub fn pace() -> f64 {
+    PACE.get()
+}
+
+/// How far along something is that began `t` seconds ago, from 0 to 1 and at a steady rate.
+pub fn linear(t: f64, dur: f64) -> f64 {
+    if t <= 0.0 { 0.0 } else { (t / dur * PACE.get()).min(1.0) }
+}
+
 impl Ease {
     pub fn at(self, t: f64) -> f64 {
         // At the very start, even without movement, everything is where it was.

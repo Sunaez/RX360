@@ -372,8 +372,6 @@ Dark	Oscuros	Sombres	Dunkel	Scuri	Escuras
 Open the themes folder	Abrir la carpeta de temas	Ouvrir le dossier des thèmes	Design-Ordner öffnen	Apri la cartella dei temi	Abrir a pasta de temas
 Switch profile	Cambiar de perfil	Changer de profil	Profil wechseln	Cambia profilo	Trocar de perfil
 Everyone can have pins, a history, a theme and a picture of their own. Games and apps are shared.	Cada persona puede tener sus favoritos, su historial, su tema y su imagen. Los juegos y las apps se comparten.	Chacun peut avoir ses favoris, son historique, son thème et son image. Les jeux et les applis sont partagés.	Alle können eigene Pins, einen eigenen Verlauf, ein eigenes Design und ein eigenes Bild haben. Spiele und Apps teilt ihr euch.	Ognuno può avere preferiti, cronologia, tema e immagine propri. Giochi e app sono in comune.	Cada pessoa pode ter seus favoritos, histórico, tema e imagem. Jogos e apps são compartilhados.
-Ask who is playing	Preguntar quién juega	Demander qui joue	Fragen, wer spielt	Chiedi chi gioca	Perguntar quem joga
-Shows the profiles each time the dashboard is opened, if there is more than one.	Muestra los perfiles cada vez que se abre el panel, si hay más de uno.	Affiche les profils à chaque ouverture du tableau de bord, s'il y en a plusieurs.	Zeigt die Profile bei jedem Öffnen des Dashboards, wenn es mehrere gibt.	Mostra i profili ogni volta che si apre la dashboard, se sono più di uno.	Mostra os perfis sempre que o painel é aberto, se houver mais de um.
 Choose my picture	Elegir mi imagen	Choisir mon image	Eigenes Bild wählen	Scegli la mia immagine	Escolher minha imagem
 Darken pictures	Oscurecer imágenes	Assombrir les images	Bilder abdunkeln	Scurisci le immagini	Escurecer imagens
 Tile colour	Color de los iconos	Couleur des vignettes	Kachelfarbe	Colore dei riquadri	Cor dos blocos
@@ -658,3 +656,21 @@ File problem	Error de archivo	Problème de fichier	Dateiproblem	Errore di file	E
 {} is damaged, so RX360 started without it. The old file is kept as {}.	{} está dañado, así que RX360 se abrió sin él. El archivo anterior se guarda como {}.	{} est endommagé, RX360 a donc démarré sans lui. L'ancien fichier est conservé sous le nom {}.	{} ist beschädigt, daher wurde RX360 ohne die Datei gestartet. Die alte Datei bleibt als {} erhalten.	{} è danneggiato, quindi RX360 è stato avviato senza. Il vecchio file è conservato come {}.	{} está danificado, então o RX360 iniciou sem ele. O arquivo antigo foi guardado como {}.
 {} has a mistake on line {}, so what you added to it is not shown. Correct it, then choose Rescan Games.	{} tiene un error en la línea {}, así que no se muestra lo que añadiste. Corrígelo y elige Volver a buscar juegos.	{} contient une erreur à la ligne {}, vos ajouts ne sont donc pas affichés. Corrigez-la, puis choisissez Rechercher à nouveau.	{} hat einen Fehler in Zeile {}, daher wird das Hinzugefügte nicht angezeigt. Korrigiere ihn und wähle dann Spiele neu suchen.	{} ha un errore alla riga {}, quindi ciò che hai aggiunto non è mostrato. Correggilo, poi scegli Cerca di nuovo i giochi.	{} tem um erro na linha {}, então o que você adicionou não aparece. Corrija e escolha Procurar jogos novamente.
 OK	OK	OK	OK	OK	OK
+Sign In	Iniciar sesión	Se connecter	Anmelden	Accedi	Entrar
+Sign In ({} profiles)	Iniciar sesión ({} perfiles)	Se connecter ({} profils)	Anmelden ({} Profile)	Accedi ({} profili)	Entrar ({} perfis)
+Signed out	Sesión cerrada	Déconnecté	Abgemeldet	Disconnesso	Sessão encerrada
+Create Profile	Crear perfil	Créer un profil	Profil erstellen	Crea profilo	Criar perfil
+Yes	Sí	Oui	Ja	Sì	Sim
+No	No	Non	Nein	No	Não
+Are you sure you want to sign out? Games that are open stay open.	¿Seguro que quieres cerrar la sesión? Los juegos abiertos seguirán abiertos.	Voulez-vous vraiment vous déconnecter ? Les jeux ouverts le restent.	Möchtest du dich wirklich abmelden? Geöffnete Spiele bleiben geöffnet.	Vuoi davvero disconnetterti? I giochi aperti restano aperti.	Tem certeza de que quer sair da conta? Os jogos abertos continuam abertos.
+who's signing in?	¿quién inicia sesión?	qui se connecte ?	wer meldet sich an?	chi accede?	quem vai entrar?
+Choose how to start. You can change this later under Settings > Profile.	Elige cómo empezar. Puedes cambiarlo luego en Ajustes > Perfil.	Choisissez comment commencer. Modifiable plus tard dans Paramètres > Profil.	Wähle, wie du starten willst. Du kannst das später unter Einstellungen > Profil ändern.	Scegli come iniziare. Puoi cambiarlo dopo in Impostazioni > Profilo.	Escolha como começar. Você pode mudar depois em Configurações > Perfil.
+Steam profile	Perfil de Steam	Profil Steam	Steam-Profil	Profilo Steam	Perfil do Steam
+Default profile	Perfil predeterminado	Profil par défaut	Standardprofil	Profilo predefinito	Perfil padrão
+Create a profile	Crear un perfil	Créer un profil	Profil erstellen	Crea un profilo	Criar um perfil
+Skip	Omitir	Passer	Überspringen	Salta	Pular
+Auto Sign-In	Inicio de sesión automático	Connexion automatique	Automatische Anmeldung	Accesso automatico	Entrada automática
+Signs you in without asking when RX360 starts. Only one profile on this PC can have it.	Inicia tu sesión sin preguntar al abrir RX360. Solo un perfil de este PC puede tenerlo.	Vous connecte sans demander au lancement de RX360. Un seul profil de ce PC peut l'avoir.	Meldet dich beim Start von RX360 ohne Nachfrage an. Nur ein Profil auf diesem PC kann das haben.	Accedi senza domande all'avvio di RX360. Solo un profilo di questo PC può averlo.	Entra sem perguntar quando o RX360 inicia. Só um perfil deste PC pode ter isso.
+Welcome	Bienvenido	Bienvenue	Willkommen	Benvenuto	Boas-vindas
+Signing in	Iniciando sesión	Connexion	Anmeldung läuft	Accesso in corso	Entrando
+See you soon	Hasta pronto	À bientôt	Bis bald	A presto	Até logo

@@ -8,7 +8,7 @@ use crate::{
     lang::tr,
     lists::{EntryFor, FRIENDS, List, Purpose, ROWS},
     looks::{self, ACCENTS, Motion, THEMES},
-    people::{CARDS, MOST},
+    people::{CARDS, MOST, Welcome},
     play::{HINT, STARTING_IN, STARTING_OUT},
     settings::{Item, Page},
     scene::*,
@@ -779,7 +779,49 @@ fn person_rect(i: usize) -> [f64; 4] {
     [LIST_X + (i % CARDS.0) as f64 * (w + CARD_GAP), LIST_Y + (i / CARDS.0) as f64 * (h + CARD_GAP), w, h]
 }
 
+/// Steam's mark in the bottom right corner of the card of the Steam account.
+fn steam_mark(l: &mut Layer, g: &Group, [x, y, w, h]: [f64; 4]) {
+    l.image(g, [x + w - 34.0, y + h - 34.0, 26.0, 26.0], "logo:steam".into());
+}
+
+/// The very first start: who is signing in.
+fn welcome(l: &mut Layer, s: &State, v: &List, g: &Group) {
+    l.text(g, "who's signing in?", 44.0, 300, WHITE, LIST_X, 40.0, Align::Left, 900.0, 1);
+    l.text(g, "Choose how to start. You can change this later under Settings > Profile.", 17.0, 400, grey(1.0, 0.8), LIST_X, 106.0, Align::Left, 1100.0, 1);
+    for (i, c) in s.welcome_choices().into_iter().enumerate() {
+        let r = person_rect(i);
+        let [x, y, w, h] = r;
+        panel(l, s, g, r, i == v.sel, 0.38);
+        let k = 128.0;
+        let art = [x + (w - k) / 2.0, y + 20.0, k, k];
+        let steam = s.profile.as_ref();
+        let (name, what) = match c {
+            Welcome::Steam => {
+                gamer(l, s, g, art, steam.and_then(|p| p.picture.as_ref()).map(|p| file(p)));
+                steam_mark(l, g, r);
+                (steam.map_or(String::new(), |p| p.name.clone()), "Steam profile")
+            }
+            Welcome::Default => {
+                gamer(l, s, g, art, None);
+                (crate::platform::user_name(), "Default profile")
+            }
+            Welcome::Create => {
+                l.image(g, [art[0] + 32.0, art[1] + 32.0, 64.0, 64.0], "icon:plus".into());
+                l.text(g, "Create a profile", 18.0, 600, WHITE, x + 8.0, y + h - 60.0, Align::Centre, w - 16.0, 1);
+                continue;
+            }
+        };
+        l.raw(g, &name, 18.0, 600, WHITE, x + 8.0, y + h - 60.0, Align::Centre, w - 16.0, 1);
+        l.text(g, what, 14.0, 400, grey(1.0, 0.85), x + 8.0, y + h - 33.0, Align::Centre, w - 16.0, 1);
+    }
+    let x = button(l, g, 112.0, "A", A, "Choose");
+    button(l, g, x, "B", B, "Skip");
+}
+
 fn people(l: &mut Layer, s: &State, v: &List, pics: Pictures, g: &Group) {
+    if s.welcome {
+        return welcome(l, s, v, g);
+    }
     l.text(g, "who is playing?", 44.0, 300, WHITE, LIST_X, 40.0, Align::Left, 900.0, 1);
     l.text(g, "Everyone has pins, a history, a theme and a picture of their own.", 17.0, 400, grey(1.0, 0.8), LIST_X, 106.0, Align::Left, 1100.0, 1);
     let list = &s.people.list;
@@ -796,9 +838,14 @@ fn people(l: &mut Layer, s: &State, v: &List, pics: Pictures, g: &Group) {
             continue;
         };
         let current = p.id == s.people.current;
-        gamer(l, s, g, art, if current { pics("gamer") } else { p.picture.as_ref().map(|p| file(p)) });
+        let picture = if current { pics("gamer") } else { p.picture.as_ref().map(|p| file(p)) };
+        gamer(l, s, g, art, picture);
+        // The first profile is the one of the Steam account, unless it was chosen otherwise.
+        if p.id.is_empty() && !p.plain && s.profile.is_some() {
+            steam_mark(l, g, r);
+        }
         l.raw(g, &s.person_name(i), 18.0, 600, WHITE, x + 8.0, y + h - 60.0, Align::Centre, w - 16.0, 1);
-        if current {
+        if current && !s.signed_out {
             l.text(g, "Playing now", 14.0, 400, grey(1.0, 0.85), x + 8.0, y + h - 33.0, Align::Centre, w - 16.0, 1);
         }
     }
@@ -959,7 +1006,7 @@ pub fn hit(s: &State, screen: &Screen, x: f64, y: f64, now: f64) -> Option<Hit> 
         Screen::AllAchievements(v) => (0..s.achievement_games().len()).find(|&i| inside(achievement_rect(i, v.scroll.at(now)))).filter(|_| y >= LIST_Y).map(Hit::Row),
         Screen::Settings(p, v) => row(v, LOOK_W, p.items().len()),
         Screen::Gamer(at, v) => (0..s.gamer_cells(*at).len()).find(|&i| inside(cell_rect(*at, i, v.scroll.at(now)))).filter(|_| y >= LIST_Y).map(Hit::Row),
-        Screen::People(_) => (0..(s.people.list.len() + 1).min(MOST)).find(|&i| inside(person_rect(i))).map(Hit::Row),
+        Screen::People(_) => (0..s.people_cards()).find(|&i| inside(person_rect(i))).map(Hit::Row),
         Screen::Friends(v) => (0..s.friends.online.len()).find(|&i| inside(card_rect(i, v.scroll.at(now)))).filter(|_| y >= LIST_Y).map(Hit::Row),
     }
 }

@@ -158,8 +158,19 @@ and Steam's own servers when you look at a folder. They belong to Microsoft and 
 they will be gone if those servers ever stop. The one you choose is kept on your PC.
 
 **Several people** can each have a profile, with pins, a history, a theme, a name and a picture of their own: Settings
-> Profile > Switch profile. RX360 can ask who is playing when it starts. Profiles have no passwords. Removing one moves
+> Profile > Switch profile. The first time RX360 starts, it asks who is
+signing in: your Steam profile, a default one with your Windows name, or a new one. When there is more than one
+profile, it asks who is playing each time it is started or opened again. **Auto Sign-In**, in the Guide under
+Settings > Profile, signs one profile in without asking. Profiles have no passwords. Removing one moves
 its files to `%APPDATA%\RX360\profiles\removed`.
+
+RX360 has short animations of its own when it starts, when someone signs in and when it closes. **A** or **B**
+skips the first two, and Settings > Accessibility > Animations makes them faster or turns them off.
+
+In the Guide, **X** signs out, after asking. Signed out, the Guide offers to sign in or to make a new profile, and
+**X** signs in. Games that are open stay open. **Y** goes to Home. At the top of the Guide is the number of the
+controller you are using: Xbox controllers have the number Windows gives them, and others get the next free one,
+up to 8.
 
 Steam is asked with your Steam number and the app numbers of your games. Microsoft
 only sees which pictures are fetched.

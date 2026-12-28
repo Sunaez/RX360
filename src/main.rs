@@ -11,6 +11,7 @@ mod gamer;
 mod guide;
 mod images;
 mod input;
+mod interlude;
 mod lang;
 mod library;
 mod lists;
@@ -531,6 +532,10 @@ impl App {
         let now = self.now();
         let Some(g) = &self.gfx else { return };
         let w = &g.main.window;
+        // Called back while it was on its way out.
+        if self.state.interlude.is_some_and(|i| i.kind == interlude::Kind::Leaving) {
+            self.state.interlude = None;
+        }
         if std::mem::take(&mut self.state.away) {
             self.hidden = false;
             if self.state.settings.fullscreen {
@@ -538,7 +543,7 @@ impl App {
             }
             w.set_visible(true);
             self.state.entrance.start = now;
-            if self.state.people.ask && self.state.people.list.len() > 1 && self.state.screens.is_empty() {
+            if self.state.people.should_ask() && self.state.screens.is_empty() {
                 self.state.open_people(now);
             }
             // Steam may have started, or someone else signed in, since this program did.
@@ -967,12 +972,12 @@ impl App {
         self.pictures = find_pictures(&self.home);
         // The one who has Steam here is most likely whoever had the launcher first.
         let steam = self.state.profile.as_ref().and_then(|p| p.picture.clone());
-        if let Some(p) = steam.as_ref().filter(|_| self.state.people.current.is_empty() && !self.pictures.contains_key("gamer")) {
+        if let Some(p) = steam.as_ref().filter(|_| self.state.people.current.is_empty() && !self.state.people.list.iter().any(|p| p.id.is_empty() && p.plain) && !self.pictures.contains_key("gamer")) {
             self.pictures.insert("gamer".into(), p.to_string_lossy().into_owned());
         }
         for p in &mut self.state.people.list {
             let own = find_pictures(&people::home(&self.dir, &p.id)).remove("gamer").map(PathBuf::from);
-            p.picture = own.or_else(|| steam.clone().filter(|_| p.id.is_empty()));
+            p.picture = own.or_else(|| steam.clone().filter(|_| p.id.is_empty() && !p.plain));
         }
         if let Some(g) = &mut self.gfx {
             g.renderer.forget_pictures();
@@ -1294,6 +1299,10 @@ impl ApplicationHandler<Msg> for App {
         if self.booting {
             self.show();
         }
+        if !self.state.away {
+            let now = self.now();
+            self.state.start_opening(now);
+        }
         if self.state.away {
             self.start_the_rest("it waits in the background");
         }
@@ -1310,7 +1319,8 @@ impl ApplicationHandler<Msg> for App {
     fn user_event(&mut self, el: &ActiveEventLoop, m: Msg) {
         match m {
             Msg::Hotkey => self.act(Action::Guide, el),
-            Msg::Pad(input::Event::Action(a)) => {
+            Msg::Pad(input::Event::Action(a, pad)) => {
+                self.state.pad_used = Some(pad);
                 self.show_pointer(false);
                 self.act(a, el);
             }
@@ -1444,8 +1454,14 @@ impl ApplicationHandler<Msg> for App {
         match ev {
             WindowEvent::CloseRequested if overlay => self.act(Action::Back, el),
             // Settings > Exit still turns it off.
-            WindowEvent::CloseRequested if self.state.settings.startup => self.hide(),
-            WindowEvent::CloseRequested => el.exit(),
+            WindowEvent::CloseRequested => {
+                let kind = if self.state.settings.startup { interlude::Kind::Leaving } else { interlude::Kind::Exiting };
+                // Nothing can be seen go from a window that is not on the screen.
+                let seen = !self.hidden && self.gfx.as_ref().is_some_and(|g| g.main.window.is_minimized() != Some(true));
+                let now = self.now();
+                self.state.go(kind, seen, now);
+                self.after(el);
+            }
             WindowEvent::Focused(f) => {
                 let had = if overlay { self.overlay_focus } else { self.main_focus };
                 if overlay { self.set_focus(self.main_focus, f) } else { self.set_focus(f, self.overlay_focus) }
@@ -1559,6 +1575,12 @@ impl ApplicationHandler<Msg> for App {
                 self.show();
             }
         }
+        // What waits for an animation happens even if nothing of it gets drawn.
+        let ends = self.state.interlude.map(|i| i.ends());
+        if ends.is_some_and(|t| now >= t) {
+            self.state.tick(now);
+            self.after(el);
+        }
         if seen && now >= self.clock_due {
             self.clock_due = now + (60 - library::unix_now() % 60) as f64 + 0.05;
             if self.set_clock() {
@@ -1589,6 +1611,9 @@ impl ApplicationHandler<Msg> for App {
         }
         if let Some(t) = self.placed {
             next = next.min(t + 1.01);
+        }
+        if let Some(i) = self.state.interlude {
+            next = next.min(i.ends().max(now));
         }
         el.set_control_flow(if next == f64::MAX { ControlFlow::Wait } else { ControlFlow::WaitUntil(self.t0 + Duration::from_secs_f64(next)) });
     }
@@ -1634,6 +1659,8 @@ fn main() {
     let log = dir.clone();
     std::panic::set_hook(Box::new(move |p| report(&log, &format!("RX360 stopped working.\n\n{p}"))));
     let mut problems = vec![];
+    // Nothing has been saved yet, so this is the very first start.
+    let first = !dir.join("profiles.json").exists() && !dir.join("settings.json").exists();
     let people = people::load(&dir, &mut problems);
     let settings: Settings = people::settings(&dir, &people.current, &mut problems).unwrap_or_else(|| {
         let (clock_24, high_contrast, still) = platform::preferences();
@@ -1739,7 +1766,9 @@ fn main() {
     app.load_pictures();
     app.find_own();
     app.restyle();
-    if app.state.people.ask && app.state.people.list.len() > 1 && !background {
+    if first && !background {
+        app.state.open_welcome(0.0);
+    } else if app.state.people.should_ask() && !background {
         app.state.open_people(0.0);
     }
     times::step("everything else is started");

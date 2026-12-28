@@ -1,9 +1,9 @@
 //! Turns the state at a moment in time into a flat list of quads and text.
 //! Coordinates are in the 1280x720 design space.
 use crate::{
-    anim::Ease,
+    anim::{self, Ease},
     brands::brand,
-    guide::{Control, Guide, Inner, MUSIC, OPENING, PAGES, ROWS as GUIDE_ROWS},
+    guide::{CLOSING, Control, Guide, Inner, MUSIC, OPENING, PAGES, ROWS as GUIDE_ROWS},
     lang::tr,
     library::Game,
     looks::{Buttons, Corners, GuideColours, Names, Pattern, Selected},
@@ -107,7 +107,7 @@ fn layers(s: &State) -> Layers {
 
 /// What is drawn over one another. Within a layer, letters are over everything that is not one. So what
 /// covers letters has to be in a layer further up.
-pub const LAYERS: usize = 4;
+pub const LAYERS: usize = 5;
 pub type Layers = [Layer; LAYERS];
 
 #[derive(Default)]
@@ -187,6 +187,10 @@ impl Layer {
     }
     pub(crate) fn image(&mut self, g: &Group, r: [f64; 4], path: String) {
         self.tinted(g, r, path, WHITE);
+    }
+    /// A soft glow around a point.
+    pub(crate) fn push_light(&mut self, g: &Group, (x, y): (f64, f64), r: f64, c: Rgba) {
+        self.push(g, [x - r, y - r, 2.0 * r, 2.0 * r], c, c, [(r * g.s) as f32, 1.0], r, Kind::Light, None);
     }
     pub(crate) fn shadow(&mut self, g: &Group, r: [f64; 4], blur: f64, a: f32) {
         self.push(g, r, [0.0, 0.0, 0.0, a], [0.0, 0.0, 0.0, a], [0.0, 1.0], blur, Kind::Shadow, None);
@@ -693,7 +697,7 @@ pub fn upcoming(s: &State, pics: Pictures) -> Vec<Layers> {
 fn next_screens(s: &State) -> Layers {
     let g = Group { x: 0.0, y: 0.0, s: 1.0, a: 1.0, clip: HUGE };
     let mut out = layers(s);
-    let [l, top, _, over] = &mut out;
+    let [l, top, _, over, _] = &mut out;
     screens::shelf(l, top, s, &s.a_shelf(Which::Games, 0.0), &g, 0.0);
     for (i, r) in s.rows_everywhere().iter().enumerate() {
         over.raw(&g, &r.label, 20.0, 600, WHITE, 438.0, 211.0 + (i % 7) as f64 * GUIDE_ROW, Align::Left, 270.0, 1);
@@ -720,7 +724,7 @@ fn side(s: &State, page: usize) -> String {
 /// The dashboard, raised tiles, what asks for something, and then the Guide and messages on top.
 pub fn build(s: &State, pics: Pictures, now: f64) -> Layers {
     let mut out = layers(s);
-    let [base, top, over, last] = &mut out;
+    let [base, top, over, last, front] = &mut out;
     let full = Group { x: 0.0, y: 0.0, s: 1.0, a: 1.0, clip: HUGE };
     // Behind the launch screen nothing has to be drawn. The game needs the graphics card now.
     if s.live.starting.as_ref().is_some_and(|x| x.leaving.is_none() && now >= x.opened + crate::play::STARTING_IN) {
@@ -729,6 +733,7 @@ pub fn build(s: &State, pics: Pictures, now: f64) -> Layers {
             guide(last, s, pics("gamer"), now);
         }
         toast(last, s, now);
+        crate::interlude::draw(front, s, pics("gamer"), now);
         return out;
     }
 
@@ -774,8 +779,9 @@ pub fn build(s: &State, pics: Pictures, now: f64) -> Layers {
                 base.fill(g, [x - 14.0, 146.0, w + 28.0, 4.0], YELLOW);
             }
         }
-        base.raw(g, &s.gamertag(), 19.0, 400, grey(1.0, 0.94), 784.0, 48.0, Align::Right, 360.0, 1);
-        gamer(base, s, g, [1153.0, 46.0, 31.0, 31.0], pics("gamer"));
+        let name = if s.signed_out { tr("Signed out").into_owned() } else { s.gamertag() };
+        base.raw(g, &name, 19.0, 400, grey(1.0, 0.94), 784.0, 48.0, Align::Right, 360.0, 1);
+        gamer(base, s, g, [1153.0, 46.0, 31.0, 31.0], pics("gamer").filter(|_| !s.signed_out));
         let time = [if s.settings.show_clock { s.clock.as_str() } else { "" }, s.date.as_str()];
         base.raw(g, time.join("   ").trim(), 19.0, 400, grey(1.0, 0.8), 224.0, 48.0, Align::Left, 540.0, 1);
 
@@ -840,6 +846,7 @@ pub fn build(s: &State, pics: Pictures, now: f64) -> Layers {
         guide(last, s, pics("gamer"), now);
     }
     toast(last, s, now);
+    crate::interlude::draw(front, s, pics("gamer"), now);
     if let Some(m) = &s.meter {
         last.fill(&full, [8.0, 8.0, 620.0, 26.0], [0.0, 0.0, 0.0, 0.75]);
         last.raw(&full, m, 14.0, 400, WHITE, 16.0, 11.0, Align::Left, 604.0, 1);
@@ -1091,8 +1098,8 @@ fn power_top(rows: usize) -> f64 {
     POWER[1] + POWER[3] - rows as f64 * POWER_ROW
 }
 
-/// The power menu, with nothing of the Guide around it.
-fn power(l: &mut Layer, s: &State, gd: &Guide, now: f64) {
+/// The power menu or a question, with nothing of the Guide around it.
+fn window(l: &mut Layer, s: &State, gd: &Guide, now: f64) {
     let (t, gone) = (now - gd.opened, gd.closing.map_or(0.0, |c| now - c));
     let full = Group { x: 0.0, y: 0.0, s: 1.0, a: Ease::CubicOut.at(t / 0.110) * (1.0 - Ease::SineIn.at(gone / 0.165)), clip: HUGE };
     // What is behind it stays in view, as it did there.
@@ -1110,11 +1117,13 @@ fn power(l: &mut Layer, s: &State, gd: &Guide, now: f64) {
         l.grad(g, [x, y, w, POWER_HEAD], hex(0xA3ABBD), hex(0x5F687E), [0.0, 1.0]);
         l.fill(g, [x, y, w, 1.0], grey(1.0, 0.5));
     }
-    // The green ball with a question mark.
-    l.round(g, [x + 13.0, y + 11.0, 28.0, 28.0], hex(0x4F8A12), 14.0);
-    l.round(g, [x + 14.5, y + 12.0, 25.0, 24.0], hex(0x7DBB2A), 12.0);
+    // The green ball with a question mark, or a yellow one that warns.
+    let warns = gd.inner == Some(Inner::SignOut);
+    let (rim, ball) = if warns { (hex(0xB57F00), hex(0xF2B705)) } else { (hex(0x4F8A12), hex(0x7DBB2A)) };
+    l.round(g, [x + 13.0, y + 11.0, 28.0, 28.0], rim, 14.0);
+    l.round(g, [x + 14.5, y + 12.0, 25.0, 24.0], ball, 12.0);
     l.round(g, [x + 18.0, y + 13.0, 18.0, 11.0], [1.0, 1.0, 1.0, 0.28], 5.5);
-    l.raw(g, "?", 20.0, 600, WHITE, x + 13.0, y + 11.0, Align::Centre, 28.0, 1);
+    l.raw(g, if warns { "!" } else { "?" }, 20.0, 600, WHITE, x + 13.0, y + 11.0, Align::Centre, 28.0, 1);
     l.text(g, s.guide_heading(), 23.0, 400, WHITE, x + 52.0, y + 9.0, Align::Left, w - 70.0, 1);
     let all = s.guide_rows();
     l.text(g, s.power_note(), 21.0, 400, soft, x + 26.0, y + POWER_HEAD + 22.0, Align::Left, w - 52.0, 5);
@@ -1131,45 +1140,74 @@ fn power(l: &mut Layer, s: &State, gd: &Guide, now: f64) {
     }
     let foot = &g.moved(0.0, y + h + 10.0 - 675.0);
     let next = button(l, foot, x + 4.0, "A", A, "Select");
-    button(l, foot, next, "B", B, if matches!(gd.inner, Some(Inner::Sure(_))) { "Back" } else { "Close" });
+    button(l, foot, next, "B", B, if matches!(gd.inner, Some(Inner::Sure(_) | Inner::SignOut)) { "Back" } else { "Close" });
+}
+
+/// How far through the part from `a` to `b` this is, easing out.
+fn stage(u: f64, a: f64, b: f64) -> f64 {
+    let t = ((u - a) / (b - a)).clamp(0.0, 1.0);
+    1.0 - (1.0 - t).powi(3)
+}
+
+/// From 0 to 1, going a little past 1 on the way.
+fn settle(t: f64) -> f64 {
+    let t = t.clamp(0.0, 1.0) - 1.0;
+    1.0 + 2.4 * t.powi(3) + 1.4 * t.powi(2)
 }
 
 fn guide(l: &mut Layer, s: &State, picture: Option<String>, now: f64) {
     let Some(gd) = &s.guide else { return };
-    if gd.is_power() {
-        return power(l, s, gd, now);
+    if gd.is_window() {
+        return window(l, s, gd, now);
     }
-    let t = now - gd.opened;
-    let gone = gd.closing.map_or(0.0, |c| now - c);
-    // Everything is there from the first frame and opens out from the middle as one piece.
-    let full = Group { x: 0.0, y: 0.0, s: 1.0, a: Ease::CubicOut.at(t / 0.110) * (1.0 - Ease::SineIn.at(gone / 0.165)), clip: HUGE };
+    let u = anim::linear(now - gd.opened, OPENING);
+    let gone = gd.closing.map_or(0.0, |c| anim::linear(now - c, CLOSING));
+    let full = Group { x: 0.0, y: 0.0, s: 1.0, a: stage(u, 0.0, 0.45) * (1.0 - Ease::SineIn.at(gone / 0.9)), clip: HUGE };
     l.fill(&full, HUGE, [0.0, 0.0, 0.0, 0.90]);
-    let g = &full.zoomed(0.72 + 0.28 * Ease::CubicOut.at(t / OPENING), 640.0, 360.0).moved(0.0, -10.0 * Ease::CubicIn.at(gone / 0.190));
+    // It grows past its size a little and settles, and goes back the way it came.
+    let grow = settle(u / 0.7);
+    let g = &full.zoomed(0.80 + 0.20 * grow - 0.14 * Ease::CubicIn.at(gone), 640.0, 360.0).moved(0.0, 14.0 * Ease::CubicIn.at(gone));
+    // The sections start out stacked in the middle and fan out to their places.
+    let spread = stage(u, 0.05, 0.7) * (1.0 - 0.5 * Ease::CubicIn.at(gone));
+    let head = stage(u, 0.2, 0.65);
+    let top = &Group { a: g.a * head, ..g.moved(0.0, -18.0 * (1.0 - head)) };
 
     let light = hex(0xE8EAEB);
-    l.text(g, "Guide", 23.0, 300, light, 305.0, 163.0, Align::Left, 110.0, 1);
+    l.text(top, "Guide", 23.0, 300, light, 305.0, 163.0, Align::Left, 110.0, 1);
     let x = 305.0 + (tr("Guide").chars().map(wide).sum::<f64>() * 23.0 + 9.0) * l.style.larger;
-    l.text(g, s.guide_heading(), 23.0, 600, light, x, 163.0, Align::Left, 600.0 - x, 1);
-    gamer(l, s, g, [616.0, 146.0, 48.0, 48.0], picture);
-    l.raw(g, &s.clock, 21.0, 600, light, 790.0, 164.0, Align::Left, 180.0, 1);
+    l.text(top, s.guide_heading(), 23.0, 600, light, x, 163.0, Align::Left, 600.0 - x, 1);
+    gamer(l, s, top, [616.0, 146.0, 48.0, 48.0], picture.filter(|_| !s.signed_out));
+    l.raw(top, &s.clock, 21.0, 600, light, 790.0, 164.0, Align::Left, 115.0, 1);
 
-    if let Some(Battery::Level(n)) = s.pads.iter().flatten().flatten().next() {
+    // Which controller this is: the one used last, or the first there is.
+    let number = s.pad_used.or_else(|| s.pads.and_then(|p| p.iter().position(Option::is_some)).map(|i| i as u8 + 1));
+    if let Some(n) = number {
+        let r = [912.0, 164.0, 28.0, 28.0];
+        l.ring(top, r, rgb([0x6C, 0xC4, 0x17], 0), 14.0, 3.0);
+        l.raw(top, &n.to_string(), 17.0, 600, light, r[0], 167.0, Align::Centre, r[2], 1);
+    }
+
+    let battery = number.and_then(|n| s.pads?.get(n as usize - 1).copied().flatten());
+    if let Some(Battery::Level(n)) = battery {
         // A small battery with up to three bars.
-        l.fill(g, [950.0, 172.0, 28.0, 14.0], light);
-        l.fill(g, [978.0, 176.0, 3.0, 6.0], light);
-        l.fill(g, [952.0, 174.0, 24.0, 10.0], [0.05, 0.05, 0.05, 1.0]);
-        for i in 0..*n {
-            l.fill(g, [953.0 + i as f64 * 8.0, 175.0, 6.0, 8.0], light);
+        l.fill(top, [950.0, 172.0, 28.0, 14.0], light);
+        l.fill(top, [978.0, 176.0, 3.0, 6.0], light);
+        l.fill(top, [952.0, 174.0, 24.0, 10.0], [0.05, 0.05, 0.05, 1.0]);
+        for i in 0..n {
+            l.fill(top, [953.0 + i as f64 * 8.0, 175.0, 6.0, 8.0], light);
         }
     }
 
     let x = gd.shift.at(now);
     let body = g.moved(x, 0.0);
-    let body = &Group { a: g.a * (1.0 - 0.28 * Ease::SineIn.at(gone / 0.115)) * (1.0 - 0.08 * (x / 26.0).abs()), ..body };
+    let body = &Group { a: g.a * (1.0 - 0.28 * Ease::SineIn.at(gone / 0.6)) * (1.0 - 0.08 * (x / 26.0).abs()), ..body };
+    // How far a section still is from its place.
+    let fan = |x: f64, w: f64| (640.0 - (x + w / 2.0)) * (1.0 - spread);
 
     let c = shades(s);
     for p in 0..PAGES {
         let (x, w) = guide_column(p, gd.page);
+        let body = &body.moved(fan(x, w), 0.0);
         let r = [x, GUIDE_Y, w, GUIDE_H];
         // The nearest strip on each side stands out from those further away.
         let (back, ink) = match p as isize - gd.page as isize {
@@ -1186,6 +1224,7 @@ fn guide(l: &mut Layer, s: &State, picture: Option<String>, now: f64) {
     }
 
     let (x, w) = guide_column(gd.page, gd.page);
+    let body = &body.moved(fan(x, w), 0.0);
     if gd.page == MUSIC && gd.inner.is_none() {
         player(l, s, body, gd.control, now);
     }
@@ -1193,6 +1232,10 @@ fn guide(l: &mut Layer, s: &State, picture: Option<String>, now: f64) {
     for (i, r) in all.iter().enumerate().skip(gd.top).take(GUIDE_ROWS) {
         let y = GUIDE_Y + (i - gd.top) as f64 * GUIDE_ROW;
         let on = i == gd.row();
+        let late = (i - gd.top) as f64 * 0.055;
+        let here = stage(u, 0.25 + late, 0.62 + late);
+        // They slide in from the left edge of their section, not from beyond it.
+        let body = &Group { a: body.a * here, ..body.within([x, GUIDE_Y, w, GUIDE_H]).moved(-34.0 * (1.0 - here), 0.0) };
         if on {
             l.fill(body, [x, y, w, GUIDE_ROW], rgb(accent(s), 0));
         }
@@ -1213,10 +1256,15 @@ fn guide(l: &mut Layer, s: &State, picture: Option<String>, now: f64) {
         let (h, n) = (GUIDE_ROW * GUIDE_ROWS as f64, all.len() as f64);
         l.fill(body, [x + w - 4.0, GUIDE_Y + h * gd.top as f64 / n, 3.0, h * GUIDE_ROWS as f64 / n], hex(0x7B878D));
     }
-    let foot = &body.moved(0.0, 537.0 - 675.0);
+    let low = stage(u, 0.45, 0.9);
+    let foot = &Group { a: body.a * low, ..body.moved(0.0, 537.0 - 675.0 + 12.0 * (1.0 - low)) };
     let x = button(l, foot, 305.0, "A", A, "Select");
     let back = if gd.inner.is_some() { "Back" } else if gd.over_game && s.in_front().is_some_and(|o| !o.app) { "Back to game" } else { "Close" };
-    button(l, foot, x, "B", B, back);
+    let x = button(l, foot, x, "B", B, back);
+    if gd.inner.is_none() {
+        let x = button(l, foot, x, "X", X, if s.signed_out { "Sign In" } else { "Sign Out" });
+        button(l, foot, x, "Y", Y, "Home");
+    }
 }
 
 fn toast(over: &mut Layer, s: &State, now: f64) {
@@ -1236,7 +1284,7 @@ fn toast(over: &mut Layer, s: &State, now: f64) {
 /// What is under a point given in design coordinates.
 pub fn hit(s: &State, x: f64, y: f64, now: f64) -> Option<Hit> {
     if let Some(g) = &s.guide {
-        if g.is_power() {
+        if g.is_window() {
             let n = s.guide_rows().len();
             let i = (y - power_top(n)) / POWER_ROW;
             return (x >= POWER[0] && x < POWER[0] + POWER[2] && i >= 0.0 && i < n as f64).then_some(Hit::GuideRow(i as usize));
@@ -1374,19 +1422,22 @@ mod tests {
     }
 
     #[test]
-    fn the_guide_opens_all_together_from_the_middle() {
+    fn the_guide_fans_out_from_the_middle_and_settles() {
         let mut s = state(10);
         s.guide_press(true, 10.0);
-        for ms in [8, 40, 90, 150, 219, 400] {
+        let at = |ms: u32| {
             let drawn = build_overlay(&s, &|_| None, 10.0 + ms as f64 / 1000.0);
-            let strips: Vec<&Quad> = drawn[0].quads.iter().filter(|q| q.image.as_ref().is_some_and(|i| i.path.starts_with("side:"))).collect();
-            let row = drawn[0].texts.iter().find(|t| t.s == "Home" && t.size == 20.0).unwrap();
-            assert_eq!(strips.len(), PAGES - 1, "all of it is there after {ms} ms");
-            assert!(strips.iter().all(|q| q.from[3] == row.colour[3]), "and equally visible");
+            let strips: Vec<Quad> = drawn[0].quads.iter().filter(|q| q.image.as_ref().is_some_and(|i| i.path.starts_with("side:"))).cloned().collect();
+            let row = drawn[0].texts.iter().find(|t| t.s == "Home" && t.size == 20.0).map(|t| t.colour[3]);
+            assert_eq!(strips.len(), PAGES - 1, "every section is there after {ms} ms");
             let (l, r) = (strips[0].rect, strips[PAGES - 2].rect);
             assert!((l[0] + r[0] + r[2] - 1280.0).abs() < 0.01, "centred");
-        }
-        assert!(!s.guide_moving(10.3), "and done soon");
+            (r[0] + r[2] - l[0], strips[0].from[3], row)
+        };
+        let (early, late) = (at(40), at(460));
+        assert!(early.0 < late.0 && early.2.is_none_or(|a| a < early.1), "it opens out, and the rows follow");
+        assert_eq!(late.2, Some(late.1), "all of it is there at the end");
+        assert!(s.guide_moving(10.3) && !s.guide_moving(10.5));
     }
 
     #[test]
@@ -1397,8 +1448,9 @@ mod tests {
         let drawn = build(&s, &|_| None, 5.0);
         let layer_of = |text: &str| drawn.iter().position(|l| l.texts.iter().any(|t| t.s == text)).unwrap();
         assert!(layer_of("Clear history?") < layer_of("Home"), "letters of one layer are all over its quads");
-        let cover = &drawn[LAYERS - 1].quads[0];
-        assert_eq!((layer_of("Home"), cover.rect), (LAYERS - 1, HUGE), "it darkens all that is under it");
+        // Only what comes and goes for a moment is above it.
+        let cover = &drawn[LAYERS - 2].quads[0];
+        assert_eq!((layer_of("Home"), cover.rect), (LAYERS - 2, HUGE), "it darkens all that is under it");
     }
 
     #[test]
@@ -1534,6 +1586,43 @@ mod tests {
             }
             s.pad_off(false, t + 3.0);
             draw(&s, t + 4.0);
+        }
+        // Opening, signing in and leaving.
+        {
+            let mut s = state(10);
+            s.start_opening(t);
+            draw(&s, t + 1.0);
+            s.signing_in(t);
+            draw(&s, t + 0.5);
+            draw(&s, t + 1.5);
+            s.go(crate::interlude::Kind::Exiting, true, t + 3.0);
+            s.go(crate::interlude::Kind::Exiting, true, t + 3.0);
+            s.interlude = None;
+            s.go(crate::interlude::Kind::Exiting, true, t + 4.0);
+            draw(&s, t + 4.8);
+        }
+        // The very first start.
+        {
+            let mut s = state(10);
+            s.profile = Some(crate::state::Profile { name: "Ann".into(), picture: None });
+            s.open_welcome(t);
+            draw(&s, t + 1.0);
+        }
+        // Signing out from there, and what the Guide offers afterwards.
+        {
+            let mut s = state(10);
+            s.people.list.push(crate::people::Person { id: "2".into(), ..Default::default() });
+            s.guide_press(false, t);
+            s.input(Action::Details, t + 1.0);
+            draw(&s, t + 2.0);
+            s.input(Action::Up, t + 2.0);
+            s.input(Action::Activate, t + 2.0);
+            for p in 0..PAGES {
+                s.guide_page(p, t + 3.0);
+                draw(&s, t + 4.0);
+            }
+            s.guide = None;
+            draw(&s, t + 5.0);
         }
         // Lists with their menus, details of games and apps, profiles, friends and questions.
         for which in [Which::Games, Which::Apps, Which::Pins] {

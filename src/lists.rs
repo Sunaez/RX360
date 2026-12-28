@@ -181,7 +181,7 @@ impl State {
             Some(Screen::Achievements(_)) => self.achievements.list.len(),
             Some(Screen::AllAchievements(_)) if self.achievements.games_stage == crate::achievements::Stage::NoKey => 0,
             Some(Screen::AllAchievements(_)) => self.achievement_games().len(),
-            Some(Screen::People(_)) => (self.people.list.len() + 1).min(crate::people::MOST),
+            Some(Screen::People(_)) => self.people_cards(),
             Some(Screen::Settings(p, _)) => p.items().len(),
             Some(Screen::Gamer(at, _)) => self.gamer_cells(*at).len(),
             _ => 0,
@@ -440,6 +440,7 @@ impl State {
                 let look = looks::Look { name: looks::file_name(&text), ..looks::Look::of(&self.settings) };
                 self.fx.push(Effect::SaveLook(Box::new(look)));
             }
+            EntryFor::Person if self.welcome => self.welcome_as(text, now),
             EntryFor::Person => self.fx.push(Effect::AddPerson(text)),
             EntryFor::Rename { app, target } => {
                 let list = if app { &mut self.apps } else { &mut self.games };

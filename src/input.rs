@@ -9,13 +9,14 @@ use std::{
     collections::HashMap,
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU8, Ordering},
     },
     time::{Duration, Instant},
 };
 
 pub enum Event {
-    Action(Action),
+    /// What was pressed, and the number of the controller, from 1 to 8.
+    Action(Action, u8),
     /// A controller was plugged in or out, or its battery changed.
     Pads(Pads),
     /// Whether the controller that was to be turned off is off.
@@ -27,8 +28,8 @@ pub enum Event {
 pub struct Shared {
     /// The launcher or its Guide should receive the controller.
     pub live: Arc<AtomicBool>,
-    /// XInput sees at least one controller.
-    xinput: Arc<AtomicBool>,
+    /// The controllers that XInput sees, a bit for each.
+    xinput: Arc<AtomicU8>,
     /// Turn off the controller that was used last.
     off: Arc<AtomicBool>,
 }
@@ -36,7 +37,7 @@ pub struct Shared {
 impl Shared {
     /// Returns false if no controller is there that could be turned off. Otherwise an event tells how it went.
     pub fn turn_off(&self) -> bool {
-        let there = self.xinput.load(Ordering::Relaxed);
+        let there = self.xinput.load(Ordering::Relaxed) != 0;
         if there {
             self.off.store(true, Ordering::Relaxed);
         }
@@ -89,6 +90,12 @@ fn is_ours(vendor: Option<u16>, xinput: bool) -> bool {
     !xinput || matches!(vendor, Some(SONY | NINTENDO))
 }
 
+/// The first number that is free, counting from 1. `taken` has a bit for each that is not.
+/// XInput's controllers keep the numbers Windows gives them, and the others get what is left.
+fn free_number(taken: u8) -> u8 {
+    (taken.trailing_ones() as u8 + 1).min(8)
+}
+
 /// Sleeps until a controller does something.
 fn others(shared: Shared, send: impl Fn(Event) -> bool) {
     let mut gilrs = match Gilrs::new() {
@@ -96,17 +103,24 @@ fn others(shared: Shared, send: impl Fn(Event) -> bool) {
         Err(e) => return eprintln!("no controller support: {e}"),
     };
     let t0 = Instant::now();
-    let mut pads: HashMap<gilrs::GamepadId, Pad> = HashMap::new();
+    let mut pads: HashMap<gilrs::GamepadId, (Pad, u8)> = HashMap::new();
     loop {
-        let wait = pads.values().any(Pad::repeating).then_some(Duration::from_millis(8));
+        let wait = pads.values().any(|p| p.0.repeating()).then_some(Duration::from_millis(8));
         gilrs.next_event_blocking(wait);
         while gilrs.next_event().is_some() {}
         let live = shared.live.load(Ordering::Relaxed);
-        let xinput = shared.xinput.load(Ordering::Relaxed);
+        let windows = shared.xinput.load(Ordering::Relaxed);
+        let xinput = windows != 0;
         pads.retain(|id, _| gilrs.connected_gamepad(*id).is_some());
         let mut open = true;
         for (id, p) in gilrs.gamepads().filter(|(_, p)| is_ours(p.vendor_id(), xinput)) {
-            pads.entry(id).or_default().update(&snapshot(&p), t0.elapsed().as_secs_f64(), live, |a| open &= send(Event::Action(a)));
+            let taken = pads.iter().filter(|(other, _)| **other != id).fold(windows, |n, (_, p)| n | 1 << (p.1 - 1));
+            let (pad, number) = pads.entry(id).or_insert_with(|| (Pad::default(), free_number(taken)));
+            // An Xbox controller that came later may have been given this one's number.
+            if windows & 1 << (*number - 1) != 0 {
+                *number = free_number(taken);
+            }
+            pad.update(&snapshot(&p), t0.elapsed().as_secs_f64(), live, |a| open &= send(Event::Action(a, *number)));
         }
         if !open {
             return;
@@ -148,7 +162,7 @@ fn xinput(shared: Shared, send: impl Fn(Event) -> bool) {
                     }
                     pads[i].update(s, now, live, |a| {
                         used = Some(i);
-                        open &= send(Event::Action(a));
+                        open &= send(Event::Action(a, i as u8 + 1));
                     });
                 }
                 // Unplugged with a button down: do not leave it held.
@@ -174,7 +188,7 @@ fn xinput(shared: Shared, send: impl Fn(Event) -> bool) {
             leaving = None;
             open &= send(Event::Off(last[i].is_none()));
         }
-        shared.xinput.store(last.iter().any(Option::is_some), Ordering::Relaxed);
+        shared.xinput.store(last.iter().enumerate().fold(0, |n, (i, s)| n | (s.is_some() as u8) << i), Ordering::Relaxed);
         if now >= check {
             check = now + 30.0;
             for i in 0..4 {
@@ -202,6 +216,11 @@ fn xinput(shared: Shared, send: impl Fn(Event) -> bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn controllers_are_numbered_around_those_of_windows() {
+        assert_eq!([0, 0b1, 0b101, 0b1111, 0b1111_1111].map(free_number), [1, 2, 2, 5, 8]);
+    }
 
     #[test]
     fn xbox_controllers_are_not_read_twice() {

@@ -503,6 +503,8 @@ pub struct State {
     pub picker: Option<Picker>,
     pub entry: Option<Entry>,
     pub question: Option<Question>,
+    /// Waiting for the question that is open to be answered.
+    warnings: std::collections::VecDeque<String>,
     pub(crate) last_ticket: u64,
     pub pads: Option<Pads>,
     pub friends: Friends,
@@ -572,6 +574,7 @@ impl State {
             picker: None,
             entry: None,
             question: None,
+            warnings: Default::default(),
             last_ticket: 0,
             pads: None,
             friends: Friends::default(),
@@ -1151,6 +1154,23 @@ impl State {
         Some(if on { "On" } else { "Off" })
     }
 
+    /// Say that something is wrong with a file, in a box that stays until it is answered. Several
+    /// take their turn.
+    pub fn warn(&mut self, text: String, now: f64) {
+        if self.question.as_ref().is_none_or(|q| q.text != text) && !self.warnings.contains(&text) {
+            self.warnings.push_back(text);
+        }
+        self.next_warning(now);
+    }
+
+    pub(crate) fn next_warning(&mut self, now: f64) {
+        if self.question.is_none()
+            && let Some(text) = self.warnings.pop_front()
+        {
+            self.question = Some(Question { title: t!("File problem"), text, answers: vec![("OK", Answer::Nothing)], sel: 0, opened: now });
+        }
+    }
+
     /// Windows was told to start another copy of this program. Nothing about that changes unless the user says so.
     pub fn ask_startup(&mut self, now: f64) {
         self.question = Some(Question {
@@ -1223,6 +1243,7 @@ impl State {
         self.guide_tick(now);
         self.friends_tick(now);
         self.play_tick(now);
+        self.next_warning(now);
         self.scales.retain(|_, t| !(t.done(now) && t.to == 1.0));
         self.shelf_tick(now);
         if self.screens_anim.done(now) && self.leaving.is_some() {
@@ -1615,5 +1636,21 @@ pub(crate) mod tests {
                 crate::scene::hit(&s, (x >> 10) as f64 % 1280.0, (x >> 24) as f64 % 720.0, t);
             }
         }
+    }
+
+    #[test]
+    fn warnings_wait_their_turn_and_stay_until_answered() {
+        let mut s = State::new(Layout::built_in(), Settings::default(), 0.0);
+        s.warn("one".into(), 1.0);
+        s.warn("two".into(), 1.0);
+        s.warn("two".into(), 1.0);
+        s.tick(100.0);
+        assert_eq!(s.question.as_ref().map(|q| q.text.as_str()), Some("one"));
+        s.input(Action::Activate, 101.0);
+        s.tick(101.0);
+        assert_eq!(s.question.as_ref().map(|q| q.text.as_str()), Some("two"));
+        s.input(Action::Back, 102.0);
+        s.tick(102.0);
+        assert!(s.question.is_none(), "the same one is only said once");
     }
 }

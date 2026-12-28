@@ -52,12 +52,16 @@ pub fn home(dir: &Path, id: &str) -> PathBuf {
     if id.is_empty() { dir.into() } else { dir.join("profiles").join(id) }
 }
 
-fn read<T: serde::de::DeserializeOwned>(p: &Path) -> Option<T> {
-    serde_json::from_slice(&fs::read(p).ok()?).ok()
+/// A file that may not be there. What is wrong with a damaged one is added to `problems`.
+fn read<T: serde::de::DeserializeOwned>(p: &Path, problems: &mut Vec<String>) -> Option<T> {
+    crate::library::read_kept(p).unwrap_or_else(|e| {
+        problems.push(e);
+        None
+    })
 }
 
-pub fn load(dir: &Path) -> People {
-    let mut p: People = read(&dir.join("profiles.json")).unwrap_or_default();
+pub fn load(dir: &Path, problems: &mut Vec<String>) -> People {
+    let mut p: People = read(&dir.join("profiles.json"), problems).unwrap_or_default();
     // The names of folders, so nothing that leads somewhere else.
     let safe = |id: &str| id.len() < 12 && id.bytes().all(|b| b.is_ascii_digit());
     p.list.retain(|x| x.id.is_empty() || safe(&x.id) && home(dir, &x.id).is_dir());
@@ -93,34 +97,26 @@ fn shared(from: &Settings, to: Settings) -> Settings {
 }
 
 /// Nothing if this is the first start.
-pub fn settings(dir: &Path, id: &str) -> Option<Settings> {
-    let first: Option<Settings> = read(&dir.join("settings.json"));
+pub fn settings(dir: &Path, id: &str, problems: &mut Vec<String>) -> Option<Settings> {
+    let first: Option<Settings> = read(&dir.join("settings.json"), problems);
     if id.is_empty() {
         return first;
     }
-    Some(shared(&first.unwrap_or_default(), read(&home(dir, id).join("settings.json")).unwrap_or_default()))
+    Some(shared(&first.unwrap_or_default(), read(&home(dir, id).join("settings.json"), problems).unwrap_or_default()))
 }
 
 pub fn save_settings(dir: &Path, id: &str, s: &Settings) -> Result<(), String> {
     if !id.is_empty() {
         crate::library::save(&home(dir, id).join("settings.json"), s)?;
-        let first: Settings = read(&dir.join("settings.json")).unwrap_or_default();
+        // The first one's own choices are in there too, so a damaged file is not simply replaced.
+        let first: Settings = crate::library::read_kept(&dir.join("settings.json"))?.unwrap_or_default();
         return crate::library::save(&dir.join("settings.json"), &shared(s, first));
     }
     crate::library::save(&dir.join("settings.json"), s)
 }
 
 pub fn book(dir: &Path, id: &str) -> Result<Book, String> {
-    let home = home(dir, id);
-    match fs::read(home.join("library.json")).map(|b| serde_json::from_slice(&b)) {
-        Ok(Ok(book)) => Ok(book),
-        Ok(Err(e)) => {
-            // Do not write over pins that a person could still rescue.
-            let _ = fs::rename(home.join("library.json"), home.join("library-damaged.json"));
-            Err(format!("library.json could not be read: {e}"))
-        }
-        Err(_) => Ok(Book::default()),
-    }
+    crate::library::read_kept(&home(dir, id).join("library.json")).map(Option::unwrap_or_default)
 }
 
 /// Make a folder for someone new. They start with the look of the launcher, but in the language and
@@ -256,15 +252,15 @@ mod tests {
     fn everyone_has_their_own_and_nothing_is_lost() {
         let dir = std::env::temp_dir().join(format!("rx360-people-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
-        assert!(settings(&dir, "").is_none(), "a first start");
+        assert!(settings(&dir, "", &mut vec![]).is_none(), "a first start");
         let mut first = Settings { gamertag: "Ann".into(), boot: true, steam_key: "k".into(), text_size: 120, ..Default::default() };
         save_settings(&dir, "", &first).unwrap();
         let before = fs::read(dir.join("settings.json")).unwrap();
 
-        let mut p = load(&dir);
+        let mut p = load(&dir, &mut vec![]);
         assert_eq!((p.list.len(), p.current.as_str()), (1, ""));
         let id = add(&dir, &mut p, "Ben: 2", &first).unwrap();
-        let mut s = settings(&dir, &id).unwrap();
+        let mut s = settings(&dir, &id, &mut vec![]).unwrap();
         assert_eq!((s.gamertag.as_str(), s.boot, s.steam_key.as_str(), s.text_size), ("Ben: 2", true, "k", 120));
         assert_ne!(s.accent, first.accent);
         assert_eq!(fs::read(dir.join("settings.json")).unwrap(), before, "adding someone changes nothing for the first");
@@ -272,17 +268,17 @@ mod tests {
         (s.fullscreen, s.accent) = (false, [1, 2, 3]);
         save_settings(&dir, &id, &s).unwrap();
         first.fullscreen = false;
-        assert_eq!(settings(&dir, ""), Some(first));
-        assert_eq!(settings(&dir, &id), Some(s));
+        assert_eq!(settings(&dir, "", &mut vec![]), Some(first));
+        assert_eq!(settings(&dir, &id, &mut vec![]), Some(s));
 
         p.current = id.clone();
         crate::library::save(&dir.join("profiles.json"), &p).unwrap();
-        assert_eq!(load(&dir).current, id);
+        assert_eq!(load(&dir, &mut vec![]).current, id);
         remove(&dir, &mut p, &id).unwrap();
         assert!(p.current.is_empty() && dir.join("profiles/removed/Ben 2/settings.json").is_file());
         assert!(remove(&dir, &mut p, "").is_err());
         fs::write(dir.join("profiles.json"), r#"{"current":"..","list":[{"id":"..","name":"x"},{"id":"9","name":"gone"}]}"#).unwrap();
-        assert_eq!(load(&dir), People::default(), "a folder is only ever one in profiles");
+        assert_eq!(load(&dir, &mut vec![]), People::default(), "a folder is only ever one in profiles");
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -303,5 +299,27 @@ mod tests {
         assert_eq!((s.item(s.recent[0]).title.as_str(), s.games[3].last_played), ("G001", 0));
         s.become_person(String::new(), Settings::default(), Book::default(), 4.0);
         assert_eq!((s.item(s.recent[0]).title.as_str(), s.games[3].last_played), ("G003", 3));
+    }
+
+    #[test]
+    fn damaged_files_are_kept_and_said() {
+        let dir = std::env::temp_dir().join(format!("rx360-people-damaged-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("profiles/2")).unwrap();
+        fs::write(dir.join("profiles.json"), "{").unwrap();
+        fs::write(dir.join("settings.json"), "not this").unwrap();
+        let mut problems = vec![];
+        assert_eq!(load(&dir, &mut problems), People::default());
+        assert!(settings(&dir, "", &mut problems).is_none());
+        assert_eq!(problems.len(), 2, "{problems:?}");
+        save_settings(&dir, "", &Settings::default()).unwrap();
+        assert_eq!(fs::read_to_string(dir.join("settings-damaged.json")).unwrap(), "not this");
+        assert_eq!(fs::read_to_string(dir.join("profiles-damaged.json")).unwrap(), "{");
+
+        // Someone else's change does not write over the first one's damaged file either.
+        fs::write(dir.join("settings.json"), "nor this").unwrap();
+        assert!(save_settings(&dir, "2", &Settings::default()).is_err());
+        assert_eq!(fs::read_to_string(dir.join("settings-damaged-2.json")).unwrap(), "nor this");
+        fs::remove_dir_all(dir).unwrap();
     }
 }

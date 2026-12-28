@@ -96,6 +96,8 @@ pub enum Do {
     Artwork,
     Open(&'static str),
     Achievements,
+    /// The choices for an Xbox 360 game.
+    XboxSettings,
     Update,
     Rename,
     ShowFile,
@@ -581,6 +583,9 @@ impl State {
             v.push(row("Achievements", "trophy", Do::Achievements));
             v.push(row("Steam Properties", "gear", Do::Open("steam://gameproperties/")));
         }
+        if g.source == Source::Xbox {
+            v.push(row("Xbox 360 Settings", "gear", Do::XboxSettings));
+        }
         if g.source == Source::Own {
             v.push(row("Rename", "pencil", Do::Rename));
         }
@@ -657,6 +662,7 @@ impl State {
                             self.open_achievements(app, g.title, now);
                         }
                     }
+                    Do::XboxSettings => self.open_xbox_game(target, now),
                     Do::Rename => self.open_entry(EntryFor::Rename { app: r.app, target }, g.title, now),
                     Do::ShowFile => self.fx.extend(g.place.map(Effect::ShowFile)),
                     Do::Remove => self.ask_remove(r, now),

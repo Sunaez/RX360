@@ -24,6 +24,9 @@ pub struct Person {
     pub name: String,
     /// Has no Steam picture standing in for one of their own.
     pub plain: bool,
+    /// Who they are in Xbox 360 games.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub xbox: Option<crate::xbox::work::Id>,
     #[serde(skip)]
     pub picture: Option<PathBuf>,
 }

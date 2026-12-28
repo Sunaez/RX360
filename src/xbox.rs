@@ -1,11 +1,13 @@
 //! Xbox 360 games, played with the emulator Xenia Canary.
 pub mod config;
 pub mod library;
+pub mod menu;
 pub mod names;
 pub mod pages;
 pub mod profile;
 pub mod title;
 pub mod wiki;
+pub mod work;
 pub mod xenia;
 
 #[cfg(test)]

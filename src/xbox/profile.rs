@@ -227,22 +227,35 @@ pub fn list(content: &Path) -> Vec<Found> {
     all
 }
 
+/// Whether there is an account, either by itself or packed into one file.
 pub fn exists(content: &Path, id: Xuid) -> bool {
-    package(content, id).exists()
+    let p = package(content, id);
+    p.is_file() || p.join("Account").is_file()
 }
 
-/// Make a new profile. It is either there afterwards, and can be read, or nothing is.
+/// Make a new profile.
 pub fn create(content: &Path, gamertag: &str, country: u8) -> Result<Xuid, String> {
+    let id = std::iter::repeat_with(Xuid::new).find(|&i| !folder(content, i).exists()).unwrap();
+    put(content, id, gamertag, country).map(|()| id)
+}
+
+/// Make a profile with this number. It is either there afterwards, and can be read, or nothing is.
+pub fn put(content: &Path, id: Xuid, gamertag: &str, country: u8) -> Result<(), String> {
     if let Some(w) = wrong(gamertag) {
         return Err(w.into());
     }
-    let id = std::iter::repeat_with(Xuid::new).find(|&i| !folder(content, i).exists()).unwrap();
+    let account = Account::new(gamertag, country).seal();
+    // Saved games may be there without the account they belong to. They stay as they are.
+    let there = folder(content, id).exists();
     // Xenia sees only folders with a number for a name, so it never finds half a profile.
     let half = content.join(format!("new-{id}"));
-    let inside = half.join(DASHBOARD).join(KIND).join(id.to_string());
-    let made = fs::create_dir_all(&inside)
-        .and_then(|_| fs::write(inside.join("Account"), Account::new(gamertag, country).seal()))
-        .and_then(|_| fs::rename(&half, folder(content, id)));
+    let made = if there {
+        let inside = package(content, id);
+        fs::create_dir_all(&inside).and_then(|_| fs::write(inside.join("Account"), &account))
+    } else {
+        let inside = half.join(DASHBOARD).join(KIND).join(id.to_string());
+        fs::create_dir_all(&inside).and_then(|_| fs::write(inside.join("Account"), &account)).and_then(|_| fs::rename(&half, folder(content, id)))
+    };
     if let Err(e) = made {
         let _ = fs::remove_dir_all(&half);
         note!(Error, "xbox.profile", "a profile could not be made"; folder = content.display(), error = e);
@@ -250,11 +263,13 @@ pub fn create(content: &Path, gamertag: &str, country: u8) -> Result<Xuid, Strin
     }
     if !list(content).iter().any(|f| f.id == id && f.gamertag == gamertag) {
         note!(Error, "xbox.profile", "a new profile does not read back"; xuid = id);
-        let _ = fs::remove_dir_all(folder(content, id));
+        if !there {
+            let _ = fs::remove_dir_all(folder(content, id));
+        }
         return Err(crate::lang::tr("The new profile could not be read back.").into());
     }
-    note!(Info, "xbox.profile", "made a profile"; xuid = id, country = country);
-    Ok(id)
+    note!(Info, "xbox.profile", "made a profile"; xuid = id, country = country, had_saves = there);
+    Ok(())
 }
 
 /// Give a profile another gamertag. Everything else about it stays.
@@ -525,5 +540,23 @@ mod tests {
             assert_eq!(fs::read(d.join(console::FILE)).unwrap(), odd, "a file of another kind stays as it is");
         }
         fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn saved_games_that_lost_their_account_get_it_back() {
+        let content = dir("lost").join("content");
+        let id = create(&content, "Tester", 103).unwrap();
+        let save = folder(&content, id).join("4D5307E6/save.bin");
+        fs::create_dir_all(save.parent().unwrap()).unwrap();
+        fs::write(&save, "x").unwrap();
+        fs::remove_file(package(&content, id).join("Account")).unwrap();
+        assert!(!exists(&content, id) && list(&content).is_empty());
+        put(&content, id, "Tester", 103).unwrap();
+        assert!(exists(&content, id) && save.is_file() && list(&content).len() == 1);
+        // The same number in another place, for another Xenia.
+        let other = dir("lost-other").join("content");
+        put(&other, id, "Tester", 103).unwrap();
+        assert_eq!(list(&other)[0].id, id);
+        assert!(put(&other, id, "no!", 103).is_err());
     }
 }

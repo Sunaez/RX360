@@ -94,13 +94,14 @@ pub fn hide_key(key: &str) {
     hide(key, "<key>");
 }
 
-fn clean(s: &str) -> String {
+/// `s` without anything that is hidden.
+pub fn clean(s: &str) -> String {
     let all = HIDDEN.lock().unwrap();
     all.iter().fold(s.into(), |s: String, (secret, instead)| replace(&s, secret, instead))
 }
 
 /// `str::replace`, whatever the case: Windows paths come in both.
-fn replace(s: &str, what: &str, with: &str) -> String {
+pub fn replace(s: &str, what: &str, with: &str) -> String {
     let (low, what) = (s.to_ascii_lowercase(), what.to_ascii_lowercase());
     let (mut out, mut at) = (String::new(), 0);
     while let Some(i) = low[at..].find(&what) {

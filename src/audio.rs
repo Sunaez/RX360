@@ -456,7 +456,7 @@ pub fn start(set: SoundSet, volume: f32, dir: PathBuf) -> mpsc::Sender<Order> {
     std::thread::spawn(move || {
         let mut manager = match AudioManager::<kira::DefaultBackend>::new(AudioManagerSettings::default()) {
             Ok(m) => m,
-            Err(e) => return eprintln!("no audio: {e}"),
+            Err(e) => return crate::note!(Warn, "audio", "there is no sound"; error = e),
         };
         let mut sounds = all(set, volume, &dir);
         let mut next = None;

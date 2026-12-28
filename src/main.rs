@@ -27,6 +27,7 @@ mod platform;
 mod play;
 mod recall;
 mod render;
+mod report;
 mod scene;
 mod screens;
 mod settings;
@@ -48,7 +49,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
     time::{Duration, Instant},
@@ -82,6 +83,7 @@ pub enum Msg {
     Gamer(gamer::Reply),
     Tube(tube::Event),
     Update(update::Event),
+    Xbox(xbox::work::Event),
     Media(media::Now),
     /// Which windows there are has changed.
     Open(recall::Now),
@@ -275,29 +277,70 @@ struct App {
 
 type Proxy = EventLoopProxy<Msg>;
 
-/// List the games at once, then fill in missing artwork and details as they arrive.
-fn scan_games(dir: PathBuf, proxy: Proxy, download: bool, key: String) {
+/// Which look for games is the newest one. Those before it have nothing more to say.
+static SCAN: AtomicU64 = AtomicU64::new(0);
+
+/// List the games at once, then fill in missing artwork and details as they arrive. `folders` are those
+/// with Xbox 360 games.
+fn scan_games(dir: PathBuf, proxy: Proxy, folders: Vec<PathBuf>, download: bool, key: String) {
+    let scan = SCAN.fetch_add(1, Ordering::Relaxed) + 1;
     std::thread::spawn(move || {
+        let since = Instant::now();
         let (art, icons) = (dir.join("art"), dir.join("icons"));
         let (mut games, problem) = library::load(&dir);
         if let Some(p) = problem {
             let _ = proxy.send_event(Msg::Mistake(p));
         }
-        let missing = art::use_saved(&art, &mut games);
-        art::use_info(&art, &mut games);
         apps::saved_icons(&icons, &mut games);
-        if proxy.send_event(Msg::Games(games.clone())).is_err() {
+        let xbox = |g: &Game| g.source == library::Source::Xbox;
+        // Pictures and details of these games, for as long as it takes.
+        let fill_in = |games: Vec<Game>, missing: Vec<Game>| {
+            let (art, icons, proxy, key) = (art.clone(), icons.clone(), proxy.clone(), key.clone());
+            std::thread::spawn(move || {
+                if download {
+                    let (art, proxy, games) = (art.clone(), proxy.clone(), games.clone());
+                    std::thread::spawn(move || art::learn(art::Sites::default(), &art, &games, |i| proxy.send_event(Msg::Info(i)).is_ok()));
+                }
+                apps::icons(&icons, &games, |t, p| proxy.send_event(Msg::Icon(t.into(), p)).is_ok());
+                if download {
+                    art::download(art::Sites::default(), &key, &art, missing, |f| proxy.send_event(Msg::Art(f)).is_ok());
+                }
+            });
+        };
+        let (first, last) = (std::cell::Cell::new(true), std::cell::RefCell::new(vec![]));
+        let n = xbox::work::games(xbox::work::SITES, &dir, &folders, download, |found, pages| {
+            if SCAN.load(Ordering::Relaxed) != scan {
+                return false;
+            }
+            let mut all = [&games[..], &found].concat();
+            let missing = art::use_saved(&art, &mut all);
+            art::use_info(&art, &mut all);
+            if proxy.send_event(Msg::Games(all.clone())).is_err() {
+                return false;
+            }
+            if first.replace(false) {
+                note!(Info, "games", "listed the games"; games = games.len(), xbox_360 = found.len(), ms = since.elapsed().as_millis());
+                let own = |v: &[Game]| v.iter().filter(|g| !xbox(g)).cloned().collect();
+                fill_in(own(&all), own(&missing));
+            }
+            last.replace(missing.into_iter().filter(xbox).collect());
+            pages.is_none_or(|p| proxy.send_event(Msg::Xbox(xbox::work::Event::Pages(p))).is_ok())
+        });
+        if SCAN.load(Ordering::Relaxed) != scan {
             return;
         }
-        if download {
-            let (art, proxy, games) = (art.clone(), proxy.clone(), games.clone());
-            std::thread::spawn(move || art::learn(art::Sites::default(), &art, &games, |i| proxy.send_event(Msg::Info(i)).is_ok()));
+        if !folders.is_empty() {
+            note!(Info, "xbox.games", "looked for Xbox 360 games"; folders = folders.len(), games = n, ms = since.elapsed().as_millis());
         }
-        apps::icons(&icons, &games, |t, p| proxy.send_event(Msg::Icon(t.into(), p)).is_ok());
-        if download {
-            art::download(art::Sites::default(), &key, &art, missing, |f| proxy.send_event(Msg::Art(f)).is_ok());
-        }
+        let _ = proxy.send_event(Msg::Xbox(xbox::work::Event::Found(n)));
+        // Now that their names are known.
+        fill_in(vec![], last.take());
     });
+}
+
+/// Do something for Xbox 360 games that takes a while.
+fn xbox_work(dir: PathBuf, kept: xbox::xenia::Kept, ask: xbox::work::Ask, proxy: Proxy) {
+    std::thread::spawn(move || xbox::work::run(&Default::default(), &dir, &kept, ask, |e| proxy.send_event(Msg::Xbox(e)).is_ok()));
 }
 
 /// List the apps at once, then make the icons that are not saved yet.
@@ -391,7 +434,7 @@ impl App {
 
     fn scan(&self) {
         let s = &self.state.settings;
-        scan_games(self.dir.clone(), self.proxy.clone(), s.download_artwork, s.steamgriddb_key.clone());
+        scan_games(self.dir.clone(), self.proxy.clone(), self.state.xbox.kept.folders.clone(), s.download_artwork, s.steamgriddb_key.clone());
     }
 
     /// Starting is over: do what could wait until then. Later calls do nothing.
@@ -411,6 +454,8 @@ impl App {
         self.state.update.installed = update::is_installed();
         let now = self.now();
         self.state.check_for_update(false, now);
+        self.xbox(xbox::work::Ask::Look);
+        self.state.check_xenia();
         self.find_profile();
         self.state.first_friends(self.now());
     }
@@ -425,9 +470,46 @@ impl App {
         std::thread::spawn(move || f(dir, proxy));
     }
 
+    fn xbox(&mut self, ask: xbox::work::Ask) {
+        use xbox::work::Ask;
+        if ask == Ask::Save {
+            let r = library::save(&self.dir.join(xbox::xenia::KEPT), &self.state.xbox.kept);
+            self.check("That was not saved", r);
+            return;
+        }
+        if let Ask::Start(s) = &ask {
+            let browser = self.state.xbox.seen.xenia.as_ref().map_or(String::new(), |x| x.exe.to_string_lossy().into_owned());
+            let before = recall::open().iter().map(|w| w.window).collect();
+            self.launches.push(recall::Launch { title: s.title.clone(), target: s.target.clone(), app: false, at: library::unix_now(), before, browser, window: None });
+        }
+        xbox_work(self.dir.clone(), self.state.xbox.kept.clone(), ask, self.proxy.clone());
+    }
+
+    /// Put what helps to find a mistake into one file, and show it.
+    fn report(&mut self) {
+        let (s, x) = (&self.state, &self.state.xbox);
+        let screen = self.gfx.as_ref().map_or(String::new(), |g| format!("{} x {}, {:.0} Hz", g.main.config.width, g.main.config.height, refresh_rate(&g.main.window)));
+        let facts = [
+            ("windows", platform::system()),
+            ("graphics", self.gfx.as_ref().map_or(String::new(), |g| g.gpu.name.clone())),
+            ("screen", screen),
+            ("language", lang::code(&s.settings.language)),
+            ("games", format!("{}, and {} for Xbox 360", s.games.iter().filter(|g| g.source != library::Source::Xbox).count(), s.games.iter().filter(|g| g.source == library::Source::Xbox).count())),
+            ("xenia", x.seen.xenia.as_ref().map_or("none".into(), |h| if h.ours { x.kept.build.clone().unwrap_or_default() } else { "the user's own".into() })),
+        ];
+        let people = s.people.list.iter().flat_map(|p| [p.name.clone(), p.xbox.as_ref().map_or(String::new(), |i| i.gamertag.clone())]);
+        let names: Vec<String> = people.chain([s.gamertag(), platform::user_name()]).chain(s.profile.iter().map(|p| p.name.clone())).collect();
+        let r = report::write(&self.dir, &facts, &names).and_then(|p| platform::show_file(&p).map_err(|e| e.to_string()));
+        if self.check("The report was not made", r) {
+            let now = self.now();
+            self.state.say("The report is report.txt in the log folder", now);
+        }
+    }
+
     /// Say so if something did not work.
     fn check(&mut self, what: &str, r: Result<(), impl std::fmt::Display>) -> bool {
         if let Err(e) = &r {
+            note!(Error, "dashboard", what; error = e);
             let now = self.now();
             self.state.say(format!("{}: {e}", lang::tr(what)), now);
         }
@@ -557,6 +639,7 @@ impl App {
         // Opened again, perhaps after days in the background.
         if self.started {
             self.state.check_for_update(false, now);
+            self.state.check_xenia();
             self.state.offer_update(now);
         }
     }
@@ -653,6 +736,8 @@ impl App {
                         self.check("Could not open that", r);
                         continue;
                     }
+                    // Which websites someone goes to is not written down.
+                    note!(Info, "play", "opening something"; what = format!("{what:?}"), target = if what == What::Site { "a website" } else { &target });
                     let before = recall::open().iter().map(|w| w.window).collect();
                     let own_window = what == What::Site && self.state.settings.sites == looks::Sites::Window;
                     let r = if own_window { platform::open_site(&target) } else { platform::open(&target, &args).map(|()| String::new()) };
@@ -759,7 +844,9 @@ impl App {
                     self.find_own();
                     self.load_pictures();
                     art::retry_all(&self.dir.join("art"));
+                    xbox::pages::Pages::forget(&xbox::xenia::cache(&self.dir));
                     self.scan();
+                    self.xbox(xbox::work::Ask::Look);
                     self.find_profile();
                     scan_apps(self.dir.clone(), self.proxy.clone());
                     check_tube(self.proxy.clone());
@@ -779,6 +866,9 @@ impl App {
                 }
                 Effect::PasteKey(whose) => {
                     self.state.use_key(whose, platform::clipboard(), now);
+                    for key in [&self.state.settings.steam_key, &self.state.settings.steamgriddb_key] {
+                        log::hide_key(key);
+                    }
                     // SteamGridDB may have what Steam did not.
                     if whose == Keys::SteamGridDb && !self.state.settings.steamgriddb_key.is_empty() && self.state.settings.download_artwork {
                         art::retry_all(&self.dir.join("art"));
@@ -820,7 +910,13 @@ impl App {
                 Effect::Choose(what) => {
                     let owner = self.gfx.as_ref().map_or(0, |g| platform::handle(&g.main.window));
                     self.away(move |dir, proxy| {
-                        let program = matches!(what, File::Program(_));
+                        if what == File::XboxFolder {
+                            if let Some(p) = platform::choose_folder(owner) {
+                                let _ = proxy.send_event(Msg::Chosen(what, p, None));
+                            }
+                            return;
+                        }
+                        let program = matches!(what, File::Program(_) | File::Xenia);
                         let Some(p) = platform::choose_file(owner, !program) else { return };
                         let mut game = if program { apps::from_file(&p) } else { None };
                         if let Some(g) = &mut game {
@@ -875,6 +971,13 @@ impl App {
                         self.state.update_failed();
                     }
                 }
+                Effect::Xbox(ask) => self.xbox(ask),
+                Effect::LogFolder => {
+                    let folder = log::folder(&self.dir);
+                    let r = fs::create_dir_all(&folder).and_then(|()| platform::open(&folder.to_string_lossy(), ""));
+                    self.check("Could not open the folder", r);
+                }
+                Effect::Report => self.report(),
                 Effect::DataFolder => {
                     let _ = fs::write(self.dir.join("layout.example.json"), include_str!("../assets/layout.json"));
                     if let Err(e) = platform::open(&self.dir.to_string_lossy(), "") {
@@ -891,7 +994,7 @@ impl App {
                         // Even if Windows keeps the game in front, the controller belongs to the Guide now.
                         self.live.store(true, Ordering::Relaxed);
                         if let Err(e) = self.open_overlay(el) {
-                            eprintln!("guide window: {e}");
+                            note!(Error, "guide", "the Guide has no window over the game"; error = e);
                             self.state.guide = None;
                         }
                     }
@@ -952,6 +1055,11 @@ impl App {
                     Some(g) => self.state.chosen(p, g, now),
                     None => self.state.say("That cannot be opened from here", now),
                 };
+            }
+            File::XboxFolder => return self.state.xbox_folder(path, now),
+            File::Xenia => {
+                let good = xbox::xenia::is_xenia(&path);
+                return self.state.own_xenia(path, good, now);
             }
             File::Background => "background",
             File::GamerPicture => "gamer",
@@ -1151,7 +1259,7 @@ impl App {
             T::Lost => {
                 match g.gpu.instance.create_surface(v.window.clone()) {
                     Ok(s) => v.surface = s,
-                    Err(e) => return eprintln!("surface: {e}"),
+                    Err(e) => return note!(Error, "render", "nothing can be drawn into the window"; error = e),
                 }
                 v.surface.configure(&g.gpu.device, &v.config);
                 return v.window.request_redraw();
@@ -1401,6 +1509,15 @@ impl ApplicationHandler<Msg> for App {
             Msg::Update(e) => {
                 let (now, in_front) = (self.now(), self.main_focus);
                 self.state.update_event(e, in_front, now);
+                self.after(el);
+            }
+            Msg::Xbox(e) => {
+                if let xbox::work::Event::Ended { target, .. } | xbox::work::Event::NotStarted { target, .. } = &e {
+                    // A Xenia that is opened later is not that game.
+                    self.launches.retain(|l| l.target != *target);
+                }
+                let now = self.now();
+                self.state.xbox_event(e, now);
                 self.after(el);
             }
             Msg::Tube(e) => {
@@ -1658,8 +1775,13 @@ fn main() {
     platform::hurry(has("--boot"));
     let dir = platform::data_dir();
     let _ = fs::create_dir_all(dir.join("tiles"));
-    let log = dir.clone();
-    std::panic::set_hook(Box::new(move |p| report(&log, &format!("RX360 stopped working.\n\n{p}"))));
+    log::start(&dir, has("--debug"));
+    note!(Info, "start", "RX360 starts"; version = env!("CARGO_PKG_VERSION"), system = platform::system(), language = platform::language(), arguments = args.join(" "));
+    let folder = dir.clone();
+    std::panic::set_hook(Box::new(move |p| {
+        note!(Error, "crash", "RX360 stopped working"; why = p);
+        report(&folder, &format!("RX360 stopped working.\n\n{p}"));
+    }));
     let mut problems = vec![];
     // Nothing has been saved yet, so this is the very first start.
     let first = !dir.join("profiles.json").exists() && !dir.join("settings.json").exists();
@@ -1668,6 +1790,10 @@ fn main() {
         let (clock_24, high_contrast, still) = platform::preferences();
         Settings { clock_24, high_contrast, motion: if still { looks::Motion::Off } else { looks::Motion::Full }, ..Default::default() }
     });
+    for key in [&settings.steam_key, &settings.steamgriddb_key] {
+        log::hide_key(key);
+    }
+    let kept = xbox::xenia::Kept::read(&dir, &mut problems);
     let layout = match fs::read_to_string(dir.join("layout.json")) {
         Ok(t) => Layout::parse(&t).unwrap_or_else(|e| {
             problems.push(library::Problem::Layout(e.to_string()));
@@ -1691,7 +1817,7 @@ fn main() {
     platform::watch_hotkey(move || press.send_event(Msg::Hotkey).is_ok());
     let show = proxy.clone();
     std::thread::spawn(move || while calls.recv().is_ok() && show.send_event(Msg::Show).is_ok() {});
-    scan_games(dir.clone(), proxy.clone(), settings.download_artwork, settings.steamgriddb_key.clone());
+    scan_games(dir.clone(), proxy.clone(), kept.folders.clone(), settings.download_artwork, settings.steamgriddb_key.clone());
     art::clear_previews(&dir.join("art"));
     let song = proxy.clone();
     let media = media::start(dir.join("art/previews"), move |n| song.send_event(Msg::Media(n)).is_ok());
@@ -1710,6 +1836,8 @@ fn main() {
         Err(e) => problems.push(e),
     }
     state.people = people;
+    state.xbox.seen = xbox::work::Seen::of(&dir, &kept);
+    state.xbox.kept = kept;
     // What is on this PC is there from the first frame.
     state.profile = local_profile().map(|p| p.1);
     // This is not the copy that Windows was told to start, or it was told so in the old way.
@@ -1719,6 +1847,7 @@ fn main() {
         state.ask_startup(0.0);
     }
     for p in problems {
+        note!(Warn, "start", "a file has something wrong with it"; why = p.words());
         state.warn(p);
     }
     if has("--windowed") {

@@ -91,10 +91,11 @@
     {"id": "settings.display", "label": "Display", "rect": [713, 76, 161, 148], "icon": "screen", "action": {"settings": "display"}},
     {"id": "settings.access", "label": "Accessibility", "rect": [876, 76, 161, 148], "icon": "globe", "action": {"settings": "access"}},
     {"id": "settings.library", "label": "Games & Apps", "rect": [224, 226, 161, 148], "icon": "pad", "action": {"settings": "library"}},
-    {"id": "settings.launching", "label": "Launching", "rect": [387, 226, 161, 148], "icon": "resume", "action": {"settings": "launching"}},
-    {"id": "settings.startup", "label": "Start-Up", "rect": [550, 226, 161, 148], "icon": "clock", "action": {"settings": "startup"}},
-    {"id": "settings.system", "label": "System", "rect": [713, 226, 161, 148], "icon": "gear", "action": {"settings": "system"}},
-    {"id": "settings.exit", "label": "Exit", "rect": [876, 226, 161, 148], "icon": "power", "action": "exit"}
+    {"id": "settings.xbox", "label": "Xbox 360", "rect": [387, 226, 128, 148], "icon": "play", "action": {"settings": "xbox"}},
+    {"id": "settings.launching", "label": "Launching", "rect": [517, 226, 129, 148], "icon": "resume", "action": {"settings": "launching"}},
+    {"id": "settings.startup", "label": "Start-Up", "rect": [648, 226, 128, 148], "icon": "clock", "action": {"settings": "startup"}},
+    {"id": "settings.system", "label": "System", "rect": [778, 226, 129, 148], "icon": "gear", "action": {"settings": "system"}},
+    {"id": "settings.exit", "label": "Exit", "rect": [909, 226, 128, 148], "icon": "power", "action": "exit"}
    ]
   }
  ]

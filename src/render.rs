@@ -476,7 +476,7 @@ impl Renderer {
                 });
             }
             if let Err(e) = text.prepare(&self.device, &self.queue, &mut self.fonts, &mut self.atlas, &self.viewport, placed, &mut self.swash) {
-                eprintln!("text: {e}");
+                crate::note!(Warn, "render", "text was not prepared"; error = e);
             }
         }
 
@@ -601,7 +601,7 @@ impl Renderer {
                     pass.draw(0..4, r.clone());
                 }
                 if let Err(e) = text.render(&self.atlas, &self.viewport, &mut pass) {
-                    eprintln!("text: {e}");
+                    crate::note!(Warn, "render", "text was not drawn"; error = e);
                 }
             }
         }

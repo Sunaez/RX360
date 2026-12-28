@@ -75,7 +75,7 @@ pub fn games(found: &[Entry], names: &Names, pages: &Pages) -> (Vec<Game>, Vec<W
         let better = pages.read(&target).and_then(|r| r.title);
         let title = [better, known.map(|k| k.title.clone()), Some(e.title.name.trim().to_string()), Some(file)].into_iter().flatten().find(|t| !t.is_empty()).unwrap_or_else(|| target.clone());
         let title = if e.title.disc > 1 && e.title.discs > 1 { crate::t!("{} (Disc {})", title, e.title.disc) } else { title };
-        games.push(Game { title, target, source: Source::Xbox, place: Some(e.path.clone()), info: known.map(|k| k.info.clone()), ..Default::default() });
+        games.push(Game { title, target, source: Source::Xbox, place: Some(e.path.clone()), info: known.map(|k| k.info.clone()), x360db: known.map_or(id, |k| k.ids[0]), ..Default::default() });
     }
     (games, wanted)
 }

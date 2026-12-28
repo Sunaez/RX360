@@ -81,13 +81,21 @@ pub enum Misfit {
     Unknown,
     /// Its value is a word where there should be a number, for example.
     Value,
+    /// Not something a page on a website may decide.
+    Private,
 }
+
+/// What stays between the user and RX360, whatever a page says: where things are kept, who is playing,
+/// which buttons do what, and whether something counts as bought.
+const PRIVATE: [&str; 11] =
+    ["content_root", "storage_root", "log_file", "flush_log", "portable", "logged_profile_slot_0_xuid", "fullscreen", "guide_button", "controller_hotkeys", "discord", "license_mask"];
 
 impl fmt::Display for Misfit {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         f.write_str(match self {
             Self::Unknown => "not in this Xenia",
             Self::Value => "not a value for it",
+            Self::Private => "not up to a page",
         })
     }
 }
@@ -102,8 +110,7 @@ pub fn names() -> impl Iterator<Item = &'static str> {
 pub struct Known(BTreeSet<String>);
 
 impl Known {
-    /// All that RX360 knows.
-    #[cfg(test)]
+    /// All that RX360 knows, for tests and pictures of the menus.
     pub fn built_in() -> Self {
         Self(ALL.iter().map(|a| a.0.to_string()).collect())
     }
@@ -372,7 +379,8 @@ pub struct Plan {
 
 impl Plan {
     fn put(&mut self, known: &Known, from: From, key: &str, value: &Value) {
-        match known.fit(key, value) {
+        let page = matches!(from, From::Wiki | From::Safer | From::Game);
+        match if page && PRIVATE.contains(&key) { Err(Misfit::Private) } else { known.fit(key, value) } {
             Ok(v) => {
                 self.set.insert(key.into(), (v, from));
             }
@@ -598,6 +606,18 @@ mod tests {
         let mut p = Plan::default();
         assert!(!p.need(&known, "fullscreen", Value::Bool(true)) && p.args().is_empty());
         assert!(p.need(&known, "gpu", text("any")));
+    }
+
+    #[test]
+    fn a_page_cannot_reach_anything_but_the_game() {
+        let all: String = PRIVATE.iter().map(|k| format!("{k} = {}\n(Fixes it.)\n", if known_as(k) == Text { "\"C:/x\"" } else if known_as(k) == Int { "1" } else { "true" })).collect();
+        let page = wiki::read(&format!("### Recommended Settings\n{all}gpu = \"vulkan\"\n(Works.)\n"));
+        let p = plan(&Known::built_in(), &Every::default(), Some(&page), &Own::default());
+        assert_eq!(show(&p), "gpu=vulkan(wiki)");
+        assert!(p.skipped.len() >= 8 && p.skipped.iter().all(|s| s.3 == Misfit::Private), "{:?}", p.skipped);
+    }
+    fn known_as(key: &str) -> Kind {
+        ALL.iter().find(|a| a.0 == key).unwrap().1
     }
 
     #[test]

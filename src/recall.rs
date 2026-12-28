@@ -2,6 +2,7 @@
 use crate::{
     library::{Game, Source},
     play::Open,
+    xbox::menu::is_xbox,
 };
 
 /// An open window.
@@ -28,7 +29,7 @@ pub struct Launch {
     pub app: bool,
     /// The windows that were there already.
     pub before: Vec<isize>,
-    /// For a website in a window of its own, the browser it is in.
+    /// For a website in a window of its own, the browser it is in. For an Xbox 360 game, the Xenia.
     pub browser: String,
     /// The window that turned out to be it.
     pub window: Option<isize>,
@@ -104,13 +105,14 @@ fn game_of(w: &Seen, all: &[Seen], games: &[Game], launches: &[Launch]) -> Optio
     if not_a_game(&program) {
         return None;
     }
-    let mine = |w: &Seen, g: &Game| !w.program.is_empty() && place(g).is_some_and(|p| belongs(&w.program, &p, g.source == Source::Steam));
+    // An Xbox 360 game is a file, and Xenia plays it. Programs that happen to be in the same folder are not it.
+    let mine = |w: &Seen, g: &Game| !w.program.is_empty() && g.source != Source::Xbox && place(g).is_some_and(|p| belongs(&w.program, &p, g.source == Source::Steam));
     if let Some(g) = games.iter().find(|g| mine(w, g)) {
         return Some(g.title.clone());
     }
     // The first program to appear after a game was started is that game, unless its own window is there.
     let odd = |w: &Seen| !not_a_game(&stem(&w.program)) && !w.program.to_lowercase().contains(r"\windows\") && !games.iter().any(|g| mine(w, g));
-    for l in launches.iter().rev().filter(|l| !l.app) {
+    for l in launches.iter().rev().filter(|l| !l.app && !is_xbox(&l.target)) {
         let found = games.iter().filter(|g| g.title == l.title).any(|g| all.iter().any(|w| mine(w, g)));
         let new = |w: &&Seen| odd(w) && (l.at..l.at + STARTING).contains(&w.born);
         if !found && all.iter().filter(new).min_by_key(|w| w.born).is_some_and(|f| f.window == w.window) {
@@ -162,11 +164,15 @@ pub fn running(windows: &[Seen], games: &[Game], apps: &[Game], launches: &mut [
     let on_steam = |id: u32| games.iter().find(|g| g.target.strip_prefix("steam://rungameid/").is_some_and(|t| t == id.to_string()));
     let mut out: Vec<Open> = vec![];
     for w in windows {
+        let xenia = |l: &&Launch| is_xbox(&l.target) && (stem(&w.program).starts_with("xenia") || !w.program.is_empty() && l.browser.eq_ignore_ascii_case(&w.program));
         let found = if let Some(l) = launches.iter().rev().find(|l| l.window == Some(w.window)) {
             Some((l.title.clone(), Some(l.target.clone()), true))
+        } else if let Some(l) = launches.iter().rev().find(xenia) {
+            // By its target: a game of the same name may be on Steam as well.
+            Some((l.title.clone(), Some(l.target.clone()), false))
         } else if let Some(title) = game_of(w, windows, games, launches) {
             // A window that says nothing about itself is most likely what Steam says is running.
-            let game = games.iter().find(|g| g.title == title).or_else(|| on_steam(steam));
+            let game = games.iter().find(|g| g.title == title && g.source != Source::Xbox).or_else(|| on_steam(steam));
             Some(game.map_or((title, None, false), |g| (g.title.clone(), Some(g.target.clone()), false)))
         } else {
             apps.iter().find(|a| is_app(w, a)).map(|a| (a.title.clone(), Some(a.target.clone()), true))
@@ -554,6 +560,26 @@ mod tests {
         let names: Vec<(&str, bool, usize)> = v.iter().map(|o| (o.title.as_str(), o.app, o.windows.len())).collect();
         assert_eq!(names, [("Portal 2", false, 2), ("Paint", true, 1), ("Netflix", true, 1), ("Discord", true, 1)]);
         assert_eq!(v[0].target.as_deref(), Some("Portal 2"));
+    }
+
+    #[test]
+    fn an_xbox_game_is_what_xenia_was_started_with() {
+        const XENIA: &str = r"C:\Users\a\AppData\Roaming\RX360\xenia\builds\9f27f98\xenia_canary.exe";
+        let halo = |target: &str, source| Game { target: target.into(), ..game("Halo 3", r"C:\Games\Halo 3.iso", source) };
+        let mut games = vec![halo("steam://rungameid/1064273", Source::Steam), halo("xenia:4D5307E6", Source::Xbox)];
+        games[0].place = Some(r"C:\Steam\Halo".into());
+        let mut l = [
+            Launch { title: "Portal 2".into(), target: "steam://rungameid/620".into(), at: 50, ..Default::default() },
+            Launch { title: "Halo 3".into(), target: "xenia:4D5307E6".into(), at: 100, browser: XENIA.to_lowercase(), ..Default::default() },
+        ];
+        let of = |w: Seen, l: &mut [Launch]| running(&[Seen { born: 101, fills: true, ..w }], &games, &[], l, 0).pop().map(|o| (o.target, o.app));
+        assert_eq!(of(win(1, XENIA), &mut l), Some((Some("xenia:4D5307E6".into()), false)), "not the one on Steam with the same name");
+        assert_eq!(of(win(1, r"C:\Steam\Halo\h.exe"), &mut l), Some((Some("steam://rungameid/1064273".into()), false)));
+        assert_eq!(of(win(1, r"C:\Games\other.exe"), &mut l[1..]), Some((None, false)), "a program beside the file is something else");
+        assert_eq!(of(win(1, XENIA), &mut l[..0]), Some((None, false)), "nor is a Xenia that was not started from here");
+        // The user's own can have any name.
+        l[1].browser = r"D:\Emulators\x360.exe".into();
+        assert_eq!(of(win(1, r"D:\Emulators\X360.exe"), &mut l), Some((Some("xenia:4D5307E6".into()), false)));
     }
 
     #[test]

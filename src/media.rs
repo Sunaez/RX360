@@ -83,14 +83,14 @@ mod win {
                 }
             };
             if manager.is_none() {
-                manager = Manager::RequestAsync().and_then(|m| m.join()).inspect_err(|e| eprintln!("media: {e}")).ok();
+                manager = Manager::RequestAsync().and_then(|m| m.join()).inspect_err(|e| crate::note!(Warn, "media", "Windows does not say what is playing"; error = e)).ok();
             }
             let session = manager.as_ref().and_then(pick);
             match ask {
                 Some(Ask::Watch(on)) => watched = on,
                 Some(Ask::Press(k)) => {
                     if let Err(e) = press(k, session.as_ref()) {
-                        eprintln!("media: {e}");
+                        crate::note!(Warn, "media", "a button for the player did nothing"; error = e);
                     }
                     // Give the app a moment to react before looking.
                     std::thread::sleep(Duration::from_millis(60));

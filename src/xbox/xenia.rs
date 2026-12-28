@@ -73,6 +73,19 @@ impl Default for Kept {
 
 pub const KEPT: &str = "xbox.json";
 
+impl Kept {
+    /// A damaged file is put aside, and said to be so.
+    pub fn read(dir: &Path, problems: &mut Vec<crate::library::Problem>) -> Self {
+        crate::library::read_kept(&dir.join(KEPT))
+            .unwrap_or_else(|p| {
+                note!(Error, "xbox", "the choices for Xbox 360 games cannot be read"; why = p.words());
+                problems.push(p);
+                None
+            })
+            .unwrap_or_default()
+    }
+}
+
 /// The folders of RX360's own Xenia, in the data folder `dir`.
 pub fn root(dir: &Path) -> PathBuf {
     dir.join("xenia")
@@ -416,7 +429,8 @@ pub(crate) mod tests {
         Sites { api: format!("{base}/api"), web: format!("{base}/web") }
     }
     /// Its own address is part of what a server says, so it is asked for that first.
-    fn github(tag: &'static str, file: &'static [u8], api: bool) -> (Sites, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    pub(crate) fn github(tag: &'static str, api: bool) -> (Sites, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        let file = ARCHIVE;
         let own = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
         let base = own.clone();
         let (b, asked) = server(move |p| {
@@ -434,7 +448,7 @@ pub(crate) mod tests {
 
     #[test]
     fn xenia_is_found_downloaded_checked_and_unpacked() {
-        let (d, (s, _)) = (dir("xenia"), github("9f27f98", ARCHIVE, true));
+        let (d, (s, _)) = (dir("xenia"), github("9f27f98", true));
         let r = latest(&s).unwrap();
         assert_eq!((r.tag.as_str(), r.size, r.sum.is_some()), ("9f27f98", Some(ARCHIVE.len() as u64), true));
         let heard = RefCell::new(vec![]);
@@ -454,7 +468,7 @@ pub(crate) mod tests {
 
     #[test]
     fn when_github_has_had_enough_its_page_still_says_which_is_newest() {
-        let (s, asked) = github("02d2cb5", ARCHIVE, false);
+        let (s, asked) = github("02d2cb5", false);
         let r = latest(&s).unwrap();
         assert_eq!((r.tag.as_str(), r.size, r.sum.as_ref()), ("02d2cb5", None, None));
         assert_eq!(download(&r, |_, _| {}).unwrap(), ARCHIVE);
@@ -465,7 +479,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_damaged_download_goes_no_further() {
-        let (s, _) = github("9f27f98", ARCHIVE, true);
+        let (s, _) = github("9f27f98", true);
         let mut r = latest(&s).unwrap();
         r.sum = Some("0".repeat(64));
         assert_eq!(download(&r, |_, _| {}).unwrap_err(), "The download is damaged.");

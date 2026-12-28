@@ -67,6 +67,9 @@ pub struct Game {
     pub place: Option<PathBuf>,
     #[serde(skip)]
     pub info: Option<Arc<Info>>,
+    /// For Xbox 360 games, the number their pictures are kept under online.
+    #[serde(skip)]
+    pub x360db: u32,
 }
 
 /// Another app in place of a tile's own.

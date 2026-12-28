@@ -5,11 +5,13 @@
 use crate::{
     achievements, friends,
     gamer::Folder,
-    library::{Game, Info},
+    library::{Game, Info, Source},
+    note,
     picker::{Ask, Kind, Match, Pic, Reply},
     state::Profile,
 };
 use serde_json::{Value, json};
+use sha2::Digest;
 use std::{
     collections::HashMap,
     fs,
@@ -23,6 +25,9 @@ const MAX_BYTES: u64 = 12 << 20;
 const RETRY: Duration = Duration::from_secs(7 * 86_400);
 /// How many games one store request asks about.
 const BATCH: usize = 50;
+
+/// The checksums of the pictures that x360db has where it has none: the box, and the background.
+const NO_BOX: [&str; 2] = ["d0e91a0dc9b8c45aa0dba5f130da50286127ee02c06c4ae6e7bf957895ec98be", "cf85823563d0a25a3423904a1215e09e54dc91292f7082b339cb677f356bc75e"];
 
 pub struct Found {
     pub target: String,
@@ -39,6 +44,8 @@ pub struct Sites {
     pub cdn: String,
     pub grid: String,
     pub community: String,
+    /// x360db, with the boxes of Xbox 360 games.
+    pub xbox: String,
 }
 
 impl Default for Sites {
@@ -50,6 +57,7 @@ impl Default for Sites {
             cdn: "https://cdn.cloudflare.steamstatic.com".into(),
             grid: "https://www.steamgriddb.com/api/v2".into(),
             community: "https://steamcommunity.com".into(),
+            xbox: crate::xbox::names::SITE.into(),
         }
     }
 }
@@ -62,6 +70,10 @@ fn steam_id(target: &str) -> Option<u32> {
 fn stem(g: &Game) -> String {
     if let Some(id) = steam_id(&g.target) {
         return format!("steam-{id}");
+    }
+    // All discs of a game are in one box.
+    if let Some(id) = crate::xbox::library::id_of(&g.target) {
+        return format!("xbox-{id:08X}");
     }
     let slug: String = plain(&g.title).chars().map(|c| if c == ' ' { '-' } else { c }).take(60).collect();
     let hash = g.title.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3));
@@ -206,7 +218,7 @@ impl Client {
             ureq::Error::StatusCode(401) => Fail::Key,
             ureq::Error::StatusCode(400 | 403 | 404 | 410) => Fail::Missing,
             e => {
-                eprintln!("artwork: {e}");
+                note!(Warn, "art", "a picture or answer did not come"; site = url.split('/').nth(2).unwrap_or(""), error = e);
                 Fail::Trouble
             }
         })?;
@@ -287,6 +299,17 @@ impl Client {
             }
         }
         Err(worst)
+    }
+
+    /// A picture of an Xbox 360 game. Those without one of their own have a green one with "Xbox LIVE" on it.
+    fn of_xbox(&self, id: u32, name: &str, to: &Path) -> Result<PathBuf, Fail> {
+        let p = self.save(&[format!("{}/titles/{id:08X}/artwork/{name}.jpg", self.sites.xbox)], to)?;
+        let sum = fs::read(&p).map(|b| format!("{:x}", sha2::Sha256::digest(b))).unwrap_or_default();
+        if NO_BOX.contains(&&*sum) {
+            let _ = fs::remove_file(p);
+            return Err(Fail::Missing);
+        }
+        Ok(p)
     }
 
     fn matches(&self, title: &str) -> Result<Vec<Match>, Fail> {
@@ -386,13 +409,26 @@ impl Client {
         if looked.is_some_and(|t| t < RETRY) {
             return None;
         }
-        let (id, mut trouble) = match steam_id(&g.target).map_or_else(|| self.find(&g.title), Ok) {
-            Ok(id) => (Some(id), false),
-            Err(Fail::Missing) => (None, false),
-            Err(_) => (None, true),
-        };
+        let mut trouble = false;
         let mut found = Found { target: g.target.clone(), cover: None, wide: None };
-        if let Some(id) = id {
+        // The box it was sold in comes first. Its pictures are for the details, and the wide tiles.
+        if g.x360db != 0 {
+            for (have, got, kind, name) in [(&g.cover, &mut found.cover, "cover", "boxart"), (&g.wide, &mut found.wide, "wide", "background")] {
+                if have.is_none() {
+                    let r = self.of_xbox(g.x360db, name, &dir.join(format!("{s}-{kind}.x")));
+                    trouble |= matches!(r, Err(Fail::Trouble));
+                    *got = r.ok();
+                }
+            }
+        }
+        let lacks = g.cover.is_none() && found.cover.is_none() || g.wide.is_none() && found.wide.is_none();
+        let id = match steam_id(&g.target) {
+            None if lacks => self.find(&g.title),
+            None => Err(Fail::Missing),
+            Some(id) => Ok(id),
+        };
+        trouble |= matches!(id, Err(Fail::Trouble | Fail::Key));
+        if let Ok(id) = id {
             let mut urls = match listed.get(&id) {
                 Some(u) => u.clone(),
                 None => self.listed(&[id]).ok().and_then(|mut m| m.remove(&id)).unwrap_or_default(),
@@ -400,17 +436,17 @@ impl Client {
             let old = self.guessed(id);
             urls.cover.extend(old.cover);
             urls.wide.extend(old.wide);
-            let mut save = |have: &Option<PathBuf>, urls: &[String], kind: &str| {
-                if have.is_some() {
-                    return None;
+            let mut save = |have: &Option<PathBuf>, got: Option<PathBuf>, urls: &[String], kind: &str| {
+                if have.is_some() || got.is_some() {
+                    return got;
                 }
                 // Names can contain dots, and `with_extension` would cut there.
                 let r = self.save(urls, &dir.join(format!("{s}-{kind}.x")));
                 trouble |= matches!(r, Err(Fail::Trouble));
                 r.ok()
             };
-            found.cover = save(&g.cover, &urls.cover, "cover");
-            found.wide = save(&g.wide, &urls.wide, "wide");
+            found.cover = save(&g.cover, found.cover, &urls.cover, "cover");
+            found.wide = save(&g.wide, found.wide, &urls.wide, "wide");
         }
         if !self.key.is_empty() {
             for (have, got, kind) in [(&g.cover, &mut found.cover, Kind::Cover), (&g.wide, &mut found.wide, Kind::Wide)] {
@@ -483,6 +519,18 @@ pub fn download(sites: Sites, key: &str, dir: &Path, games: Vec<Game>, send: imp
         return;
     }
     let client = Client::new(sites, key);
+    // The discs of one game share their pictures, so those are only fetched once.
+    let mut same: HashMap<String, Vec<String>> = HashMap::new();
+    let mut games = games;
+    games.retain(|g| {
+        let all = same.entry(stem(g)).or_default();
+        all.push(g.target.clone());
+        all.len() == 1
+    });
+    let all_of = |f: Found| {
+        let v = same.values().find(|v| v[0] == f.target).cloned().unwrap_or_default();
+        v.into_iter().all(|target| send(Found { target, cover: f.cover.clone(), wide: f.wide.clone() }))
+    };
     let ids: Vec<u32> = games.iter().filter_map(|g| steam_id(&g.target)).collect();
     let mut listed = HashMap::new();
     for ids in ids.chunks(BATCH) {
@@ -498,7 +546,7 @@ pub fn download(sites: Sites, key: &str, dir: &Path, games: Vec<Game>, send: imp
                 loop {
                     let Ok(g) = jobs.lock().unwrap().recv() else { return };
                     if let Some(f) = client.fetch(dir, &g, &listed)
-                        && !send(f)
+                        && !all_of(f)
                     {
                         // Closing: empty the queue so the other threads stop too.
                         while jobs.lock().unwrap().try_recv().is_ok() {}
@@ -515,6 +563,9 @@ pub fn hero(sites: Sites, key: &str, dir: &Path, g: &Game) -> Option<PathBuf> {
     fs::create_dir_all(dir).ok()?;
     let c = Client::new(sites, key);
     let to = dir.join(format!("{}-hero.x", stem(g)));
+    if g.x360db != 0 && let Ok(p) = c.of_xbox(g.x360db, "background", &to) {
+        return Some(p);
+    }
     if let Ok(id) = steam_id(&g.target).map_or_else(|| c.find(&g.title), Ok) {
         let mut urls = c.listed(&[id]).ok().and_then(|mut m| m.remove(&id)).unwrap_or_default().hero;
         urls.extend(c.guessed(id).hero);
@@ -582,7 +633,8 @@ fn known(dir: &Path) -> HashMap<String, Known> {
 /// Add what is already known, such as the kind of game.
 pub fn use_info(dir: &Path, games: &mut [Game]) {
     let mut all = known(dir);
-    for g in games {
+    // What is known of Xbox 360 games comes with them.
+    for g in games.iter_mut().filter(|g| g.source != Source::Xbox) {
         g.info = all.remove(&stem(g)).filter(|k| k.info != Info::default()).map(|k| Arc::new(k.info));
     }
 }
@@ -591,7 +643,7 @@ pub fn use_info(dir: &Path, games: &mut [Game]) {
 pub fn learn(sites: Sites, dir: &Path, games: &[Game], send: impl Fn(Vec<(String, Arc<Info>)>) -> bool) {
     const FRESH: u64 = 60 * 86_400;
     let (mut all, now) = (known(dir), crate::library::unix_now());
-    let old: Vec<&Game> = games.iter().filter(|g| all.get(&stem(g)).is_none_or(|k| now > k.at + FRESH)).collect();
+    let old: Vec<&Game> = games.iter().filter(|g| g.source != Source::Xbox && all.get(&stem(g)).is_none_or(|k| now > k.at + FRESH)).collect();
     if old.is_empty() || fs::create_dir_all(dir).is_err() {
         return;
     }
@@ -620,7 +672,7 @@ pub fn learn(sites: Sites, dir: &Path, games: &[Game], send: impl Fn(Vec<(String
         }
     }
     if let Err(e) = crate::library::save(&dir.join("info.json"), &all) {
-        eprintln!("info.json: {e}");
+        note!(Warn, "art", "what is known of games was not saved"; error = e);
     }
 }
 
@@ -964,7 +1016,7 @@ mod tests {
                 let _ = c.write_all(&body);
             }
         });
-        (Sites { api: format!("{base}/api"), store: format!("{base}/store"), assets: format!("{base}/assets"), cdn: format!("{base}/cdn"), grid: format!("{base}/grid"), community: format!("{base}/community") }, log)
+        (Sites { api: format!("{base}/api"), store: format!("{base}/store"), assets: format!("{base}/assets"), cdn: format!("{base}/cdn"), grid: format!("{base}/grid"), community: format!("{base}/community"), xbox: format!("{base}/xbox") }, log)
     }
     fn jpeg() -> Vec<u8> {
         let mut b = std::io::Cursor::new(vec![]);
@@ -1043,7 +1095,7 @@ mod tests {
         run(&sites, &d, &mut [game("X", "steam://rungameid/1")]);
         assert!(log.lock().unwrap().len() > asked + 2);
 
-        let gone = Sites { api: "http://127.0.0.1:1".into(), store: "http://127.0.0.1:1".into(), assets: "http://127.0.0.1:1".into(), cdn: "http://127.0.0.1:1".into(), grid: "http://127.0.0.1:1".into(), community: "http://127.0.0.1:1".into() };
+        let gone = Sites { api: "http://127.0.0.1:1".into(), store: "http://127.0.0.1:1".into(), assets: "http://127.0.0.1:1".into(), cdn: "http://127.0.0.1:1".into(), grid: "http://127.0.0.1:1".into(), community: "http://127.0.0.1:1".into(), xbox: "http://127.0.0.1:1".into() };
         run(&gone, &d, &mut [game("Y", "steam://rungameid/2")]);
         assert!(!d.join("steam-2.none").exists(), "being offline must not count as no artwork");
         fs::remove_dir_all(d).unwrap();
@@ -1147,10 +1199,40 @@ mod tests {
             out
         });
         let at = |p: &str| format!("{base}/{p}");
-        let c = Client::new(Sites { api: at("api"), store: at("store"), assets: at("assets"), cdn: at("cdn"), grid: at("grid"), community: at("community") }, "secret");
+        let c = Client::new(Sites { api: at("api"), store: at("store"), assets: at("assets"), cdn: at("cdn"), grid: at("grid"), community: at("community"), xbox: at("xbox") }, "secret");
         assert!(matches!(c.get(&at("grid/x"), &[]), Err(Fail::Key)));
         let _ = c.get(&at("cdn/x"), &[]);
         assert_eq!(seen.join().unwrap(), [true, false]);
+    }
+
+    #[test]
+    fn xbox_games_come_in_their_own_box() {
+        let pic = jpeg();
+        let (sites, log) = server(move |p| match p {
+            "/xbox/titles/4D5307E6/artwork/boxart.jpg" | "/xbox/titles/4D5307E6/artwork/background.jpg" | "/xbox/titles/11111111/artwork/boxart.jpg" => Some(pic.clone()),
+            "/cdn/steam/apps/5/header.jpg" => Some(pic.clone()),
+            _ if p.starts_with("/store/api/storesearch/") && p.contains("Both") => Some(json!({ "items": [{ "id": 5, "name": "Both" }] }).to_string().into_bytes()),
+            _ => None,
+        });
+        let d = dir("xbox");
+        let one = |title: &str, target: &str, x360db| Game { x360db, source: Source::Xbox, ..game(title, target) };
+        // Two discs of one game, one that is under another number online, and one that Steam knows more of.
+        let mut g = [one("Halo 3", "xenia:4D5307E6", 0x4D53_07E6), one("Halo 3 (Disc 2)", "xenia:4D5307E6:2", 0x4D53_07E6), one("Both", "xenia:22222222", 0x1111_1111), one("Nobody Knows", "xenia:file-00c0ffee", 0)];
+        assert_eq!(run(&sites, &d, &mut g), 3);
+        assert_eq!(g[0].cover.as_ref().unwrap().file_name().unwrap(), "xbox-4D5307E6-cover.jpg");
+        assert!(g[0].cover == g[1].cover && g[1].wide.is_some() && g[2].cover.is_some() && g[2].wide.is_some() && g[3].cover.is_none(), "{g:?}");
+        let asked = log.lock().unwrap().clone();
+        assert_eq!(asked.iter().filter(|a| a.contains("4D5307E6")).count(), 2, "{asked:?}");
+        assert!(!asked.iter().any(|a| a.contains("Halo")), "nobody else is asked when all of it is there");
+        assert_eq!(hero(sites.clone(), "", &d, &g[0]).unwrap().file_name().unwrap(), "xbox-4D5307E6-hero.jpg");
+        // What is known of them does not come from Steam, and is not taken away either.
+        g[0].info = Some(Arc::new(Info { by: "Bungie".into(), ..Default::default() }));
+        use_info(&d, &mut g);
+        assert!(g[0].info.is_some());
+        log.lock().unwrap().clear();
+        learn(sites, &d, &g, |_| true);
+        assert!(log.lock().unwrap().is_empty());
+        fs::remove_dir_all(d).unwrap();
     }
 
     #[test]

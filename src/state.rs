@@ -390,6 +390,11 @@ pub enum Effect {
     /// Ask Steam who is online.
     Friends,
     DataFolder,
+    /// Something for Xbox 360 games that takes a while.
+    Xbox(crate::xbox::work::Ask),
+    LogFolder,
+    /// Put what helps to find a mistake into one file.
+    Report,
     /// Show a file in its folder.
     ShowFile(PathBuf),
     /// Let the user pick a file with the system's own window.
@@ -526,6 +531,7 @@ pub struct State {
     pub gamer: crate::gamer::Gamer,
     /// What is open, and what is being opened or closed.
     pub live: Play,
+    pub xbox: crate::xbox::menu::Xbox,
     pub people: People,
     /// What is shown over everything for a moment.
     pub interlude: Option<crate::interlude::Interlude>,
@@ -603,6 +609,7 @@ impl State {
             profile: None,
             gamer: Default::default(),
             live: Play::default(),
+            xbox: Default::default(),
             people: People::default(),
             interlude: None,
             welcome: false,

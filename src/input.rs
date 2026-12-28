@@ -18,6 +18,9 @@ pub enum Event {
     Action(Action),
     /// A controller was plugged in or out, or its battery changed.
     Pads(Pads),
+    /// Whether the controller that was to be turned off is off.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    Off(bool),
 }
 
 #[derive(Clone, Default)]
@@ -26,6 +29,19 @@ pub struct Shared {
     pub live: Arc<AtomicBool>,
     /// XInput sees at least one controller.
     xinput: Arc<AtomicBool>,
+    /// Turn off the controller that was used last.
+    off: Arc<AtomicBool>,
+}
+
+impl Shared {
+    /// Returns false if no controller is there that could be turned off. Otherwise an event tells how it went.
+    pub fn turn_off(&self) -> bool {
+        let there = self.xinput.load(Ordering::Relaxed);
+        if there {
+            self.off.store(true, Ordering::Relaxed);
+        }
+        there
+    }
 }
 
 /// `send` returns false once the app has closed.
@@ -108,6 +124,9 @@ fn xinput(shared: Shared, send: impl Fn(Event) -> bool) {
     let mut known: Option<Pads> = None;
     let mut batteries: Pads = [None; 4];
     let (mut look, mut check, mut active) = (0.0, 0.0, 0.0);
+    // The controller that did something last, and one that was told to turn off, with the time it has for that.
+    let mut used = None;
+    let mut leaving: Option<(usize, f64)> = None;
     loop {
         let now = t0.elapsed().as_secs_f64();
         let live = shared.live.load(Ordering::Relaxed);
@@ -127,7 +146,10 @@ fn xinput(shared: Shared, send: impl Fn(Event) -> bool) {
                     if last[i].as_ref() != Some(s) {
                         active = now;
                     }
-                    pads[i].update(s, now, live, |a| open &= send(Event::Action(a)));
+                    pads[i].update(s, now, live, |a| {
+                        used = Some(i);
+                        open &= send(Event::Action(a));
+                    });
                 }
                 // Unplugged with a button down: do not leave it held.
                 None => pads[i] = Pad::default(),
@@ -136,6 +158,21 @@ fn xinput(shared: Shared, send: impl Fn(Event) -> bool) {
                 check = 0.0;
             }
             last[i] = snap;
+        }
+        if shared.off.swap(false, Ordering::Relaxed) {
+            // With nothing but a mouse used so far, it is the first one there is.
+            let i = used.filter(|&i| last[i].is_some()).or_else(|| last.iter().position(Option::is_some));
+            match i.filter(|&i| batteries[i] != Some(Battery::Wired) && xi.turn_off(i as u32)) {
+                Some(i) => leaving = Some((i, now + 3.0)),
+                None => open &= send(Event::Off(false)),
+            }
+        }
+        // Some accept that and stay on, so wait and see.
+        if let Some((i, until)) = leaving
+            && (last[i].is_none() || now > until)
+        {
+            leaving = None;
+            open &= send(Event::Off(last[i].is_none()));
         }
         shared.xinput.store(last.iter().any(Option::is_some), Ordering::Relaxed);
         if now >= check {

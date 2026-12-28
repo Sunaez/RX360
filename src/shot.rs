@@ -342,6 +342,11 @@ pub fn run(args: &[String]) -> Res<()> {
                 s.guide_press(word == "over", t);
                 continue;
             }
+            // The Guide button is held, over the dashboard or over a game.
+            "hold" | "holdover" => {
+                s.power_press(word == "holdover", t);
+                continue;
+            }
             _ => {
                 word.trim_start_matches("type:").replace('_', " ").chars().for_each(|c| s.type_char(c));
                 continue;

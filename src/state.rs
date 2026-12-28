@@ -4,7 +4,7 @@ use crate::{
     anim::{Ease, Tween},
     audio::{Sound, SoundSet},
     friends::Friends,
-    guide::{Control, Guide, MediaKey, Player},
+    guide::{Control, Guide, MediaKey, Player, Power},
     library::{Book, Game, Source, Swap, unix_now},
     lists::{Answer, Entry, Keys, Question},
     looks::{ACCENTS, Buttons, Corners, DateStyle, GuideColours, Look, Motion, Names, Pattern, Selected, Sites},
@@ -54,6 +54,8 @@ pub enum Action {
     Symbols,
     /// Handled by the window code, which knows whether a game is in front.
     Guide,
+    /// The Guide button was held. Also handled there.
+    Power,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -399,6 +401,12 @@ pub enum Effect {
     GuideGone { back_to_game: bool },
     ShowLauncher,
     Media(MediaKey),
+    /// Put the PC to sleep, or the like.
+    Power(Power),
+    /// Turn off the controller that was used last.
+    PadOff,
+    /// Put the dashboard out of sight, and wait for the Guide button.
+    Leave,
     Exit,
 }
 
@@ -524,6 +532,8 @@ pub struct State {
     pub date: String,
     /// Whether Windows shows apps in dark colours.
     pub dark: bool,
+    /// Waiting in the background, without even a place on the taskbar.
+    pub away: bool,
     pub window: [f64; 4],
     pub(crate) fx: Vec<Effect>,
 }
@@ -582,6 +592,7 @@ impl State {
             clock: String::new(),
             date: String::new(),
             dark: false,
+            away: false,
             window: [0.0, 0.0, 1280.0, 720.0],
             fx: vec![],
         };
@@ -925,7 +936,7 @@ impl State {
                 self.leave_bar(now);
                 return self.play(Sound::Focus);
             }
-            Action::Up | Action::Details | Action::Symbols | Action::Guide => return,
+            Action::Up | Action::Details | Action::Symbols | Action::Guide | Action::Power => return,
             Action::Search | Action::Options => return self.dash_button(a, now),
         };
         // Down from here starts at the top left.

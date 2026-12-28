@@ -226,6 +226,7 @@ struct App {
     sounds: mpsc::Sender<audio::Order>,
     /// Whether controllers should steer the launcher.
     live: Arc<AtomicBool>,
+    pads: input::Shared,
     pacer: pace::Pacer,
     meter: pace::Meter,
     meter_shown: f64,
@@ -238,8 +239,6 @@ struct App {
     front: Option<platform::Front>,
     /// Nothing of the launcher can be seen, so nothing needs drawing.
     hidden: bool,
-    /// Waiting in the background, without even a place on the taskbar.
-    away: bool,
     /// Started by Windows, and still making sure of being in front.
     booting: bool,
     /// Windows started this, and not the user.
@@ -492,7 +491,7 @@ impl App {
     /// Remember where the window is, unless it fills a screen or cannot be seen.
     fn note_place(&mut self) {
         let Some(w) = self.gfx.as_ref().map(|g| g.main.window.clone()) else { return };
-        if self.state.settings.fullscreen || w.fullscreen().is_some() || self.hidden || self.away || w.is_minimized() == Some(true) {
+        if self.state.settings.fullscreen || w.fullscreen().is_some() || self.hidden || self.state.away || w.is_minimized() == Some(true) {
             return;
         }
         let (Ok(at), size) = (w.outer_position(), w.inner_size()) else { return };
@@ -514,7 +513,7 @@ impl App {
         let now = self.now();
         let Some(g) = &self.gfx else { return };
         let w = &g.main.window;
-        if std::mem::take(&mut self.away) {
+        if std::mem::take(&mut self.state.away) {
             self.hidden = false;
             if self.state.settings.fullscreen {
                 w.set_fullscreen(Some(self.full(w)));
@@ -534,7 +533,9 @@ impl App {
 
     /// Off the screen and the taskbar, but ready for the Guide button.
     fn hide(&mut self) {
-        (self.away, self.hidden) = (true, true);
+        (self.state.away, self.hidden) = (true, true);
+        // The user wants it gone, even just after signing in.
+        self.booting = false;
         if let Some(g) = &self.gfx {
             g.main.window.set_visible(false);
         }
@@ -565,12 +566,12 @@ impl App {
 
     fn act(&mut self, a: Action, el: &ActiveEventLoop) {
         let now = self.now();
-        if a == Action::Guide {
+        if matches!(a, Action::Guide | Action::Power) {
             // Nothing is drawn while minimised, so an earlier close may still be waiting.
             self.state.tick(now);
             self.effects(el);
             self.state.dark = platform::dark_apps();
-            self.state.guide_press(!self.main_focus, now);
+            if a == Action::Guide { self.state.guide_press(!self.main_focus, now) } else { self.state.power_press(!self.main_focus, now) }
         } else {
             self.state.input(a, now);
         }
@@ -869,6 +870,20 @@ impl App {
                     self.set_focus(self.main_focus, false);
                 }
                 Effect::ShowLauncher => self.show(),
+                Effect::Leave => self.hide(),
+                Effect::Power(p) => {
+                    let window = self.gfx.as_ref().map_or(0, |g| platform::handle(&g.main.window));
+                    self.away(move |_, proxy| {
+                        if let Err(e) = platform::power(p, window) {
+                            let _ = proxy.send_event(Msg::Say(e));
+                        }
+                    });
+                }
+                Effect::PadOff => {
+                    if !self.pads.turn_off() {
+                        self.state.pad_off(false, now);
+                    }
+                }
                 Effect::Media(k) => drop(self.media.send(media::Ask::Press(k))),
                 Effect::Exit => el.exit(),
             }
@@ -876,7 +891,7 @@ impl App {
     }
 
     fn minimise(&self) {
-        if let Some(g) = self.gfx.as_ref().filter(|_| !self.away) {
+        if let Some(g) = self.gfx.as_ref().filter(|_| !self.state.away) {
             g.main.window.set_minimized(true);
         }
     }
@@ -1180,7 +1195,7 @@ impl App {
             attrs = attrs.with_position(PhysicalPosition::new(m.position().x + 80, m.position().y + 80));
         }
         // Going full screen also takes the front, so it has to wait when starting in the background.
-        let full = (s.fullscreen && !self.away).then_some(Fullscreen::Borderless(screen));
+        let full = (s.fullscreen && !self.state.away).then_some(Fullscreen::Borderless(screen));
         // On Windows, a window made in full screen presses the Alt key to get to the front.
         let attrs = if cfg!(windows) { attrs } else { attrs.with_fullscreen(full.clone()) };
         let window = Arc::new(el.create_window(attrs)?);
@@ -1217,8 +1232,8 @@ impl App {
         };
         // Windows would fade it in, which only makes it later.
         platform::animate(&main.window, false);
-        main.window.set_visible(!self.away);
-        if !self.away {
+        main.window.set_visible(!self.state.away);
+        if !self.state.away {
             platform::take_front(&main.window);
         }
         Ok(Gfx { gpu, main, overlay: None, renderer })
@@ -1248,7 +1263,7 @@ impl ApplicationHandler<Msg> for App {
         if self.booting {
             self.show();
         }
-        if self.away {
+        if self.state.away {
             self.start_the_rest("it waits in the background");
         }
         self.after(el);
@@ -1272,6 +1287,11 @@ impl ApplicationHandler<Msg> for App {
                 let now = self.now();
                 self.state.set_pads(p, now);
                 self.redraw();
+            }
+            Msg::Pad(input::Event::Off(off)) => {
+                let now = self.now();
+                self.state.pad_off(off, now);
+                self.after(el);
             }
             Msg::Art(f) => {
                 self.state.set_art(&f.target, f.cover, f.wide);
@@ -1401,7 +1421,7 @@ impl ApplicationHandler<Msg> for App {
                 }
                 self.after(el);
             }
-            WindowEvent::Occluded(o) if !overlay && !self.away => {
+            WindowEvent::Occluded(o) if !overlay && !self.state.away => {
                 self.hidden = o;
                 if !o {
                     g.main.window.request_redraw();
@@ -1411,7 +1431,7 @@ impl ApplicationHandler<Msg> for App {
                 // Windows reports a minimised window as 0x0.
                 let empty = s.width == 0 || s.height == 0;
                 if !overlay {
-                    self.hidden = empty || self.away;
+                    self.hidden = empty || self.state.away;
                 }
                 if !empty {
                     if !overlay {
@@ -1597,7 +1617,7 @@ fn main() {
     let live = shared.live.clone();
     live.store(!background, Ordering::Relaxed);
     let pad = proxy.clone();
-    input::start(shared, move |e| pad.send_event(Msg::Pad(e)).is_ok());
+    input::start(shared.clone(), move |e| pad.send_event(Msg::Pad(e)).is_ok());
     let press = proxy.clone();
     platform::watch_hotkey(move || press.send_event(Msg::Hotkey).is_ok());
     let show = proxy.clone();
@@ -1639,6 +1659,7 @@ fn main() {
     let look = proxy.clone();
     recall::start(busy.clone(), move |n| look.send_event(Msg::Open(n)).is_ok());
     let sounds = audio::start(state.settings.sound_set, state.settings.sound_volume as f32 / 100.0, sound_dir(&dir, state.settings.sound_set, &state.settings.sound_pack));
+    state.away = background;
     let mut app = App {
         pictures: HashMap::new(),
         home: people::home(&dir, &state.people.current),
@@ -1648,6 +1669,7 @@ fn main() {
         proxy,
         sounds,
         live,
+        pads: shared,
         pacer: Default::default(),
         meter: Default::default(),
         meter_shown: 0.0,
@@ -1657,7 +1679,6 @@ fn main() {
         overlay_focus: false,
         front: None,
         hidden: background,
-        away: background,
         booting: has("--boot"),
         by_windows: background || has("--boot"),
         started: false,

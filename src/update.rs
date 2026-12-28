@@ -339,6 +339,19 @@ mod tests {
     }
 
     #[test]
+    fn it_asks_once_another_question_is_answered() {
+        for a in [Action::Back, Action::Activate] {
+            let mut s = state();
+            s.ask_startup(9.0);
+            s.check_for_update(false, 10.0);
+            s.update_event(Event::Latest(Some("99.0.0".into())), true, 11.0);
+            assert!(s.question.as_ref().is_some_and(|q| !q.answers.iter().any(|x| x.1 == Answer::UpdateSkip)));
+            s.input(a, 12.0);
+            assert!(s.question.as_ref().is_some_and(|q| q.answers.iter().any(|x| x.1 == Answer::UpdateSkip)));
+        }
+    }
+
+    #[test]
     fn checks_are_not_repeated_at_once_and_can_be_turned_off() {
         let asks = |s: &mut State| s.take_effects().iter().any(|e| matches!(e, Effect::UpdateCheck));
         let mut s = state();

@@ -331,6 +331,15 @@ impl State {
     }
 
     pub(crate) fn question_input(&mut self, a: Action, now: f64) {
+        let open = self.question.is_some();
+        self.answer_input(a, now);
+        // A newer version may have been found while this question was in the way.
+        if open && self.question.is_none() {
+            self.offer_update(now);
+        }
+    }
+
+    fn answer_input(&mut self, a: Action, now: f64) {
         let Some(q) = &self.question else { return };
         match a {
             Action::Up | Action::Left => self.question_select(q.sel.saturating_sub(1)),

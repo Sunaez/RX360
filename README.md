@@ -30,8 +30,8 @@ Every version, with its notes, is on the [Releases](https://github.com/Sunaez/RX
 | Update it | choose Update now when RX360 offers it, or go to Settings > System > Check for updates |
 | Uninstall it | Settings > System > Uninstall RX360, or Windows Settings > Apps > Installed apps |
 
-RX360 looks for a newer version on GitHub when the dashboard is opened, at most once an hour, and asks before
-it installs anything. You can turn this off under Settings > System > Check automatically. You can also update by
+RX360 looks for a newer version on GitHub each time it is started, and when the dashboard is opened again an hour
+or more after the last look. It asks before it installs anything. You can turn this off under Settings > System > Check automatically. You can also update by
 running the installer of a newer version. Your shortcuts and settings stay. To go back to an older version,
 uninstall first, because the installer refuses to replace a newer one.
 

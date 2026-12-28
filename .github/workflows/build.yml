@@ -77,6 +77,24 @@ jobs:
         shell: pwsh
         run: installer/check.ps1 -Msi dist/RX360.msi -Next next/next.msi -Again next/again.msi
 
+  start:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: RX360
+          path: dist
+      - name: Time how long starting takes, next to the last release
+        shell: pwsh
+        run: |
+          Invoke-WebRequest "https://github.com/$env:GITHUB_REPOSITORY/releases/latest/download/rx360.exe" -OutFile old.exe
+          installer/start.ps1 -New dist/rx360.exe -Old old.exe
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [test, build, windows]

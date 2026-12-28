@@ -686,6 +686,46 @@ pub fn when_told_to_end(window: isize, end: impl Fn() + 'static) {
 #[cfg(not(windows))]
 pub fn when_told_to_end(_: isize, _: impl Fn() + 'static) {}
 
+/// Seconds from the start of this user's desktop to that of this program, if there is a desktop, and
+/// from then to now.
+#[cfg(windows)]
+pub fn start_times() -> Option<(Option<f64>, f64)> {
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, FILETIME, HANDLE},
+        System::{
+            SystemInformation::GetSystemTimeAsFileTime,
+            Threading::{GetCurrentProcess, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
+        },
+        UI::WindowsAndMessaging::{GetShellWindow, GetWindowThreadProcessId},
+    };
+    let secs = |t: &FILETIME| ((t.dwHighDateTime as u64) << 32 | t.dwLowDateTime as u64) as f64 / 1e7;
+    let started = |p: HANDLE| {
+        // SAFETY: four plain structs to fill.
+        let mut t: [FILETIME; 4] = unsafe { std::mem::zeroed() };
+        let [a, b, c, d] = &mut t;
+        (unsafe { GetProcessTimes(p, a, b, c, d) } != 0).then(|| secs(&t[0]))
+    };
+    // SAFETY: the handle is ours to close, and is not used after.
+    unsafe {
+        let own = started(GetCurrentProcess())?;
+        let mut now = std::mem::zeroed();
+        GetSystemTimeAsFileTime(&mut now);
+        let mut pid = 0;
+        GetWindowThreadProcessId(GetShellWindow(), &mut pid);
+        let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        let desktop = if p.is_null() { None } else { started(p) };
+        if !p.is_null() {
+            CloseHandle(p);
+        }
+        Some((desktop.map(|d| own - d), secs(&now) - own))
+    }
+}
+
+#[cfg(not(windows))]
+pub fn start_times() -> Option<(Option<f64>, f64)> {
+    None
+}
+
 /// What Windows is to do when this user signs in.
 #[derive(Clone, Copy)]
 #[cfg_attr(not(windows), allow(dead_code))]

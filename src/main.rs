@@ -30,6 +30,7 @@ mod settings;
 mod shelf;
 mod shot;
 mod state;
+mod times;
 mod tube;
 
 use library::Game;
@@ -193,6 +194,10 @@ struct App {
     away: bool,
     /// Started by Windows, and still making sure of being in front.
     booting: bool,
+    /// Windows started this, and not the user.
+    by_windows: bool,
+    /// The first picture has been drawn.
+    seen: bool,
     /// What was started from here.
     launches: Vec<recall::Launch>,
     /// Look at the open windows more often for now.
@@ -1045,6 +1050,9 @@ impl App {
         if more {
             v.window.request_redraw();
         }
+        if !std::mem::replace(&mut self.seen, true) {
+            times::seen(self.dir.join("start-up.txt"), self.by_windows);
+        }
     }
 
     /// Get ready for the screens that could come next, while nothing is moving.
@@ -1098,6 +1106,7 @@ impl App {
         if cfg!(windows) && full.is_some() {
             window.set_fullscreen(full);
         }
+        times::step("the window is made");
         let mut desc = wgpu::InstanceDescriptor { backends, ..wgpu::InstanceDescriptor::new_without_display_handle() };
         // The only DirectX 12 mode in which a window can be see-through, which the Guide needs.
         desc.backend_options.dx12.presentation_system = wgpu::Dx12SwapchainKind::DxgiFromVisual;
@@ -1105,10 +1114,13 @@ impl App {
         let surface = instance.create_surface(window.clone())?;
         let (info, device, queue, adapter) = shot::gpu(&instance, Some(&surface), backends, platform::screen_gpu(&window))?;
         let gpu = Gpu { instance, adapter, name: info.name, device };
+        times::step("the graphics card is ready");
         let main = View::new(&gpu, window, surface, false)?;
+        times::step("the screen is ready to draw to");
         let proxy = self.proxy.clone();
         let loader = images::Loader::new(move || drop(proxy.send_event(Msg::Picture)));
         let renderer = Renderer::new(gpu.device.clone(), queue, main.config.format, loader);
+        times::step("shaders and fonts are ready");
         main.window.set_visible(!self.away);
         if !self.away {
             platform::take_front(&main.window);
@@ -1134,6 +1146,7 @@ impl ApplicationHandler<Msg> for App {
             }
         }
         self.prepare();
+        times::step("the letters of every screen are drawn");
         self.warm = true; // again once the games are known
         // Start-up work is over: play the entrance from its first frame.
         self.state.entrance.start = self.now();
@@ -1438,6 +1451,7 @@ fn main() {
         }
         return;
     }
+    times::step("the program is loaded");
     platform::load_system_libraries();
     let has = |a: &str| args.iter().any(|b| b == a);
     let background = has("--background");
@@ -1464,6 +1478,7 @@ fn main() {
         Err(_) => Layout::built_in(),
     };
 
+    times::step("the settings are read");
     let el = EventLoop::<Msg>::with_user_event().build().expect("event loop");
     let proxy = el.create_proxy();
     let shared = input::Shared::default();
@@ -1536,6 +1551,8 @@ fn main() {
         hidden: background,
         away: background,
         booting: has("--boot"),
+        by_windows: background || has("--boot"),
+        seen: false,
         launches: vec![],
         busy,
         adding: false,
@@ -1555,6 +1572,7 @@ fn main() {
     if app.state.people.ask && app.state.people.list.len() > 1 && !background {
         app.state.open_people(0.0);
     }
+    times::step("everything else is started");
     el.run_app(&mut app).expect("event loop");
 }
 

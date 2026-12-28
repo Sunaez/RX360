@@ -779,15 +779,23 @@ pub fn show_file(p: &std::path::Path) -> io::Result<()> {
     open(&dir.to_string_lossy(), "")
 }
 
+/// The kind of file to pick.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Pick {
+    Picture,
+    Program,
+    Profile,
+}
+
 /// Let the user pick a file. Waits for them, so call it from a thread of its own.
 #[cfg(windows)]
-pub fn choose_file(owner: isize, pictures: bool) -> Option<PathBuf> {
+pub fn choose_file(owner: isize, what: Pick) -> Option<PathBuf> {
     use windows_sys::Win32::UI::Controls::Dialogs::*;
     let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
-    let (filter, title) = if pictures {
-        (wide("Pictures\0*.png;*.jpg;*.jpeg;*.bmp;*.webp\0"), wide(&crate::lang::tr("Choose a picture")))
-    } else {
-        (wide("Programs and shortcuts\0*.exe;*.lnk;*.url;*.bat;*.cmd\0All files\0*.*\0"), wide(&crate::lang::tr("Choose a program")))
+    let (filter, title) = match what {
+        Pick::Picture => (wide("Pictures\0*.png;*.jpg;*.jpeg;*.bmp;*.webp\0"), wide(&crate::lang::tr("Choose a picture"))),
+        Pick::Program => (wide("Programs and shortcuts\0*.exe;*.lnk;*.url;*.bat;*.cmd\0All files\0*.*\0"), wide(&crate::lang::tr("Choose a program"))),
+        Pick::Profile => (wide("RX360\0*.zip\0"), wide(&crate::lang::tr("Choose a profile"))),
     };
     let mut file = [0u16; 2048];
     // SAFETY: the struct states its size, and every buffer outlives the call.
@@ -847,7 +855,7 @@ pub fn choose_folder(_: isize) -> Option<PathBuf> {
 }
 
 #[cfg(not(windows))]
-pub fn choose_file(_: isize, _: bool) -> Option<PathBuf> {
+pub fn choose_file(_: isize, _: Pick) -> Option<PathBuf> {
     let out = std::process::Command::new("zenity").arg("--file-selection").output().ok()?;
     Some(PathBuf::from(String::from_utf8(out.stdout).ok()?.trim())).filter(|p| p.is_file())
 }

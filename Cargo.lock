@@ -2512,6 +2512,7 @@ version = "0.8.2"
 dependencies = [
  "base64 0.22.1",
  "bytemuck",
+ "crc32fast",
  "gilrs",
  "glyphon",
  "image",

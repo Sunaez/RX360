@@ -53,6 +53,8 @@ pub enum File {
     /// A folder with Xbox 360 games in it, and a Xenia of the user's own.
     XboxFolder,
     Xenia,
+    /// Someone's profile, as `pack.rs` writes it.
+    Profile,
 }
 
 /// Whose key is on the clipboard.
@@ -105,6 +107,8 @@ pub enum Answer {
     End(Open),
     StopWaiting,
     RemovePerson(String),
+    /// Use the saved games in this file instead of those that are here.
+    Import(Box<crate::pack::Pack>),
     ClearRecent,
     Xbox(crate::xbox::menu::Say),
 }
@@ -403,6 +407,7 @@ impl State {
                     Answer::End(o) => self.end_now(o, now),
                     Answer::StopWaiting => self.stop_closing(),
                     Answer::RemovePerson(id) => self.fx.push(Effect::RemovePerson(id)),
+                    Answer::Import(pack) => self.fx.push(Effect::Import { pack, new: false }),
                     Answer::ClearRecent => {
                         self.forget_all();
                         self.say("Nothing is remembered as opened any more", now);

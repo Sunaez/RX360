@@ -20,6 +20,7 @@ mod looks;
 mod media;
 mod osk;
 mod pace;
+mod pack;
 mod pad;
 mod people;
 mod picker;
@@ -79,6 +80,10 @@ pub enum Msg {
     Hero(String, PathBuf),
     Friends(friends::Reply),
     Achievements(achievements::Reply),
+    /// A file with a profile was looked through.
+    Pack(Result<Box<pack::Pack>, String>),
+    Exported(Result<PathBuf, String>),
+    Imported { pack: Box<pack::Pack>, new: bool, result: Result<usize, String> },
     Profile(state::Profile),
     Gamer(gamer::Reply),
     Tube(tube::Event),
@@ -927,7 +932,12 @@ impl App {
                             return;
                         }
                         let program = matches!(what, File::Program(_) | File::Xenia);
-                        let Some(p) = platform::choose_file(owner, !program) else { return };
+                        let kind = if program { platform::Pick::Program } else if what == File::Profile { platform::Pick::Profile } else { platform::Pick::Picture };
+                        let Some(p) = platform::choose_file(owner, kind) else { return };
+                        if what == File::Profile {
+                            let _ = proxy.send_event(Msg::Pack(pack::Pack::open(&p).map(Box::new)));
+                            return;
+                        }
                         let mut game = if program { apps::from_file(&p) } else { None };
                         if let Some(g) = &mut game {
                             let icons = dir.join("icons");
@@ -982,6 +992,21 @@ impl App {
                     }
                 }
                 Effect::Xbox(ask) => self.xbox(ask),
+                Effect::Export => {
+                    let name = self.state.gamertag();
+                    let Some(who) = self.state.people.list.iter().find(|p| p.id == self.state.people.current).cloned() else { continue };
+                    let content = pack::content(&self.dir, &self.state.xbox.kept);
+                    self.away(move |dir, proxy| {
+                        let _ = proxy.send_event(Msg::Exported(pack::export(&dir, &who, &name, &content)));
+                    });
+                }
+                Effect::Import { pack, new } => {
+                    let content = pack::content(&self.dir, &self.state.xbox.kept);
+                    self.away(move |dir, proxy| {
+                        let r = pack.put_saves(&dir, &content);
+                        let _ = proxy.send_event(Msg::Imported { pack, new, result: r });
+                    });
+                }
                 Effect::LogFolder => {
                     let folder = log::folder(&self.dir);
                     let r = fs::create_dir_all(&folder).and_then(|()| platform::open(&folder.to_string_lossy(), ""));
@@ -1071,6 +1096,8 @@ impl App {
                 let good = xbox::xenia::is_xenia(&path);
                 return self.state.own_xenia(path, good, now);
             }
+            // It was looked through where it was chosen.
+            File::Profile => return,
             File::Background => "background",
             File::GamerPicture => "gamer",
         };
@@ -1085,6 +1112,34 @@ impl App {
                 self.state.gamer_done(now);
             }
         }
+    }
+
+    /// The saved games of a profile from a file are in place, unless something went wrong.
+    fn imported(&mut self, pack: pack::Pack, new: bool, r: Result<(), String>) {
+        let now = self.now();
+        if !self.check("The profile was not added", r) {
+            return;
+        }
+        let name = pack.note.name.clone();
+        if new {
+            let r = people::add(&self.dir, &mut self.state.people, &name, &self.state.settings).and_then(|id| {
+                if let Some(p) = self.state.people.list.iter_mut().find(|p| p.id == id) {
+                    (p.xbox, p.plain) = (pack.note.xbox.clone(), pack.note.plain);
+                }
+                pack.put_person(&people::home(&self.dir, &id))
+            });
+            self.save_people();
+            self.state.people_changed();
+            self.load_pictures();
+            if !self.check("The profile was not added", r) {
+                return;
+            }
+            note!(Info, "profile.import", "added someone from a file"; xbox = pack.note.xbox.is_some());
+            self.state.say(t!("{} is here now. Find them under Switch profile", name), now);
+        } else {
+            self.state.say(t!("The saved games of {} are in place", name), now);
+        }
+        self.xbox(xbox::work::Ask::Look);
     }
 
     /// Read the user's own pictures again. The one of their Steam account stands in for a gamer picture.
@@ -1552,6 +1607,30 @@ impl ApplicationHandler<Msg> for App {
             }
             Msg::Chosen(what, path, game) => {
                 self.chosen(what, path, game);
+                self.after(el);
+            }
+            Msg::Pack(r) => {
+                let now = self.now();
+                match r {
+                    Ok(p) => self.state.found_pack(p, now),
+                    Err(e) => self.state.say(e, now),
+                }
+                self.after(el);
+            }
+            Msg::Exported(r) => {
+                let file = r.as_ref().ok().cloned();
+                if self.check("Your profile was not saved to a file", r.map(drop))
+                    && let Some(p) = file
+                {
+                    let now = self.now();
+                    self.state.say("Your profile is in the folder exports", now);
+                    let r = platform::show_file(&p);
+                    self.check("Could not open the folder", r);
+                }
+                self.after(el);
+            }
+            Msg::Imported { pack, new, result } => {
+                self.imported(*pack, new, result.map(drop));
                 self.after(el);
             }
             Msg::Mistake(p) => {

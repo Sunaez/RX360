@@ -15,6 +15,10 @@ there instead.
 - If a game stops right after it started, RX360 offers to try safer settings.
 - RX360 looks for a newer Xenia once a day, copies your profiles before it puts it in, and can go back to the version
   before. You can also use a Xenia you have already.
+- Achievements has those of Xbox 360 games beside those of Steam, with the gamerscore that the games gave you. They need
+  no key.
+- Settings > Profile can save your profile to a file, with your saved games of the Xbox 360, and add one from a file on
+  another PC.
 - RX360 writes down what it does and what goes wrong in `logs\rx360.log`. Settings > System has Open the log folder, and
   Make a report, which puts what helps to find a mistake into one file without your keys and names.
 

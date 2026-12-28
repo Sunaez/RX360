@@ -206,6 +206,12 @@ profile, it asks who is playing each time it is started or opened again. **Auto 
 Settings > Profile, signs one profile in without asking. Profiles have no passwords. Removing one moves
 its files to `%APPDATA%\RX360\profiles\removed`.
 
+**To take a profile to another PC**, choose Settings > Profile > Save my profile to a file, and on the other PC Add a
+profile from a file. The file is in the folder `exports` in the data folder: a ZIP archive with your look, pins, history
+and pictures, and your saved games and achievements of the Xbox 360. Your Steam and SteamGridDB keys, and tiles that open
+another app, are not in it. If the same Xbox 360 profile is on that PC already, RX360 asks whether to use the saved games
+from the file, and copies the ones that are there to `xenia\backups` first.
+
 RX360 has short animations of its own when it starts, when someone signs in and when it closes. **A** or **B**
 skips the first two, and Settings > Accessibility > Animations makes them faster or turns them off.
 
@@ -227,9 +233,9 @@ only to Steam.
 
 ## Achievements
 
-Open the Guide, go to Profile and choose Achievements. All your installed Steam games are there, the last played first,
-with how many achievements you have in each. Choose a game to see them. You can also press X on a game and choose
-Achievements. It uses the same Steam key as Friends.
+Open the Guide, go to Profile and choose Achievements. All your installed Steam games are there, and the Xbox 360 games you
+have played, the last played first, with how many achievements you have in each. Choose a game to see them. You can also press X on a game and choose
+Achievements. Those on Steam use the same Steam key as Friends.
 
 A game's achievements are a grid of their pictures, with the words of the one you are on below: what it is for, how many
 of all players have it, and when you unlocked it. X changes to a list and back. Yours come first, the newest at the top.
@@ -238,6 +244,10 @@ fewer than one player in ten has it. Secret achievements stay secret until you u
 
 To show this, Steam is sent your key, your Steam number and the app numbers of your games. How far along you are is
 kept on your PC, so that it is there at once the next time.
+
+Those of **Xbox 360 games** need no key and are sent nowhere: RX360 reads them from the files the games write into your
+profile. A game has to be started once before it has any to show. They have their gamerscore, which is only ever what the
+games gave you. Xenia keeps the pictures of unlocked ones, so locked ones have a trophy instead.
 
 ## Starting with Windows
 
@@ -368,6 +378,7 @@ Versions before 0.4.1 were called Metro360; their folder is moved here the first
 - `settings.json` holds the settings, and `xbox.json` those for Xbox 360 games.
 - `xenia` holds everything about Xbox 360 games: Xenia itself in `builds`, **your saved games in `data\content`**, copies
   of the profiles in `backups`, and names and pages in `cache`, which can be deleted at any time.
+- `exports` holds the profiles you saved to a file.
 - `logs` holds what RX360 did and what went wrong, see below.
 
 If `games.json` or `apps.json` has a mistake in it, RX360 says which line and leaves the file as it is. A damaged
@@ -403,7 +414,7 @@ From Linux: `rustup target add x86_64-pc-windows-gnu`, install mingw-w64, then
 
 The installer is made on Linux, with `wixl` and `msitools`: `installer/build.sh rx360.exe RX360.msi`.
 
-`cargo test` runs the tests. Three more need the network or files, and are run by name with `-- --ignored`: `real_xenia`
+`cargo test` runs the tests. Some more need the network or files, and are run by name with `-- --ignored`: `real_xenia`
 gets the newest Xenia and checks that RX360 still understands it, which is worth doing before a release. `rx360 --shot out.png "rb rb"` draws a scene to a file without a window,
 and `rx360 --bench 540` times frames against a 540 Hz screen.
 
@@ -427,6 +438,7 @@ commits since the last release. Put `[skip ci]` in the last commit message to pu
 | `guide.rs`, `recall.rs` | the Guide's sections, rows and player; which game was in front last |
 | `play.rs` | starting, resuming, closing and coming back |
 | `people.rs`, `looks.rs`, `lang.rs` | profiles; themes, colours and patterns; languages, clock and date |
+| `pack.rs` | a profile as one file, for another PC |
 | `friends.rs`, `tube.rs` | Steam friends; finding VacuumTube |
 | `scene.rs`, `screens.rs` | state and time to quads and text |
 | `render.rs`, `shader.wgsl` | draws them with wgpu |
@@ -440,6 +452,7 @@ commits since the last release. Put `[skip ci]` in the last commit message to pu
 | `xbox/title.rs`, `xbox/library.rs`, `xbox/names.rs` | what a file with an Xbox 360 game says about itself; the list of games; their names |
 | `xbox/config.rs`, `xbox/wiki.rs`, `xbox/pages.rs` | which settings a game is started with; reading A1eNaz's list |
 | `xbox/profile.rs`, `xbox/xenia.rs` | making Xbox 360 profiles; getting, updating and finding Xenia |
+| `xbox/gpd.rs` | the achievements that Xbox 360 games write down |
 | `xbox/menu.rs`, `xbox/work.rs` | the questions and menus for these games; the slow parts, on other threads |
 | `audio.rs`, `platform.rs`, `main.rs` | sounds, Windows calls, window |
 

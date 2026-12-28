@@ -125,6 +125,11 @@ fn shared(from: &Settings, to: Settings) -> Settings {
     }
 }
 
+/// Without what belongs to the PC, keys among it.
+pub fn personal(s: &Settings) -> Settings {
+    shared(&Settings::default(), s.clone())
+}
+
 /// Nothing if this is the first start.
 pub fn settings(dir: &Path, id: &str, problems: &mut Vec<Problem>) -> Option<Settings> {
     let first: Option<Settings> = read(&dir.join("settings.json"), problems);

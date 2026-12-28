@@ -377,6 +377,10 @@ pub enum Effect {
     Fullscreen(bool),
     Rescan,
     GetArtwork,
+    /// Write the profile that is in use to a file.
+    Export,
+    /// Put in the saved games of a profile from a file, and add who they belong to if that is someone new.
+    Import { pack: Box<crate::pack::Pack>, new: bool },
     /// Ask Steam for this game's achievements.
     Achievements(u32),
     /// Ask Steam how far along these games are.

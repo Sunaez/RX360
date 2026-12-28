@@ -90,7 +90,7 @@ impl State {
                 (self.osk, self.entry) = (None, None);
                 return self.play(Sound::Back);
             }
-            Action::PrevTab | Action::NextTab | Action::Guide => return,
+            Action::PrevTab | Action::NextTab | Action::Guide | Action::Power => return,
         }
         self.play(Sound::Focus);
     }

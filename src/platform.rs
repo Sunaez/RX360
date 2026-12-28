@@ -1,5 +1,5 @@
 //! The few things that differ per operating system.
-use crate::lang::Local;
+use crate::{guide::Power, lang::Local};
 use std::{io, path::PathBuf};
 
 #[cfg(windows)]
@@ -373,9 +373,12 @@ mod xinput {
     type GetState = unsafe extern "system" fn(u32, *mut Padded) -> u32;
     type GetBattery = unsafe extern "system" fn(u32, u8, *mut XINPUT_BATTERY_INFORMATION) -> u32;
 
+    type TurnOff = unsafe extern "system" fn(u32) -> u32;
+
     pub struct XInput {
         state: GetState,
         battery: Option<GetBattery>,
+        off: Option<TurnOff>,
     }
 
     impl XInput {
@@ -387,7 +390,10 @@ mod xinput {
             unsafe {
                 let state = GetProcAddress(lib, 100 as *const u8).or_else(|| GetProcAddress(lib, c"XInputGetState".as_ptr().cast()))?;
                 let battery = GetProcAddress(lib, c"XInputGetBatteryInformation".as_ptr().cast());
+                // Undocumented as well: XInputPowerOffController. The library of Windows and 1_3 have it.
+                let off = GetProcAddress(lib, 103 as *const u8);
                 Some(Self {
+                    off: off.map(|f| std::mem::transmute::<unsafe extern "system" fn() -> isize, TurnOff>(f)),
                     state: std::mem::transmute::<unsafe extern "system" fn() -> isize, GetState>(state),
                     battery: battery.map(|f| std::mem::transmute::<unsafe extern "system" fn() -> isize, GetBattery>(f)),
                 })
@@ -411,6 +417,12 @@ mod xinput {
                 left: (axis(g.sThumbLX), axis(g.sThumbLY)),
                 right: (axis(g.sThumbRX), axis(g.sThumbRY)),
             })
+        }
+
+        /// Turn off a wireless controller. One that cannot do that may still be said to have done it.
+        pub fn turn_off(&self, i: u32) -> bool {
+            // SAFETY: takes a plain number.
+            self.off.is_some_and(|f| unsafe { f(i) } == 0)
         }
 
         pub fn battery(&self, i: u32) -> Option<Battery> {
@@ -590,6 +602,88 @@ pub fn close(_: &[isize]) -> bool {
 #[cfg(not(windows))]
 pub fn end(_: &[isize]) -> bool {
     true
+}
+
+/// Put the PC to sleep, turn it off, restart it or sign out. Programs may still object, as they can when
+/// this is done from the Start menu. Waits first, so call it from a thread of its own.
+#[cfg(windows)]
+pub fn power(what: Power, window: isize) -> Result<(), String> {
+    use windows_sys::Win32::System::Shutdown::*;
+    // Time for the Guide to close, and for the button to be let go, which could wake the PC again.
+    std::thread::sleep(std::time::Duration::from_millis(700));
+    let how = match what {
+        Power::Sleep => return sleep(window),
+        Power::Restart => EWX_REBOOT,
+        Power::ShutDown => EWX_SHUTDOWN | EWX_POWEROFF,
+        Power::SignOut => EWX_LOGOFF,
+    };
+    if what != Power::SignOut {
+        allow_shutdown();
+    }
+    // SAFETY: no pointers involved.
+    if unsafe { ExitWindowsEx(how, SHTDN_REASON_MAJOR_OTHER | SHTDN_REASON_FLAG_PLANNED) } == 0 {
+        return Err(refused());
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn power(_: Power, _: isize) -> Result<(), String> {
+    Err("Only Windows can do this".into())
+}
+
+/// What Windows said about the last call.
+#[cfg(windows)]
+fn refused() -> String {
+    // Not in the chosen language: that is only known to the thread that draws.
+    format!("Windows did not accept that: {}", io::Error::last_os_error())
+}
+
+/// Every user may shut down the PC, unless that was forbidden, but a program has to say that it wants to.
+#[cfg(windows)]
+fn allow_shutdown() {
+    use windows_sys::Win32::{
+        Foundation::CloseHandle,
+        Security::{AdjustTokenPrivileges, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW, SE_PRIVILEGE_ENABLED, SE_SHUTDOWN_NAME, TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES, TOKEN_QUERY},
+        System::Threading::{GetCurrentProcess, OpenProcessToken},
+    };
+    // SAFETY: the structs are ours and outlive the calls, and the handle is closed. If this does not
+    // work, neither does what comes after, and that is reported.
+    unsafe {
+        let mut token = std::ptr::null_mut();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &mut token) == 0 {
+            return;
+        }
+        let mut p = TOKEN_PRIVILEGES { PrivilegeCount: 1, Privileges: [LUID_AND_ATTRIBUTES { Attributes: SE_PRIVILEGE_ENABLED, ..std::mem::zeroed() }] };
+        if LookupPrivilegeValueW(std::ptr::null(), SE_SHUTDOWN_NAME, &mut p.Privileges[0].Luid) != 0 {
+            AdjustTokenPrivileges(token, 0, &p, 0, std::ptr::null_mut(), std::ptr::null_mut());
+        }
+        CloseHandle(token);
+    }
+}
+
+#[cfg(windows)]
+fn sleep(window: isize) -> Result<(), String> {
+    use windows_sys::Win32::{
+        System::{LibraryLoader::GetProcAddress, Power::SYSTEM_POWER_CAPABILITIES},
+        UI::WindowsAndMessaging::{PostMessageW, SC_MONITORPOWER, WM_SYSCOMMAND},
+    };
+    type Capabilities = unsafe extern "system" fn(*mut SYSTEM_POWER_CAPABILITIES) -> u8;
+    type Suspend = unsafe extern "system" fn(u8, u8, u8) -> u8;
+    allow_shutdown();
+    let lib = system_library("powrprof.dll").ok_or_else(refused)?;
+    // SAFETY: these are the documented signatures, and the struct is ours to fill.
+    unsafe {
+        let capabilities = GetProcAddress(lib, c"GetPwrCapabilities".as_ptr().cast()).ok_or_else(refused)?;
+        let suspend = GetProcAddress(lib, c"SetSuspendState".as_ptr().cast()).ok_or_else(refused)?;
+        let capabilities = std::mem::transmute::<unsafe extern "system" fn() -> isize, Capabilities>(capabilities);
+        let suspend = std::mem::transmute::<unsafe extern "system" fn() -> isize, Suspend>(suspend);
+        let mut can: SYSTEM_POWER_CAPABILITIES = std::mem::zeroed();
+        let known = capabilities(&mut can) != 0;
+        // A PC with Modern Standby has no other sleep than the one it goes into when its screen is off.
+        let ok = if known && can.AoAc && !can.SystemS3 { PostMessageW(window as _, WM_SYSCOMMAND, SC_MONITORPOWER as _, 2) != 0 } else { suspend(0, 0, 0) != 0 };
+        if ok { Ok(()) } else { Err(refused()) }
+    }
 }
 
 /// Open a website in a new window of the user's own browser, so that closing it leaves the rest of

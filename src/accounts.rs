@@ -86,6 +86,8 @@ impl State {
             p.steam = Some(id);
             note!(Info, "steam", "the first profile has the Steam account of this PC");
             self.fx.push(Effect::SavePeople);
+            // The friends can be asked for now.
+            self.friends.stage = Default::default();
         }
     }
 
@@ -270,9 +272,12 @@ pub(crate) mod tests {
     #[test]
     fn the_account_of_the_pc_stays_with_the_first_profile() {
         let mut s = state();
+        s.first_friends(0.0);
+        assert_eq!(s.friends.stage, Stage::NotLinked);
         s.steam_found(vec![account(ANN, "Ann")], Some(ANN));
         assert_eq!((s.steam_id(), s.gamertag().as_str()), (Some(ANN), "Ann"));
         assert!(s.take_effects().contains(&Effect::SavePeople));
+        assert_ne!(s.friends.stage, Stage::NotLinked);
         // Someone else signs in to Steam. That does not change who this is.
         s.steam_found(vec![account(BEN, "Benno")], Some(BEN));
         assert_eq!((s.steam_id(), s.gamertag().as_str()), (Some(ANN), "Ann"));

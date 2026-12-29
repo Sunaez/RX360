@@ -76,7 +76,7 @@ const PATIENCE: (f64, f64) = (150.0, 9.0);
 const CLOSING: f64 = 7.0;
 
 impl Open {
-    fn is(&self, title: &str, target: Option<&str>) -> bool {
+    pub(crate) fn is(&self, title: &str, target: Option<&str>) -> bool {
         match (&self.target, target) {
             (Some(a), Some(b)) => a == b,
             _ => self.title == title,
@@ -542,6 +542,8 @@ mod tests {
         s.input(Action::Activate, 40.5);
         s.tick(40.9);
         assert!(did(&mut s).is_empty() && s.guide.is_none(), "Cancel comes first, and leads back to where it was asked");
+        s.set_open(vec![hades(&[7])], None, false, 41.0);
+        did(&mut s);
         s.ask_close(hades(&[7]), 41.0);
         s.input(Action::Up, 41.0);
         s.input(Action::Activate, 41.0);

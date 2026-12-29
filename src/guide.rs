@@ -635,7 +635,10 @@ impl State {
             Cmd::Close(o) => {
                 self.close_guide(false, now);
                 self.fx.push(Effect::ShowLauncher);
-                self.close_now(o, now);
+                // It may have closed, or have another window, since this was asked.
+                if let Some(o) = self.live.open.iter().find(|x| x.is(&o.title, o.target.as_deref()) && !x.windows.is_empty()).cloned() {
+                    self.close_now(o, now);
+                }
             }
             Cmd::Friends => {
                 self.guide_inner(Inner::Friends, 0, now);
@@ -858,6 +861,18 @@ mod tests {
         s.input(Action::Activate, 8.0);
         let fx = s.take_effects();
         assert!(fx.contains(&Effect::ShowLauncher) && fx.contains(&Effect::Close(vec![5])), "{fx:?}");
+        // It has another window by the time the answer comes, or none any more.
+        for (now_open, closes) in [(vec![8], Some(Effect::Close(vec![8]))), (vec![], None)] {
+            let mut s = open(true);
+            let portal = |windows| Open { title: "Portal 2".into(), windows, ..Default::default() };
+            s.live.open = vec![portal(vec![5])];
+            select(&mut s, "Close Game", 6.0);
+            s.set_open(if now_open.is_empty() { vec![] } else { vec![portal(now_open)] }, None, false, 7.0);
+            s.take_effects();
+            s.input(Action::Up, 8.0);
+            s.input(Action::Activate, 8.0);
+            assert_eq!(s.take_effects().into_iter().find(|e| matches!(e, Effect::Close(_))), closes);
+        }
     }
 
     #[test]

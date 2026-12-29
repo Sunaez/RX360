@@ -158,16 +158,17 @@ fn fresh(now: &Settings) -> Settings {
 /// Save only what belongs to the PC, as nobody is signed in.
 pub fn save_shared(dir: &Path, s: &Settings) -> Result<(), String> {
     let first: Settings = crate::library::read_kept(&dir.join("settings.json")).map_err(|p| p.words())?.unwrap_or_default();
-    crate::library::save(&dir.join("settings.json"), &shared(s, first))
+    crate::library::save(&dir.join("settings.json"), &shared(s, first))?;
+    crate::keys::save(dir, s)
 }
 
 /// Nothing if this is the first start.
 pub fn settings(dir: &Path, id: &str, problems: &mut Vec<Problem>) -> Option<Settings> {
-    let first: Option<Settings> = read(&dir.join("settings.json"), problems);
+    let first = read(&dir.join("settings.json"), problems).map(|s| crate::keys::with(dir, s));
     if id.is_empty() {
         return first;
     }
-    Some(shared(&first.unwrap_or_default(), read(&home(dir, id).join("settings.json"), problems).unwrap_or_default()))
+    Some(shared(&first.unwrap_or_else(|| crate::keys::with(dir, Settings::default())), read(&home(dir, id).join("settings.json"), problems).unwrap_or_default()))
 }
 
 pub fn save_settings(dir: &Path, id: &str, s: &Settings) -> Result<(), String> {
@@ -176,7 +177,8 @@ pub fn save_settings(dir: &Path, id: &str, s: &Settings) -> Result<(), String> {
         // The first one's own choices are in there too, so a damaged file is not simply replaced.
         return save_shared(dir, s);
     }
-    crate::library::save(&dir.join("settings.json"), s)
+    crate::library::save(&dir.join("settings.json"), s)?;
+    crate::keys::save(dir, s)
 }
 
 pub fn book(dir: &Path, id: &str) -> Result<Book, Problem> {
@@ -286,6 +288,7 @@ impl State {
         (self.settings, self.book) = (shared(&self.settings, fresh(&self.settings)), Book::default());
         self.kept.clear();
         self.shows.clear();
+        self.finds.clear();
         self.start_afresh();
         self.history_changed();
         if let Some(i) = self.layout.tabs.iter().position(|t| t.key == "home") {
@@ -379,6 +382,7 @@ impl State {
         (self.settings, self.book, self.people.current) = (settings, book, id);
         self.kept.clear();
         self.shows.clear();
+        self.finds.clear();
         self.start_afresh();
         self.history_changed();
         self.note_name();

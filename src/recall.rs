@@ -71,9 +71,9 @@ const STORES: &[&str] = &[
     "riotclientservices", "riotclientux", "riotclientuxrender",
 ];
 
-/// Whether a running program is this game. Steam games go by their folder; others by the program
+/// Whether a running program is this game. Those from stores go by their folder; others by the program
 /// itself, or its folder unless that is one many programs share.
-fn belongs(program: &str, place: &str, folder: bool) -> bool {
+pub(crate) fn belongs(program: &str, place: &str, folder: bool) -> bool {
     let tidy = |s: &str| s.replace('/', "\\").to_lowercase();
     let (program, place) = (tidy(program), tidy(place));
     let inside = |dir: &str| program.strip_prefix(dir.trim_end_matches('\\')).is_some_and(|r| r.starts_with('\\'));
@@ -98,7 +98,7 @@ fn stem(program: &str) -> String {
 fn game_of(w: &Seen, all: &[Seen], games: &[Game], launches: &[Launch]) -> Option<String> {
     let place = |g: &Game| g.place.as_ref().map(|p| p.to_string_lossy().into_owned());
     // Added by the user as a game, so it is one.
-    if let Some(g) = games.iter().find(|g| g.source != Source::Steam && place(g).is_some_and(|p| p.eq_ignore_ascii_case(&w.program))) {
+    if let Some(g) = games.iter().find(|g| !g.source.by_folder() && place(g).is_some_and(|p| p.eq_ignore_ascii_case(&w.program))) {
         return Some(g.title.clone());
     }
     let program = stem(&w.program);
@@ -106,7 +106,7 @@ fn game_of(w: &Seen, all: &[Seen], games: &[Game], launches: &[Launch]) -> Optio
         return None;
     }
     // An Xbox 360 game is a file, and Xenia plays it. Programs that happen to be in the same folder are not it.
-    let mine = |w: &Seen, g: &Game| !w.program.is_empty() && g.source != Source::Xbox && place(g).is_some_and(|p| belongs(&w.program, &p, g.source == Source::Steam));
+    let mine = |w: &Seen, g: &Game| !w.program.is_empty() && g.source != Source::Xbox && place(g).is_some_and(|p| belongs(&w.program, &p, g.source.by_folder()));
     if let Some(g) = games.iter().find(|g| mine(w, g)) {
         return Some(g.title.clone());
     }

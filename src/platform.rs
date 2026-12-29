@@ -902,6 +902,49 @@ pub fn when_told_to_end(window: isize, end: impl Fn() + 'static) {
 #[cfg(not(windows))]
 pub fn when_told_to_end(_: isize, _: impl Fn() + 'static) {}
 
+/// Encrypt something so that only this user of this PC can read it.
+#[cfg(windows)]
+pub fn protect(plain: &[u8]) -> Result<Vec<u8>, String> {
+    use windows_sys::Win32::Security::Cryptography::{CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData};
+    // SAFETY: Windows reads the first one, whose length it is told, and fills the second.
+    blob(plain, |from, to| unsafe { CryptProtectData(from, std::ptr::null(), std::ptr::null(), std::ptr::null(), std::ptr::null(), CRYPTPROTECT_UI_FORBIDDEN, to) })
+}
+
+/// Read what `protect` made. Fails for another user, and on another PC.
+#[cfg(windows)]
+pub fn unprotect(locked: &[u8]) -> Result<Vec<u8>, String> {
+    use windows_sys::Win32::Security::Cryptography::{CRYPTPROTECT_UI_FORBIDDEN, CryptUnprotectData};
+    // SAFETY: as above.
+    blob(locked, |from, to| unsafe { CryptUnprotectData(from, std::ptr::null_mut(), std::ptr::null(), std::ptr::null(), std::ptr::null(), CRYPTPROTECT_UI_FORBIDDEN, to) })
+}
+
+#[cfg(windows)]
+fn blob(data: &[u8], f: impl FnOnce(*const windows_sys::Win32::Security::Cryptography::CRYPT_INTEGER_BLOB, *mut windows_sys::Win32::Security::Cryptography::CRYPT_INTEGER_BLOB) -> i32) -> Result<Vec<u8>, String> {
+    use windows_sys::Win32::{Foundation::LocalFree, Security::Cryptography::CRYPT_INTEGER_BLOB};
+    let from = CRYPT_INTEGER_BLOB { cbData: data.len() as u32, pbData: data.as_ptr() as *mut u8 };
+    let mut to = CRYPT_INTEGER_BLOB { cbData: 0, pbData: std::ptr::null_mut() };
+    if f(&from, &mut to) == 0 || to.pbData.is_null() {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    // SAFETY: Windows made this many bytes for us, and they are ours to free.
+    unsafe {
+        let out = std::slice::from_raw_parts(to.pbData, to.cbData as usize).to_vec();
+        LocalFree(to.pbData as _);
+        Ok(out)
+    }
+}
+
+/// Only Windows has this. Elsewhere the launcher is only built to be tested, and nobody has keys in it.
+#[cfg(not(windows))]
+pub fn protect(plain: &[u8]) -> Result<Vec<u8>, String> {
+    Ok(plain.to_vec())
+}
+
+#[cfg(not(windows))]
+pub fn unprotect(locked: &[u8]) -> Result<Vec<u8>, String> {
+    Ok(locked.to_vec())
+}
+
 /// Seconds from the start of this user's desktop to that of this program, if there is a desktop, and
 /// from then to now.
 #[cfg(windows)]

@@ -91,7 +91,7 @@ is the file published here by comparing the output of `certutil -hashfile RX360.
 | Row of tabs | press the left stick, or Up from the top tiles | Up | click a tab |
 | Previous / next tab | LB / RB, right stick | Q, PgUp / E, PgDn, Tab | click a tab |
 | First / last tab | LT / RT | | |
-| Settings | Start | | |
+| Settings; inside My Games, My Apps or My Pins, search | Start | Ctrl+F | click the search box |
 | Guide | Guide button, or Back + Start | Home, Ctrl+Alt+G | |
 | Power options | hold the Guide button, or Back + Start | Guide > Settings > Power | Guide > Settings > Power |
 | Frame rate display | | F3 | |
@@ -102,7 +102,7 @@ right past the last tile enters the next tab at its left edge, and going left do
 In a list, LB, RB and the right stick jump a few along, and LT and RT jump to the previous or next letter.
 
 On the on-screen keyboard X deletes, Y is space, pressing the left stick is capitals, LT or RT is
-symbols, and Start is done.
+symbols, and Start is done. A real keyboard types into the same box.
 
 Up to four Xbox 360 or other XInput controllers work at once, plugged in at any time. PlayStation and
 Switch controllers are also read. The Guide shows the battery of a wireless Xbox controller.
@@ -113,6 +113,12 @@ Switch controllers are also read. The Guide shows the battery of a wireless Xbox
 - **My Games**, **My Apps** and **My Pins** have three menus under the heading: Sort by; Show me, which
   filters by genre or by where the game comes from; and View, which is one row of large covers or a grid.
   Each of the three remembers its own. Genres come from Steam.
+- **Search** is above the menus: press Start, type a part of the name, and press Start again. B shows everything again.
+- Under a row of covers is what there is to know about the selected one: what kind of game it is, when you last played it,
+  and how many achievements you have.
+- Games from **Steam, Epic Games, GOG and the EA app** are found by themselves. RX360 only reads which ones are installed;
+  Epic's and EA's own programs start theirs, and GOG's start without another program. If you had added one yourself, yours
+  stays.
 - **X shows details**: where it comes from, what it is, and Play Now or Open, Pin, Change Artwork, Remove from
   Recent, Hide, and for Steam games the store page, achievements, properties and folder.
 - **Add a game** or **Add an app**, next to the menus, takes any installed app or any program you browse for.
@@ -236,8 +242,7 @@ The Social tab and the Guide show which of your Steam friends are online and wha
 only tells this to programs with a key, so you need your own, which is free: open Friends, press A to open
 Steam's key page, register one, copy it, then press X. The profile needs a Steam account, linked under Settings >
 Profile. One key does for everyone on this PC, but Steam only shows it the friends of whoever registered it and of those
-whose friends list is public. The key is kept as plain text in `settings.json` and is sent
-only to Steam.
+whose friends list is public. The key is sent only to Steam, and kept [encrypted](#files).
 
 ## Achievements
 
@@ -318,15 +323,14 @@ is showing it draws all the time.
 Covers come from Steam's own files on this PC first. Anything missing is downloaded from Steam's public
 store and kept in `%APPDATA%\RX360\art`. No account or key is needed.
 
-- This sends Steam the app numbers of your Steam games, and the titles of games you added that lack artwork.
+- This sends Steam the app numbers of your Steam games, and the titles of games you added or have from other stores.
   Turn it off with Settings > Games & Apps > Download artwork.
 - **SteamGridDB** covers games and apps Steam does not sell. Press Y on one in a list, or choose Change
   Artwork in its details, to search and pick a cover. X there changes to the wide picture for the dashboard
   tiles, then the background. A picture you pick always wins.
 - SteamGridDB needs your own free key. The first time, press A to open its website, sign in, make a key,
   copy it, then press X in the launcher. From then on it also fills in whatever Steam lacks, by itself,
-  when it is sure of the game. The key is kept as plain text in `settings.json`; leave that file out if you
-  share your folder.
+  when it is sure of the game. The key is kept [encrypted](#files).
 - A game you added gets Steam's artwork only if Steam sells one with the same title, give or take an
   ending such as "Remastered". For the rest, use SteamGridDB, or set `cover` and `wide` in `games.json`.
 - Games with nothing found are tried again after a week, or straight away with Settings >
@@ -386,6 +390,8 @@ Versions before 0.4.1 were called Metro360; their folder is moved here the first
 - `layout.json` replaces the tabs and tiles. Copy `layout.example.json`, which appears when you
   open the data folder from Settings, and edit it.
 - `settings.json` holds the settings, and `xbox.json` those for Xbox 360 games.
+- `keys.json` holds your Steam and SteamGridDB keys, once for all profiles. Windows encrypts them so that only your account
+  on this PC can read them; on another PC, paste them again.
 - `xenia` holds everything about Xbox 360 games: Xenia itself in `builds`, **your saved games in `data\content`**, copies
   of the profiles in `backups`, and names and pages in `cache`, which can be deleted at any time.
 - `exports` holds the profiles you saved to a file.
@@ -438,6 +444,12 @@ next one after the newest release, such as 0.8.3 after 0.8.2. To skip ahead, say
 The release notes are the section of `CHANGELOG.md` with that number. Without one, they are the messages of the
 commits since the last release. Put `[skip ci]` in the last commit message to push without releasing.
 
+Nothing is released if starting takes over 25% longer than in the last release, measured twice on the same machine.
+
+[Another workflow](.github/workflows/audit.yml) looks every week, and whenever `Cargo.lock` changes, for libraries with
+[known security problems](https://rustsec.org). Dependabot asks to update libraries and actions with pull requests.
+Merging one of them releases a new version like any other change.
+
 ## Code
 
 | File | Does |
@@ -452,9 +464,11 @@ commits since the last release. Put `[skip ci]` in the last commit message to pu
 | `pack.rs` | a profile as one file, for another PC |
 | `friends.rs`, `tube.rs` | Steam friends; finding VacuumTube |
 | `scene.rs`, `screens.rs` | state and time to quads and text |
-| `render.rs`, `shader.wgsl` | draws them with wgpu |
+| `render.rs`, `common.wgsl`, `shader.wgsl`, `pattern.wgsl` | draws them with wgpu; the patterns behind them have a shader of their own |
 | `images.rs`, `brands.rs` | decodes pictures on worker threads; service logos |
-| `library.rs`, `apps.rs`, `art.rs` | games; installed apps and their icons; artwork and Steam's answers |
+| `library.rs`, `stores.rs` | Steam's games and the user's own, and saving; those from Epic, GOG and EA |
+| `apps.rs`, `art.rs` | installed apps and their icons; artwork and Steam's answers |
+| `saver.rs`, `keys.rs` | saving on a thread of its own; the encrypted keys |
 | `media.rs` | what is playing, and the volume |
 | `pad.rs`, `input.rs` | what controller buttons mean; reading controllers |
 | `osk.rs`, `picker.rs` | the on-screen keyboard; choosing artwork from SteamGridDB |

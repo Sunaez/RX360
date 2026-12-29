@@ -65,9 +65,17 @@ pub fn scan(icons: &Path) -> Vec<Game> {
 pub fn icons(dir: &Path, items: &[Game], send: impl Fn(&str, PathBuf) -> bool) {
     let _ = std::fs::create_dir_all(dir);
     for g in items.iter().filter(|g| g.icon.is_none() && g.source != Source::Steam && g.source != Source::Web) {
+        // The shell only knows the program of a game from a store, not the address that starts it.
+        let program = g.program.as_deref();
+        if g.source.by_folder() && program.is_none() {
+            continue;
+        }
         let to = icon_file(dir, &g.target);
         #[cfg(windows)]
-        let made = win::icon(&g.target, g.place.as_deref(), &to);
+        let made = match program {
+            Some(p) => win::icon(&p.to_string_lossy(), Some(p), &to),
+            None => win::icon(&g.target, g.place.as_deref(), &to),
+        };
         #[cfg(not(windows))]
         let made: Option<()> = None;
         if made.is_some() && !send(&g.target, to) {

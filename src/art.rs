@@ -81,7 +81,7 @@ fn stem(g: &Game) -> String {
 }
 
 /// Lower case letters and digits only, single spaces, no trademark signs.
-fn plain(title: &str) -> String {
+pub(crate) fn plain(title: &str) -> String {
     let s: String = title
         .chars()
         .filter(|c| !matches!(c, '™' | '®' | '©' | '\'' | '’'))

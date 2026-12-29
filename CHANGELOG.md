@@ -3,6 +3,22 @@
 What is under a version here is what its release says on GitHub. A version without a section here lists its commits
 there instead.
 
+## 0.8.7
+
+- **Games from Epic Games, GOG and the EA app** are in My Games by themselves, with covers and genres where Steam's store
+  has them. Show me has a choice for each. A game that you had added yourself stays the way it is.
+- **Search in My Games, My Apps and My Pins.** Press Start or Ctrl+F, or click the box above the menus.
+- Under a row of covers is now what there is to know about the selected game: what kind it is, who made it, when you last
+  played it, and how many achievements you have.
+- An empty My Games starts on Add a game, and goes to the games once some are found.
+- **Your Steam and SteamGridDB keys are encrypted** by Windows for your account, and kept in one place for all profiles.
+  They were plain text in the settings of each profile before; RX360 takes them out of there by itself.
+- White writing can be read on every background: the buttons at the bottom, the names of the other tabs, and the small
+  writing in the Guide.
+- Settings, pins and profiles are saved without holding up the picture, and a power cut while saving no longer leaves a
+  damaged file.
+- Artwork takes less work to load. The moving patterns are only made ready when a theme uses them.
+
 ## 0.8.6
 
 - **Everyone has their own Steam account.** Settings > Profile > Steam account links one to your profile or unlinks it,

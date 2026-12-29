@@ -40,6 +40,7 @@ struct TextKey(String, u32, u16, u32, usize);
 #[derive(PartialEq)]
 enum Paint {
     Plain(Option<Key>),
+    Pattern,
     Glass,
 }
 
@@ -95,6 +96,37 @@ struct Glass {
     down: wgpu::RenderPipeline,
 }
 
+/// What is not needed for every theme, and takes a while to make. Asking for one that is still being
+/// made waits for it.
+#[derive(Clone, Default)]
+struct Extras {
+    glass: Arc<OnceLock<Glass>>,
+    pattern: Arc<OnceLock<wgpu::RenderPipeline>>,
+}
+
+/// Which of them the first picture needs.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Needs {
+    pub glass: bool,
+    pub pattern: bool,
+}
+
+impl Needs {
+    pub fn of(s: &crate::state::Settings) -> Self {
+        Self { glass: s.tile_style == crate::state::TileStyle::Glass, pattern: s.pattern != crate::looks::Pattern::None && !s.high_contrast }
+    }
+}
+
+/// A shader, with what they all start with.
+macro_rules! shader {
+    ($device:expr, $file:literal) => {
+        $device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some($file),
+            source: wgpu::ShaderSource::Wgsl(concat!(include_str!("common.wgsl"), include_str!($file)).into()),
+        })
+    };
+}
+
 /// Everything it takes to make a pipeline, on any thread.
 #[derive(Clone)]
 struct Recipe {
@@ -108,6 +140,10 @@ struct Recipe {
 impl Recipe {
     /// Quads one by one, or a single triangle over the whole target.
     fn pipeline(&self, vs: &str, fs: &str, pictures: usize) -> wgpu::RenderPipeline {
+        self.pipeline_of(&self.shader, vs, fs, pictures)
+    }
+
+    fn pipeline_of(&self, shader: &wgpu::ShaderModule, vs: &str, fs: &str, pictures: usize) -> wgpu::RenderPipeline {
         let groups: Vec<_> = std::iter::once(Some(&self.view)).chain(std::iter::repeat_n(Some(&self.tex), pictures)).collect();
         let layout = self.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &groups, immediate_size: 0 });
         let attrs = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4];
@@ -120,7 +156,7 @@ impl Recipe {
             label: Some(fs),
             layout: Some(&layout),
             vertex: wgpu::VertexState {
-                module: &self.shader,
+                module: shader,
                 entry_point: Some(vs),
                 compilation_options: Default::default(),
                 buffers: if vs == "vs" { &quads } else { &[] },
@@ -129,7 +165,7 @@ impl Recipe {
             depth_stencil: None,
             multisample: Default::default(),
             fragment: Some(wgpu::FragmentState {
-                module: &self.shader,
+                module: shader,
                 entry_point: Some(fs),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
@@ -151,12 +187,20 @@ impl Recipe {
         })
     }
 
-    /// Make the glass out of sight.
-    fn start(&self, glass: &Arc<OnceLock<Glass>>) {
-        let (me, glass) = (self.clone(), glass.clone());
-        std::thread::spawn(move || {
-            glass.get_or_init(|| me.glass());
-        });
+    fn pattern(&self) -> wgpu::RenderPipeline {
+        self.pipeline_of(&shader!(self.device, "pattern.wgsl"), "vs", "fs_pattern", 0)
+    }
+
+    /// Make those that are missing, out of sight.
+    fn start(&self, extras: &Extras, which: Needs) {
+        if which.glass && extras.glass.get().is_none() {
+            let (me, to) = (self.clone(), extras.glass.clone());
+            std::thread::spawn(move || _ = to.get_or_init(|| me.glass()));
+        }
+        if which.pattern && extras.pattern.get().is_none() {
+            let (me, to) = (self.clone(), extras.pattern.clone());
+            std::thread::spawn(move || _ = to.get_or_init(|| me.pattern()));
+        }
     }
 }
 
@@ -165,7 +209,7 @@ pub struct Renderer {
     pub queue: wgpu::Queue,
     pipeline: wgpu::RenderPipeline,
     recipe: Recipe,
-    glass: Arc<OnceLock<Glass>>,
+    extras: Extras,
     behind: Option<Behind>,
     view_buf: wgpu::Buffer,
     view_bind: wgpu::BindGroup,
@@ -220,10 +264,10 @@ fn instance_buffer(device: &wgpu::Device, count: usize) -> wgpu::Buffer {
 }
 
 impl Renderer {
-    /// `format` must not be sRGB: colours are blended the way WPF blends them. `with_glass` says
-    /// whether glass will be needed at once.
-    pub fn new(device: wgpu::Device, queue: wgpu::Queue, format: wgpu::TextureFormat, loader: Loader, fonts: Fonts, with_glass: bool) -> Self {
-        let shader = device.create_shader_module(wgpu::include_wgsl!("shader.wgsl"));
+    /// `format` must not be sRGB: colours are blended the way WPF blends them. `needs` says
+    /// what the first picture has in it.
+    pub fn new(device: wgpu::Device, queue: wgpu::Queue, format: wgpu::TextureFormat, loader: Loader, fonts: Fonts, needs: Needs) -> Self {
+        let shader = shader!(device, "shader.wgsl");
         let view_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: None,
             entries: &[
@@ -255,10 +299,8 @@ impl Renderer {
             }],
         });
         let recipe = Recipe { device: device.clone(), shader, view: view_layout.clone(), tex: tex_layout.clone(), format };
-        let glass = Arc::new(OnceLock::new());
-        if with_glass {
-            recipe.start(&glass);
-        }
+        let extras = Extras::default();
+        recipe.start(&extras, needs);
         // What takes longest, side by side.
         let (quads, (viewport, atlas, text)) = std::thread::scope(|s| {
             let quads = s.spawn(|| recipe.pipeline("vs", "fs", 1));
@@ -292,7 +334,7 @@ impl Renderer {
             instances: instance_buffer(&device, 256),
             pipeline: quads,
             recipe,
-            glass,
+            extras,
             behind: None,
             view_buf,
             view_bind,
@@ -319,14 +361,15 @@ impl Renderer {
 
     /// Make what was not needed for the first picture, out of sight.
     pub fn finish(&self) {
-        if self.glass.get().is_none() {
-            self.recipe.start(&self.glass);
-        }
+        self.recipe.start(&self.extras, Needs { glass: true, pattern: true });
     }
 
-    /// Waits for it if it is still being made.
     fn glass(&self) -> &Glass {
-        self.glass.get_or_init(|| self.recipe.glass())
+        self.extras.glass.get_or_init(|| self.recipe.glass())
+    }
+
+    fn pattern(&self) -> &wgpu::RenderPipeline {
+        self.extras.pattern.get_or_init(|| self.recipe.pattern())
     }
 
     pub fn loading(&self) -> bool {
@@ -529,7 +572,11 @@ impl Renderer {
                         Kind::Gloss => 8.0,
                     }],
                 });
-                let paint = if matches!(q.kind, Kind::Glass | Kind::Rim) { Paint::Glass } else { Paint::Plain(key) };
+                let paint = match q.kind {
+                    Kind::Glass | Kind::Rim => Paint::Glass,
+                    Kind::Pattern => Paint::Pattern,
+                    _ => Paint::Plain(key),
+                };
                 if paint == Paint::Glass {
                     glass = true;
                     // The size of a design unit there, which a zoomed group changes as well.
@@ -594,6 +641,7 @@ impl Renderer {
                             pass.set_bind_group(2, &b.soft.1, &[]);
                         }
                         (Paint::Glass, None) => continue,
+                        (Paint::Pattern, _) => pass.set_pipeline(self.pattern()),
                         (Paint::Plain(k), _) => {
                             pass.set_pipeline(&self.pipeline);
                             pass.set_bind_group(1, self.bind(k), &[]);
@@ -666,10 +714,15 @@ impl Renderer {
         let mut pass = begin(enc, &b.sharp.0);
         pass.set_bind_group(0, &self.view_bind, &[]);
         pass.set_vertex_buffer(0, self.instances.slice(..));
-        pass.set_pipeline(&self.pipeline);
         for (p, r) in runs() {
-            let Paint::Plain(k) = p else { continue };
-            pass.set_bind_group(1, self.bind(k), &[]);
+            match p {
+                Paint::Glass => continue,
+                Paint::Pattern => pass.set_pipeline(self.pattern()),
+                Paint::Plain(k) => {
+                    pass.set_pipeline(&self.pipeline);
+                    pass.set_bind_group(1, self.bind(k), &[]);
+                }
+            }
             pass.draw(0..4, r.start..r.end.min(shows.len() as u32));
         }
         drop(pass);

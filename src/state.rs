@@ -215,9 +215,12 @@ pub struct Settings {
     pub view_pins: View,
     /// A game's achievements as pictures, or as a list.
     pub achievements_grid: bool,
-    /// The user's own key for steamgriddb.com. Empty until they add one.
+    /// The user's own key for steamgriddb.com. Empty until they add one. Neither key is written with
+    /// the settings: see `keys.rs`.
+    #[serde(skip_serializing)]
     pub steamgriddb_key: String,
     /// The user's own Steam Web API key, for the friends list.
+    #[serde(skip_serializing)]
     pub steam_key: String,
     /// Wait in the background from the moment Windows starts, ready for the Guide.
     pub startup: bool,
@@ -521,6 +524,8 @@ pub struct State {
     pub leaving: Option<Screen>,
     pub screens_anim: Tween,
     pub shows: HashMap<Which, Show>,
+    /// What is looked for on each shelf.
+    pub finds: HashMap<Which, String>,
     /// The selected game or app on each shelf, to find it again when the lists change.
     pub(crate) kept: HashMap<Which, String>,
     pub toast: Option<(String, f64)>,
@@ -610,6 +615,7 @@ impl State {
             leaving: None,
             screens_anim: Tween::fixed(0.0),
             shows: HashMap::new(),
+            finds: HashMap::new(),
             kept: HashMap::new(),
             toast: None,
             entrance: Tween::new(0.0, 1.0, now, 0.470, Ease::CubicOut),

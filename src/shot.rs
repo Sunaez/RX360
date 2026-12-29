@@ -97,7 +97,7 @@ pub fn run(args: &[String]) -> Res<()> {
     let (w, h) = arg(5).and_then(|s| s.split_once('x')).and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))).unwrap_or((1920u32, 1080u32));
     let (info, device, queue, _) = gpu(&wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle()), None, wgpu::Backends::all(), None)?;
     let format = wgpu::TextureFormat::Rgba8Unorm;
-    let mut r = Renderer::new(device, queue, format, Loader::new(|| {}), crate::render::read_fonts(), false);
+    let mut r = Renderer::new(device, queue, format, Loader::new(|| {}), crate::render::read_fonts(), Default::default());
     let tex = r.device.create_texture(&wgpu::TextureDescriptor {
         label: None,
         size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
@@ -225,6 +225,12 @@ pub fn run(args: &[String]) -> Res<()> {
                 // Pictures, from the picture folder.
                 let files = arg(6).and_then(|d| std::fs::read_dir(d).ok()).into_iter().flatten().flatten().map(|f| f.path()).filter(|p| p.is_file());
                 names.iter().zip(files).for_each(|(n, p)| s.achievements_reply(Reply::Icon(Of::Steam(620), n.to_string(), p), t));
+                continue;
+            }
+            // How far along the achievements of each game are.
+            "progress" => {
+                use crate::achievements::{Of, Reply};
+                (0..s.games.len() as u32).for_each(|i| s.achievements_reply(Reply::Progress(Of::Steam(i), Some((7 + i * 5 % 31, 38))), t));
                 continue;
             }
             // Pin the first few games and an app.
@@ -373,7 +379,9 @@ pub fn run(args: &[String]) -> Res<()> {
                 let (k, v) = w[4..].split_once('=').ok_or("set:name=value")?;
                 let mut all = serde_json::to_value(&s.settings)?;
                 all[k] = serde_json::from_str(v)?;
+                let keys = (s.settings.steam_key.clone(), s.settings.steamgriddb_key.clone());
                 s.settings = serde_json::from_value(all)?;
+                (s.settings.steam_key, s.settings.steamgriddb_key) = keys;
                 crate::lang::choose(&s.settings.language, std::path::Path::new("."));
                 let at = crate::lang::Local { year: 2026, month: 12, day: 26, weekday: 6, hour: 20, minute: 45 };
                 (s.clock, s.date) = (crate::lang::clock(at, s.settings.clock_24), crate::lang::date(at, s.settings.date, 1));

@@ -6,7 +6,7 @@ use crate::{
     guide::{CLOSING, Control, Guide, Inner, MUSIC, OPENING, PAGES, ROWS as GUIDE_ROWS},
     lang::tr,
     library::Game,
-    looks::{Buttons, Corners, GuideColours, Names, Pattern, Selected},
+    looks::{self, Buttons, Corners, GuideColours, Names, Pattern, Selected},
     osk::Osk,
     pad::Battery,
     picker::{Kind as Art, LIST, Stage},
@@ -576,6 +576,8 @@ pub(crate) fn button(l: &mut Layer, g: &Group, x: f64, name: &str, colour: Rgba,
     let spot = [x, 675.0, 18.0, 18.0];
     let write = |l: &mut Layer, name: &str, c: Rgba| {
         l.round(g, spot, c, 9.0);
+        // So that a green button is still one on a green background.
+        l.ring(g, spot, grey(1.0, 0.35), 9.0, 1.0);
         // The size of the circle does not change.
         let [tx, ty, ..] = g.rect([x, 676.0, 0.0, 0.0]);
         let size = if name.len() > 1 { 9.0 } else { 12.0 };
@@ -613,7 +615,7 @@ pub(crate) fn button(l: &mut Layer, g: &Group, x: f64, name: &str, colour: Rgba,
     x + 24.0 + w + 22.0
 }
 
-pub(crate) const A: Rgba = [0.42, 0.70, 0.27, 1.0];
+pub(crate) const A: Rgba = [0.27, 0.51, 0.13, 1.0];
 pub(crate) const B: Rgba = [0.80, 0.20, 0.18, 1.0];
 pub(crate) const X: Rgba = [0.20, 0.46, 0.84, 1.0];
 pub(crate) const Y: Rgba = [0.88, 0.76, 0.24, 1.0];
@@ -749,6 +751,9 @@ fn side(s: &State, page: usize) -> String {
     format!("side:{}:{}", s.settings.text_size as usize / 5, tr(s.guide_title(page)))
 }
 
+/// How opaque the names of the tabs are that are not open.
+const TAB_FAINT: f32 = 0.7;
+
 /// The dashboard, raised tiles, what asks for something, and then the Guide and messages on top.
 pub fn build(s: &State, pics: Pictures, now: f64) -> Layers {
     let mut out = layers(s);
@@ -784,6 +789,30 @@ pub fn build(s: &State, pics: Pictures, now: f64) -> Layers {
         let (top, bottom) = s.settings.pattern.strength();
         base.push(&full, s.window, grey(1.0, top), grey(1.0, bottom), [which, 1.0], 0.0, Kind::Pattern, None);
     }
+    // The tabs at the top and the buttons at the bottom are written on the background itself.
+    if !s.settings.high_contrast {
+        let (up, down) = match s.backdrop(pics("background")) {
+            Err([a, b, c]) => (looks::between(a, b, 146.0 / 303.0), looks::between(b, c, (694.0 - 302.0) / 418.0)),
+            // A picture may well be white at the bottom. At the top there is more to lose, so it only gets what most need.
+            Ok(_) => {
+                let dim = 1.0 - s.settings.background_dim as f32 / 100.0;
+                ([(170.0 * dim) as u8; 3], [(255.0 * dim) as u8; 3])
+            }
+        };
+        // Patterns are white, and cover a part of what is there.
+        let (more, most) = if s.settings.pattern == Pattern::None { (0.0, 0.0) } else { s.settings.pattern.strength() };
+        let light = |c, k| looks::between(c, [255; 3], k);
+        let (up, down) = (looks::shade_under(light(up, more * 0.4), TAB_FAINT), looks::shade_under(light(down, most), 1.0));
+        let dark = |k: f32| [0.0, 0.0, 0.0, k];
+        if up > 0.0 {
+            base.fill(&full, [left, -2000.0, wide, 2150.0], dark(up));
+            base.grad(&full, [left, 150.0, wide, 60.0], dark(up), dark(0.0), [0.0, 1.0]);
+        }
+        if down > 0.0 {
+            base.grad(&full, [left, 590.0, wide, 80.0], dark(0.0), dark(down), [0.0, 1.0]);
+            base.fill(&full, [left, 670.0, wide, 2050.0], dark(down));
+        }
+    }
     base.backdrop = base.quads.len();
 
     let e = s.entrance.at(now);
@@ -797,7 +826,7 @@ pub fn build(s: &State, pics: Pictures, now: f64) -> Layers {
         for (i, t) in s.layout.tabs.iter().enumerate() {
             let (x, w) = TAB_X.get(i).copied().unwrap_or((1130.0, 100.0));
             let near = (1.0 - (i as f64 - at).abs()).max(0.0) as f32;
-            let alpha = 0.42 + 0.53 * near;
+            let alpha = TAB_FAINT + (1.0 - TAB_FAINT) * near;
             if i == s.tab && glow > 0.0 {
                 let hold = Group { a: g.a * glow, ..*g };
                 base.round(&hold, [x - 14.0, 109.0, w + 28.0, 40.0], [1.0, 1.0, 1.0, 0.16], 3.0);
@@ -936,7 +965,7 @@ fn keyboard(l: &mut Layer, s: &State, o: &Osk, now: f64) {
     for (n, c, t) in [("A", A, "Type"), ("X", X, "Delete"), ("Y", Y, "Space"), ("B", B, "Close")] {
         x = button(l, g, x, n, c, t);
     }
-    l.text(g, if s.entry.is_some() { "Start saves" } else { "Start searches" }, 15.0, 400, WHITE, x, 674.0, Align::Left, 200.0, 1);
+    l.text(g, if s.entry.as_ref().is_some_and(|e| !matches!(e.what, crate::lists::EntryFor::Find(_))) { "Start saves" } else { "Start searches" }, 15.0, 400, WHITE, x, 674.0, Align::Left, 200.0, 1);
 }
 
 /// Every section is always in view: the open one is wide, the others are strips on their own side of it.
@@ -1018,11 +1047,11 @@ fn shades(s: &State) -> Shades {
         page: hex(0xE5EAEB),
         line: hex(0xC0C8CA),
         ink: hex(0x333638),
-        soft: hex(0x6A7378),
+        soft: hex(0x596166),
         bar: hex(0xB3BEC4),
         knob: hex(0xCBD3D7),
         held: hex(0x8A9499),
-        strips: [two(0xE8EEEE, 0x3C4144), two(0x47545D, 0xDDE2E4), two(0xBBC6CC, 0x4A555D)],
+        strips: [two(0xE8EEEE, 0x3C4144), two(0x47545D, 0xDDE2E4), two(0xBBC6CC, 0x444E55)],
         edge: hex(0xA9B3B8),
     }
 }
@@ -1168,7 +1197,9 @@ fn window(l: &mut Layer, s: &State, gd: &Guide, now: f64) {
         l.ring(g, POWER, WHITE, 0.0, 2.0);
     }
     let foot = &g.moved(0.0, y + h + 10.0 - 675.0);
-    let next = button(l, foot, x + 4.0, "A", A, "Select");
+    // They are written on whatever is behind, which may be a bright game.
+    l.round(g, [x, y + h + 5.0, w, 28.0], [0.0, 0.0, 0.0, 0.5], if strong { 0.0 } else { 14.0 });
+    let next = button(l, foot, x + 8.0, "A", A, "Select");
     button(l, foot, next, "B", B, if matches!(gd.inner, Some(Inner::Sure(_) | Inner::SignOut | Inner::Close)) { "Back" } else { "Close" });
 }
 

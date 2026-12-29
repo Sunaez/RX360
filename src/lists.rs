@@ -76,6 +76,8 @@ pub enum EntryFor {
     /// Names for a theme and for a new profile.
     Theme,
     Person,
+    /// What to look for on a shelf.
+    Find(Which),
     /// The gamertag in Xbox 360 games.
     XboxName,
 }
@@ -143,6 +145,12 @@ pub enum Pick {
 }
 
 /// A target in lower case, for telling whether two are the same program.
+/// Whether a program is part of a game that was found in a store.
+fn in_folder(game: &Game, g: &Game) -> bool {
+    let (Some(folder), Some(program)) = (&game.place, &g.place) else { return false };
+    game.source.by_folder() && crate::recall::belongs(&program.to_string_lossy(), &folder.to_string_lossy(), true)
+}
+
 fn same(a: &str, b: &str) -> bool {
     a.eq_ignore_ascii_case(b)
 }
@@ -187,7 +195,7 @@ impl State {
         }
         // Websites and what is already in the list make no sense as a game or app to add.
         let fits = |g: &Game| match p {
-            Purpose::AddGame => matches!(g.source, Source::Desktop | Source::Store) && !self.games.iter().any(|h| same(&h.target, &g.target)),
+            Purpose::AddGame => matches!(g.source, Source::Desktop | Source::Store) && !self.games.iter().any(|h| same(&h.target, &g.target) || in_folder(h, g)),
             Purpose::Replace(_) => true,
             _ => false,
         };
@@ -490,6 +498,7 @@ impl State {
                 }
                 None => self.say("A colour is six digits, such as 1080FF", now),
             },
+            EntryFor::Find(which) => self.find_on_shelf(which, &text, now),
             _ if text.is_empty() => self.say("It needs a name", now),
             EntryFor::Theme => {
                 let look = looks::Look { name: looks::file_name(&text), ..looks::Look::of(&self.settings) };

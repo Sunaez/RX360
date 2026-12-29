@@ -545,6 +545,7 @@ impl State {
                 let hidden = |v: &[Game]| v.iter().any(|g| self.is_hidden(g));
                 let which = if !hidden(&self.games) && hidden(&self.apps) { Which::Apps } else { Which::Games };
                 self.shows.insert(which, Show::Hidden);
+                self.finds.remove(&which);
                 let shelf = self.a_shelf(which, now);
                 self.push_screen(Screen::Shelf(shelf), now);
             }

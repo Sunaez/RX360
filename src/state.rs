@@ -349,6 +349,10 @@ pub enum Effect {
     Style,
     /// Go back to the picture of the user's Steam account.
     SteamPicture,
+    /// Read the pictures of whoever is using the dashboard again.
+    Pictures,
+    /// Look again at who has used Steam on this PC.
+    FindSteam,
     /// Find the gamer pictures of these Steam games, and the user's own folders.
     GamerFolders(Vec<(u32, String)>),
     /// Fetch gamer pictures from these addresses.
@@ -366,7 +370,7 @@ pub enum Effect {
     SaveLook(Box<Look>),
     /// Someone else is going to use the dashboard.
     Switch(String),
-    AddPerson(String),
+    AddPerson(Box<crate::accounts::Newcomer>),
     RemovePerson(String),
     SavePeople,
     /// Go to the screen that is set, and look which screens there are.
@@ -547,6 +551,13 @@ pub struct State {
     pub welcome: bool,
     /// Nobody is playing, until someone is chosen.
     pub signed_out: bool,
+    /// Those who have used Steam on this PC, and which of them it is signed in to.
+    pub accounts: Vec<crate::accounts::Account>,
+    pub steam_now: Option<u64>,
+    /// Goes up when someone else, or another Steam account, is there.
+    pub turn: u64,
+    /// The profile that is being made.
+    pub newcomer: Option<crate::accounts::Newcomer>,
     /// The number, from 1 to 8, of the controller that did something last.
     pub pad_used: Option<u8>,
     /// The screens of this PC: the name Windows has for each, and one for people.
@@ -622,6 +633,10 @@ impl State {
             interlude: None,
             welcome: false,
             signed_out: false,
+            accounts: vec![],
+            steam_now: None,
+            turn: 0,
+            newcomer: None,
             pad_used: None,
             monitors: vec![],
             languages: vec![],
@@ -716,7 +731,7 @@ impl State {
 
     fn with_opened(&self, v: &mut [Game]) {
         // What Steam knows is about the PC, so it only counts for whoever had it first.
-        let first = self.people.current.is_empty();
+        let first = self.people.current.is_empty() && !self.signed_out;
         for g in v {
             let cleared = self.book.cleared.get(&g.target).copied().unwrap_or(0);
             let steam = if first && g.played > cleared { g.played } else { 0 };
@@ -1128,6 +1143,14 @@ impl State {
 
     pub(crate) fn run(&mut self, action: TileAction, now: f64) {
         match action {
+            TileAction::Open(target) if target == crate::accounts::MY_PAGE => match self.steam_id() {
+                Some(id) => self.fx.push(Effect::Open { target: format!("steam://url/SteamIDPage/{id}"), args: String::new(), what: What::Link }),
+                None => {
+                    // The Guide may be over something else.
+                    self.fx.push(Effect::ShowLauncher);
+                    self.open_accounts(false, now);
+                }
+            },
             TileAction::Open(target) => self.fx.push(Effect::Open { target, args: String::new(), what: What::Link }),
             TileAction::MyGames => self.open_shelf(Which::Games, now),
             TileAction::MyApps => self.open_shelf(Which::Apps, now),

@@ -105,6 +105,8 @@ pub enum Inner {
     Sure(Power),
     /// Asking whether to really sign out of the profile.
     SignOut,
+    /// Asking whether to really close the game in `Guide::what`.
+    Close,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -155,6 +157,10 @@ pub struct Guide {
     pub sel: [usize; PAGES],
     /// Shown in place of the page's rows, and the row that is selected in there.
     pub inner: Option<Inner>,
+    /// The game that may be closed.
+    what: Option<Open>,
+    /// Only the question was asked for, so there is no Guide to go back to.
+    alone: bool,
     at: usize,
     /// The first row in view.
     pub top: usize,
@@ -175,7 +181,12 @@ impl Guide {
 
     /// A window of its own is there in place of the Guide: the power menu, or a question.
     pub fn is_window(&self) -> bool {
-        self.is_power() || self.inner == Some(Inner::SignOut)
+        self.is_power() || self.warns()
+    }
+
+    /// It asks about something that may be lost.
+    pub fn warns(&self) -> bool {
+        matches!(self.inner, Some(Inner::SignOut | Inner::Close))
     }
 
     pub fn row(&self) -> usize {
@@ -201,6 +212,10 @@ impl State {
             Some(Inner::Friends) => self.friend_rows(),
             Some(Inner::Power) => self.power_rows(),
             Some(Inner::Sure(p)) => sure_rows(p),
+            Some(Inner::Close) => {
+                let Some(o) = &g.what else { return vec![] };
+                vec![Row { label: t!("Close {}", o.title), ..plain("", "close", Cmd::Close(o.clone())) }, plain("Cancel", "close", Cmd::Back)]
+            }
             Some(Inner::SignOut) => vec![plain("Yes", "swap", Cmd::SignOut), plain("No", "close", Cmd::Back)],
             None => self.rows_of(g.page, g.over_game),
         })
@@ -213,17 +228,26 @@ impl State {
             Some((Some(Inner::Power), _)) => "Power",
             Some((Some(Inner::Sure(p)), _)) => p.name(),
             Some((Some(Inner::SignOut), _)) => "Sign Out",
+            Some((Some(Inner::Close), _)) => "Close Game",
             Some((None, page)) => self.guide_title(page),
             None => "",
         }
     }
 
     /// What the power menu says about the row that is selected, or before it does something.
-    pub fn power_note(&self) -> &'static str {
-        let Some(g) = &self.guide else { return "" };
-        if g.inner == Some(Inner::SignOut) {
-            return "Are you sure you want to sign out? Games that are open stay open.";
+    pub fn power_note(&self) -> String {
+        match self.guide.as_ref().map(|g| (g.inner, &g.what)) {
+            Some((Some(Inner::Close), Some(o))) => t!("Are you sure you would like to close {}? Any unsaved progress will be lost.", o.title),
+            Some((Some(Inner::SignOut), _)) => match &self.xbox.running {
+                Some((_, title)) => t!("Are you sure you want to sign out? {} will be closed, and any unsaved progress will be lost.", title),
+                None => t!("Are you sure you want to sign out? Games that are open stay open."),
+            },
+            _ => crate::lang::tr(self.power_help()).into_owned(),
         }
+    }
+
+    fn power_help(&self) -> &'static str {
+        let Some(g) = &self.guide else { return "" };
         if let Some(Inner::Sure(_)) = g.inner {
             return "Everything that is open will be closed. Save what you want to keep first.";
         }
@@ -234,8 +258,8 @@ impl State {
             Some(Cmd::Turn(Power::Restart)) => "Restarts the PC.",
             Some(Cmd::Turn(Power::ShutDown)) => "Turns off the PC.",
             Some(Cmd::Turn(Power::SignOut)) => "Signs you out of Windows.",
-            Some(_) => "Turns the launcher off. The Guide button does nothing until it is started again.",
-            None => "",
+            Some(Cmd::Tile(_)) => "Turns the launcher off. The Guide button does nothing until it is started again.",
+            _ => "",
         }
     }
 
@@ -272,7 +296,7 @@ impl State {
         let f = &self.friends;
         if f.online.is_empty() {
             return vec![match f.stage {
-                Stage::NoKey | Stage::Refused => row("Set up friends", Cmd::Tile(TileAction::Friends)),
+                Stage::NoKey | Stage::NotLinked | Stage::Refused => row("Set up friends", Cmd::Tile(TileAction::Friends)),
                 Stage::Busy => row("Asking Steam", Cmd::Nothing),
                 Stage::Failed(why) => row(why, Cmd::Nothing),
                 Stage::Ready => row("No one is online", Cmd::Nothing),
@@ -384,23 +408,42 @@ impl State {
             Some(g) if g.closing.is_some() => {}
             Some(_) => self.close_guide(true, now),
             None => {
-                self.guide = Some(Guide {
-                    over_game,
-                    page: HOME,
-                    sel: [0; PAGES],
-                    inner: None,
-                    at: 0,
-                    top: 0,
-                    control: Control::Play,
-                    opened: now,
-                    closing: None,
-                    back_to_game: false,
-                    shift: Tween::fixed(0.0),
-                    nudge: Tween::fixed(0.0),
-                });
-                self.play(Sound::GuideOpen);
-                self.fx.push(Effect::GuideShown { over_game });
+                self.open_guide(over_game, now);
             }
+        }
+    }
+
+    fn open_guide(&mut self, over_game: bool, now: f64) {
+        self.guide = Some(Guide {
+            over_game,
+            page: HOME,
+            sel: [0; PAGES],
+            inner: None,
+            what: None,
+            alone: false,
+            at: 0,
+            top: 0,
+            control: Control::Play,
+            opened: now,
+            closing: None,
+            back_to_game: false,
+            shift: Tween::fixed(0.0),
+            nudge: Tween::fixed(0.0),
+        });
+        self.play(Sound::GuideOpen);
+        self.fx.push(Effect::GuideShown { over_game });
+    }
+
+    /// Ask whether to really close a game, in a window like the power menu.
+    pub(crate) fn ask_in_window(&mut self, o: Open, now: f64) {
+        let alone = self.guide.is_none();
+        if alone {
+            self.open_guide(false, now);
+        }
+        // Not by pressing A twice.
+        self.guide_inner(Inner::Close, 1, now);
+        if let Some(g) = &mut self.guide {
+            (g.what, g.alone, g.opened) = (Some(o), alone, now);
         }
     }
 
@@ -444,6 +487,7 @@ impl State {
                 self.guide.as_mut().unwrap().at = at;
             }
             Some(Inner::Power) => return self.close_guide(true, now),
+            Some(Inner::Close) if g.alone => return self.close_guide(true, now),
             Some(Inner::SignOut) => (g.inner, g.top) = (None, 0),
             _ => (g.inner, g.top) = (None, 0),
         }
@@ -587,10 +631,11 @@ impl State {
                 // Its window was not found, so go back to what was in front.
                 None => self.close_guide(true, now),
             },
+            Cmd::Close(o) if !o.app && self.guide.as_ref().is_some_and(|g| g.inner != Some(Inner::Close)) => self.ask_close(o, now),
             Cmd::Close(o) => {
                 self.close_guide(false, now);
                 self.fx.push(Effect::ShowLauncher);
-                self.ask_close(o, now);
+                self.close_now(o, now);
             }
             Cmd::Friends => {
                 self.guide_inner(Inner::Friends, 0, now);
@@ -610,10 +655,8 @@ impl State {
             // Asked first, with No selected.
             Cmd::SignOut if self.guide.as_ref().is_some_and(|g| g.inner != Some(Inner::SignOut)) => self.guide_inner(Inner::SignOut, 1, now),
             Cmd::SignOut => {
+                self.close_guide(false, now);
                 self.sign_out(now);
-                if let Some(g) = &mut self.guide {
-                    (g.page, g.inner, g.top, g.sel) = (HOME, None, 0, [0; PAGES]);
-                }
             }
             Cmd::SignIn | Cmd::CreateProfile => {
                 self.close_guide(false, now);
@@ -803,9 +846,18 @@ mod tests {
         let mut s = open(true);
         s.live.open = vec![Open { title: "Portal 2".into(), windows: vec![5], ..Default::default() }];
         select(&mut s, "Close Game", 6.0);
-        s.tick(7.0);
+        let g = s.guide.as_ref().unwrap();
+        assert!(g.is_window() && g.warns() && s.question.is_none(), "a game is asked about first, in a window like the power menu");
+        assert_eq!((s.guide_heading(), s.power_note().as_str()), ("Close Game", "Are you sure you would like to close Portal 2? Any unsaved progress will be lost."));
+        assert_eq!(labels(&s), ["Close Portal 2", "Cancel"]);
+        s.input(Action::Activate, 7.0);
+        assert!(s.guide.as_ref().unwrap().inner.is_none(), "back to the Guide");
+        select(&mut s, "Close Game", 7.5);
+        assert!(!s.take_effects().contains(&Effect::Close(vec![5])));
+        s.input(Action::Up, 8.0);
+        s.input(Action::Activate, 8.0);
         let fx = s.take_effects();
-        assert!(s.question.is_some() && fx.contains(&Effect::ShowLauncher) && !fx.contains(&Effect::Close(vec![5])), "a game is asked about first");
+        assert!(fx.contains(&Effect::ShowLauncher) && fx.contains(&Effect::Close(vec![5])), "{fx:?}");
     }
 
     #[test]
@@ -934,15 +986,20 @@ mod tests {
         assert!(!s.signed_out && s.guide.as_ref().unwrap().inner.is_none(), "No goes back");
         s.input(Action::Details, 6.2);
         select(&mut s, "Yes", 6.3);
-        assert!(s.signed_out && s.guide.as_ref().unwrap().closing.is_none());
+        assert!(s.signed_out && s.take_effects().contains(&Effect::ShowLauncher), "to the home screen");
+        s.tick(6.35);
+        s.tick(7.0);
+        s.guide_press(false, 7.0);
         let rows: Vec<String> = s.guide_rows().into_iter().map(|r| r.label).collect();
         assert!(["Sign In", "Create Profile"].iter().all(|l| rows.iter().any(|r| r == l)) && !rows.iter().any(|r| r == "Friends"), "{rows:?}");
-        s.input(Action::Details, 6.4);
+        s.input(Action::Details, 7.4);
         assert!(s.take_effects().contains(&Effect::ShowLauncher));
         assert!(matches!(s.screens.last(), Some(crate::shelf::Screen::People(_))));
         // Choosing whoever was here before signs in again.
-        s.tick(7.0);
-        s.input(Action::Activate, 7.0);
+        s.tick(8.0);
+        s.input(Action::Activate, 8.0);
+        assert!(s.take_effects().contains(&Effect::Switch(String::new())));
+        s.become_person(String::new(), Settings::default(), Default::default(), 8.1);
         assert!(!s.signed_out && s.screens.is_empty());
     }
 

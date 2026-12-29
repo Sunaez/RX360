@@ -5,6 +5,15 @@ there instead.
 
 ## 0.8.6
 
+- **Everyone has their own Steam account.** Settings > Profile > Steam account links one to your profile or unlinks it,
+  and the friends, achievements, name and picture you see are those of that account. The first profile keeps the account
+  that Steam is signed in to. All others start without one, so link yours once.
+- A new profile asks for all it needs on one page, and makes the Xbox 360 profile with the same name by itself. A new
+  name is your new gamertag too, without asking.
+- Closing a game asks in a small window like the power menu, with the name of the game on the button.
+- "Stopped early" no longer appears for an Xbox 360 game that you closed yourself.
+- Signing out ends an Xbox 360 game that is running, after a warning about unsaved progress. It then goes to Home, which
+  has the first look of RX360 and nothing of whoever was there.
 - The names and optimised settings of Xbox 360 games are also fetched when Download artwork is off.
 - If the profiles cannot be copied before an update, a new gamertag or adding a profile from a file, nothing is changed.
 - A report no longer has the numbers of Xbox 360 profiles in it.

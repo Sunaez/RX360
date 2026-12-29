@@ -29,6 +29,8 @@ pub enum Page {
     /// The choices for one Xbox 360 game, and a profile to fill in. They have no tile.
     XboxGame,
     XboxProfile,
+    /// Someone new.
+    NewPerson,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -58,7 +60,11 @@ pub enum Item {
     GamerPicture,
     UseSteam,
     SteamProfile,
+    SteamAccount,
     Friends,
+    NewName,
+    NewSteam,
+    NewDone,
     Sounds,
     SoundSet,
     Volume,
@@ -123,6 +129,7 @@ impl Page {
             Page::Xbox => "xbox 360 games",
             Page::XboxGame => "",
             Page::XboxProfile => "xbox 360 profile",
+            Page::NewPerson => "new profile",
         }
     }
 
@@ -133,7 +140,7 @@ impl Page {
                 Theme, Background, Pattern, Accent, Style, Corners, Opacity, Gap, Selected, Names, Brands, GuideColours, Picture, Dim, OwnBackground, OwnAccent, SaveTheme,
                 ThemeFolder, Reset,
             ],
-            Page::Profile => &[GamerPicture, Gamertag, UseSteam, SteamProfile, Friends, People, AutoSignIn, Export, Import],
+            Page::Profile => &[GamerPicture, Gamertag, SteamAccount, UseSteam, SteamProfile, Friends, People, AutoSignIn, Export, Import],
             Page::Sound => &[SoundSet, Volume, Sounds, Listen, OwnSounds],
             Page::Display => &[Fullscreen, Screen, Clock, Date, Buttons, StartIn, Meter],
             Page::Access => &[Language, TextSize, Contrast, Motion, AddLanguage],
@@ -144,6 +151,7 @@ impl Page {
             Page::Xbox => crate::xbox::menu::ALL_GAMES,
             Page::XboxGame => crate::xbox::menu::ONE_GAME,
             Page::XboxProfile => crate::xbox::menu::FORM,
+            Page::NewPerson => crate::accounts::FORM,
         }
     }
 }
@@ -176,6 +184,9 @@ fn step<T: PartialEq>(all: &[T], now: &T, forward: bool) -> usize {
 
 impl State {
     pub(crate) fn open_page(&mut self, p: Page, now: f64) {
+        if p == Page::Profile && self.must_sign_in(now) {
+            return;
+        }
         if p == Page::Display {
             self.fx.push(Effect::Screens);
         }
@@ -263,10 +274,14 @@ impl State {
             Item::GamerPicture => ("person", "Gamer picture", none(), "Choose from Xbox 360 and Xbox One pictures, those of games, or a picture of your own."),
             Item::UseSteam => ("refresh", "Use my Steam name and picture", none(), "Goes back to the name and picture of your Steam account. A picture you chose before is kept in the data folder."),
             Item::SteamProfile => ("globe", "Open my Steam profile", none(), "Change your name and picture on Steam itself. They show up here the next time you sign in to Steam."),
+            Item::SteamAccount => ("globe", "Steam account", self.account_name(self.steam_id()), "Whose friends, achievements, name and picture you see. Everyone here can have their own. Games start with the account that Steam itself is signed in to."),
+            Item::NewName => ("pencil", "Name", self.newcomer.as_ref().map_or(String::new(), |n| n.name.clone()), "What you are called here. You get an Xbox 360 profile with the same name, as far as the console allows: letters, numbers and spaces, up to 15 of them."),
+            Item::NewSteam => ("globe", "Steam account", self.account_name(self.newcomer.as_ref().and_then(|n| n.steam)), "Shows your own friends and achievements. You can link or unlink it later under Settings > Profile."),
+            Item::NewDone => ("person", "Create Profile", none(), "Makes your profile, and the one for Xbox 360 games with it. Both are only on this PC, and need no password."),
             Item::Friends => {
                 let value = match self.friends.stage {
                     Stage::Ready => t!("{} online", self.friends.online.len()),
-                    Stage::NoKey | Stage::Refused => tr("Not set up"),
+                    Stage::NoKey | Stage::NotLinked | Stage::Refused => tr("Not set up"),
                     _ => none(),
                 };
                 ("people", "Steam friends", value, "See which of your friends are online, and what they are playing.")
@@ -510,13 +525,16 @@ impl State {
                 let g = self.gamertag();
                 self.open_entry(EntryFor::Gamertag, g, now);
             }
+            Item::SteamAccount => self.open_accounts(false, now),
+            Item::NewName | Item::NewSteam | Item::NewDone => self.use_new(i, now),
+            Item::UseSteam if self.steam_id().is_none() => self.open_accounts(false, now),
             Item::UseSteam => {
                 self.wants_steam();
                 self.settings.gamertag.clear();
                 self.fx.extend([Effect::SaveSettings, Effect::SteamPicture]);
-                self.say(if self.profile.is_some() { "Using your Steam name and picture" } else { "No Steam account was found on this PC" }, now);
+                self.say("Using your Steam name and picture", now);
             }
-            Item::SteamProfile => self.run(TileAction::Open("steam://url/SteamIDMyProfile".into()), now),
+            Item::SteamProfile => self.run(TileAction::Open(crate::accounts::MY_PAGE.into()), now),
             Item::Friends => self.open_friends(now),
             Item::Listen => self.fx.push(Effect::Listen),
             Item::OwnSounds => self.fx.push(Effect::Folder(Own::Sounds)),

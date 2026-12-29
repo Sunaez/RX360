@@ -523,6 +523,8 @@ fn tab(l: &mut Layer, top: &mut Layer, s: &State, pics: Pictures, i: usize, g: &
     if let Some([x, y, ..]) = first.filter(|t| !s.shown(t)).map(|t| t.rect) {
         use crate::friends::Stage as F;
         let (title, text) = match s.friends.stage {
+            F::NotLinked if s.signed_out => ("See who is online", "Sign in to see your friends."),
+            F::NotLinked => ("See who is online", "Choose Friends to link your Steam account."),
             F::NoKey | F::Refused => ("See who is online", "Choose Friends to connect your Steam friends."),
             F::Busy => ("Asking Steam who is online", ""),
             F::Failed(why) => ("Friends", why),
@@ -1118,7 +1120,7 @@ fn window(l: &mut Layer, s: &State, gd: &Guide, now: f64) {
         l.fill(g, [x, y, w, 1.0], grey(1.0, 0.5));
     }
     // The green ball with a question mark, or a yellow one that warns.
-    let warns = gd.inner == Some(Inner::SignOut);
+    let warns = gd.warns();
     let (rim, ball) = if warns { (hex(0xB57F00), hex(0xF2B705)) } else { (hex(0x4F8A12), hex(0x7DBB2A)) };
     l.round(g, [x + 13.0, y + 11.0, 28.0, 28.0], rim, 14.0);
     l.round(g, [x + 14.5, y + 12.0, 25.0, 24.0], ball, 12.0);
@@ -1126,7 +1128,7 @@ fn window(l: &mut Layer, s: &State, gd: &Guide, now: f64) {
     l.raw(g, if warns { "!" } else { "?" }, 20.0, 600, WHITE, x + 13.0, y + 11.0, Align::Centre, 28.0, 1);
     l.text(g, s.guide_heading(), 23.0, 400, WHITE, x + 52.0, y + 9.0, Align::Left, w - 70.0, 1);
     let all = s.guide_rows();
-    l.text(g, s.power_note(), 21.0, 400, soft, x + 26.0, y + POWER_HEAD + 22.0, Align::Left, w - 52.0, 5);
+    l.raw(g, &s.power_note(), 21.0, 400, soft, x + 26.0, y + POWER_HEAD + 22.0, Align::Left, w - 52.0, 5);
     for (i, r) in all.iter().enumerate() {
         let (y, on) = (power_top(all.len()) + i as f64 * POWER_ROW, i == gd.row());
         l.fill(g, [x, y, w, 1.0], line);
@@ -1140,7 +1142,7 @@ fn window(l: &mut Layer, s: &State, gd: &Guide, now: f64) {
     }
     let foot = &g.moved(0.0, y + h + 10.0 - 675.0);
     let next = button(l, foot, x + 4.0, "A", A, "Select");
-    button(l, foot, next, "B", B, if matches!(gd.inner, Some(Inner::Sure(_) | Inner::SignOut)) { "Back" } else { "Close" });
+    button(l, foot, next, "B", B, if matches!(gd.inner, Some(Inner::Sure(_) | Inner::SignOut | Inner::Close)) { "Back" } else { "Close" });
 }
 
 /// How far through the part from `a` to `b` this is, easing out.
@@ -1618,9 +1620,31 @@ mod tests {
         // The very first start.
         {
             let mut s = state(10);
-            s.profile = Some(crate::state::Profile { name: "Ann".into(), picture: None });
+            s.welcome = true;
+            s.steam_found(vec![crate::accounts::tests::account(1, "Ann")], Some(1));
             s.open_welcome(t);
             draw(&s, t + 1.0);
+            // A new profile, and the accounts it can have.
+            s.named_person("Zoe".into(), t + 1.0);
+            for n in 0..crate::accounts::FORM.len() {
+                if let Some(crate::shelf::Screen::Settings(_, l)) = s.screens.last_mut() {
+                    l.sel = n;
+                }
+                draw(&s, t + 2.0);
+            }
+            s.open_accounts(true, t + 2.0);
+            draw(&s, t + 3.0);
+            s.newcomer = None;
+            s.leave_screens(t + 3.0);
+            s.welcome = false;
+            s.adopt_steam();
+            s.open_accounts(false, t + 3.0);
+            draw(&s, t + 4.0);
+            s.link_steam(None, t + 4.0);
+            s.leave_screens(t + 4.0);
+            draw(&s, t + 5.0);
+            s.open_friends(t + 5.0);
+            draw(&s, t + 6.0);
         }
         // Signing out from there, and what the Guide offers afterwards.
         {

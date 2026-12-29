@@ -29,6 +29,8 @@ pub struct Friend {
 pub enum Stage {
     #[default]
     NoKey,
+    /// The one using the dashboard has no Steam account, or nobody is.
+    NotLinked,
     Refused,
     Busy,
     Ready,
@@ -78,6 +80,10 @@ pub fn order(v: &mut [Friend]) {
 impl State {
     /// Ask, unless that was only a moment ago.
     pub(crate) fn look_for_friends(&mut self, now: f64) {
+        if self.steam_id().is_none() {
+            self.friends.stage = Stage::NotLinked;
+            return;
+        }
         if self.settings.steam_key.is_empty() {
             if self.friends.stage != Stage::Refused {
                 self.friends.stage = Stage::NoKey;
@@ -96,7 +102,7 @@ impl State {
 
     /// Once at the start, so the Social tab has someone on it.
     pub fn first_friends(&mut self, now: f64) {
-        if !self.settings.steam_key.is_empty() {
+        if !self.settings.steam_key.is_empty() || self.steam_id().is_none() {
             self.look_for_friends(now);
         }
     }
@@ -108,7 +114,7 @@ impl State {
     }
 
     pub(crate) fn friends_due(&self) -> Option<f64> {
-        (self.friends_on_screen() && !self.settings.steam_key.is_empty()).then(|| self.friends.asked.map_or(0.0, |t| t + EVERY))
+        (self.friends_on_screen() && !self.settings.steam_key.is_empty() && self.steam_id().is_some()).then(|| self.friends.asked.map_or(0.0, |t| t + EVERY))
     }
 
     pub(crate) fn friends_tick(&mut self, now: f64) {
@@ -159,6 +165,13 @@ impl State {
     }
 
     pub(crate) fn friends_input(&mut self, a: Action, sel: usize, now: f64) {
+        if self.friends.stage == Stage::NotLinked {
+            if a == Action::Activate {
+                self.play(Sound::Select);
+                self.open_accounts(false, now);
+            }
+            return;
+        }
         if matches!(self.friends.stage, Stage::NoKey | Stage::Refused) {
             match a {
                 Action::Activate => self.fx.push(Effect::Open { target: KEY_PAGE.into(), args: String::new(), what: What::Link }),
@@ -209,6 +222,7 @@ mod tests {
     #[test]
     fn the_list_asks_for_a_key_then_keeps_itself_up_to_date() {
         let mut s = State::new(Layout::built_in(), Settings::default(), 0.0);
+        s.people.list[0].steam = Some(1);
         s.tick(1.0);
         s.take_effects();
         s.open_friends(5.0);

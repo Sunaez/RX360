@@ -267,6 +267,19 @@ pub fn run(args: &[String]) -> Res<()> {
                 s.monitors = ["Screen 1, 2560 x 1440", "Screen 2, 1920 x 1080"].iter().enumerate().map(|(i, n)| (i.to_string(), n.to_string())).collect();
                 continue;
             }
+            // Three Steam accounts, of which the first is that of the player.
+            "steam" => {
+                let one = |(i, n): (usize, &&str)| crate::accounts::Account {
+                    id: i as u64 + 1,
+                    profile: crate::state::Profile { name: n.to_string(), picture: arg(6).map(|d| format!("{d}/cover{}.png", i + 2).into()) },
+                };
+                s.steam_found(["Player One", "Mara_K", "tobi"].iter().enumerate().map(one).collect(), Some(1));
+                continue;
+            }
+            "new" => {
+                s.named_person("Mara".into(), t);
+                continue;
+            }
             "others" => {
                 for (i, n) in ["Mara", "Tobi"].iter().enumerate() {
                     let picture = arg(6).map(|d| format!("{d}/cover{i}.png").into());
@@ -322,6 +335,20 @@ pub fn run(args: &[String]) -> Res<()> {
             // Who is about to play for the first time.
             "x360-new" => {
                 s.people.list[0].xbox = None;
+                continue;
+            }
+            // The first of them is being played.
+            "x360-running" => {
+                let (title, target) = (s.games[0].title.clone(), s.games[0].target.clone());
+                s.xbox.running = Some((target.clone(), title.clone()));
+                s.live.open = vec![crate::play::Open { title, target: Some(target), windows: vec![1], ..Default::default() }];
+                continue;
+            }
+            // Ask whether to close it.
+            "x360-close" => {
+                if let Some(o) = s.live.open.first().cloned() {
+                    s.ask_close(o, t);
+                }
                 continue;
             }
             "x360-broken" => {
@@ -397,7 +424,8 @@ pub fn run(args: &[String]) -> Res<()> {
             }
             // The very first start, with a Steam account on the PC.
             "welcome" => {
-                s.profile = Some(crate::state::Profile { name: "SteamName".into(), picture: None });
+                s.welcome = true;
+                s.steam_found(vec![crate::accounts::Account { id: 1, profile: crate::state::Profile { name: "SteamName".into(), picture: None } }], Some(1));
                 s.open_welcome(t);
                 continue;
             }

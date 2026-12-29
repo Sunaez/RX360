@@ -67,10 +67,11 @@ pub enum Ask {
     Look,
     /// Get the newest Xenia, if there is a newer one. By hand, one the user went back from counts too.
     Update { by_hand: bool },
-    Make(Id),
+    /// Make a profile for this one of the people here.
+    Make { who: String, id: Id },
     Rename { xuid: String, gamertag: String },
     Start(Box<Start>),
-    /// End the Xenia that plays this, when there is no window to close.
+    /// End the Xenia that plays this, whatever it is doing.
     Stop(String),
 }
 
@@ -91,8 +92,8 @@ pub enum Event {
     /// All games were looked for: how many there are.
     Found(usize),
     Pages(HashMap<String, Read>),
-    Made(Result<Id, String>),
-    Renamed(Result<String, String>),
+    Made { who: String, made: Result<Id, String> },
+    Renamed { xuid: String, renamed: Result<String, String> },
     /// The game could not even be started.
     NotStarted { target: String, why: String },
     Ended { target: String, code: Option<i32>, seconds: u64 },
@@ -121,10 +122,13 @@ pub fn run(sites: &Sites, dir: &Path, kept: &Kept, ask: Ask, send: impl Fn(Event
             });
             send(e);
         }
-        Ask::Make(id) => _ = send(Event::Made(make(dir, kept, id))),
-        Ask::Rename { xuid, gamertag } => _ = send(Event::Renamed(rename(dir, kept, &xuid, &gamertag))),
+        Ask::Make { who, id } => _ = send(Event::Made { who, made: make(dir, kept, id) }),
+        Ask::Rename { xuid, gamertag } => {
+            let renamed = rename(dir, kept, &xuid, &gamertag);
+            send(Event::Renamed { xuid, renamed });
+        }
         Ask::Stop(target) => {
-            note!(Info, "xbox.play", "the user ends the game"; game = target);
+            note!(Info, "xbox.play", "the game is ended"; game = target);
             *STOP.lock().unwrap() = Some(target);
         }
         Ask::Start(s) => {
@@ -375,10 +379,11 @@ mod tests {
         kept.switch("9f27f98");
         let got = ask(&sites, &d, &kept, Ask::Look);
         assert!(matches!(&got[..], [Event::Seen(s), Event::Known(k)] if s.xenia.is_some() && s.profiles.is_empty() && k.has("vsync")));
-        let got = ask(&sites, &d, &kept, Ask::Make(me()));
-        let [Event::Made(Ok(id))] = &got[..] else { panic!("{got:?}") };
+        let got = ask(&sites, &d, &kept, Ask::Make { who: "2".into(), id: me() });
+        let [Event::Made { who, made: Ok(id) }] = &got[..] else { panic!("{got:?}") };
+        assert_eq!(who, "2");
         assert_eq!((id.xuid.len(), id.gamertag.as_str()), (16, "Tester"));
-        assert_eq!(ask(&sites, &d, &kept, Ask::Rename { xuid: id.xuid.clone(), gamertag: "Other".into() }), [Event::Renamed(Ok("Other".into()))]);
+        assert_eq!(ask(&sites, &d, &kept, Ask::Rename { xuid: id.xuid.clone(), gamertag: "Other".into() }), [Event::Renamed { xuid: id.xuid.clone(), renamed: Ok("Other".into()) }]);
         let seen = Seen::of(&d, &kept);
         assert_eq!((seen.profiles[0].id.to_string(), seen.profiles[0].gamertag.as_str()), (id.xuid.clone(), "Other"));
         assert_eq!(ask(&sites, &d, &kept, Ask::Update { by_hand: true }), [Event::Newest("9f27f98".into())]);

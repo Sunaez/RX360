@@ -161,7 +161,7 @@ pub fn export(dir: &Path, who: &people::Person, name: &str, content: &Path) -> R
     if let Some(p) = wrong.first() {
         return Err(p.words());
     }
-    let about = Note { rx360: env!("CARGO_PKG_VERSION").into(), format: FORMAT, name: name.into(), plain: who.plain, xbox: who.xbox.clone() };
+    let about = Note { rx360: env!("CARGO_PKG_VERSION").into(), format: FORMAT, name: name.into(), plain: who.plain, xbox: who.xbox.clone().filter(|x| Xuid::parse(&x.xuid).is_some()) };
     let mut files = vec![];
     if home.is_dir() {
         for (n, p) in fs::read_dir(&home).into_iter().flatten().flatten().filter_map(|e| Some((e.file_name().to_str()?.to_string(), e.path()))) {

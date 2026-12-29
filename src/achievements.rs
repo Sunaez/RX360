@@ -139,6 +139,8 @@ pub fn order(v: &mut [Achievement]) {
     v.sort_by_key(|a| std::cmp::Reverse((a.unlocked, a.players)));
 }
 
+const NOT_LINKED: &str = "Link your Steam account first, under Settings > Profile.";
+
 impl State {
     pub(crate) fn open_achievements(&mut self, of: Of, title: String, now: f64) {
         let a = &mut self.achievements;
@@ -155,6 +157,10 @@ impl State {
             return self.fx.extend(records.map(|r| Effect::XboxAchievements(r, id)));
         }
         let Of::Steam(app) = self.achievements.of else { return };
+        if self.steam_id().is_none() {
+            self.achievements.stage = Stage::Failed(NOT_LINKED);
+            return;
+        }
         if self.settings.steam_key.is_empty() {
             self.achievements.stage = Stage::NoKey;
             return;
@@ -176,6 +182,7 @@ impl State {
         let ids: Vec<u32> = all.iter().filter_map(|of| if let Of::Xbox(n) = of { Some(*n) } else { None }).collect();
         // Quick, so it is done every time. It also differs from one profile to the next.
         let records = self.xbox_records().filter(|_| !ids.is_empty());
+        let linked = self.steam_id().is_some();
         let a = &mut self.achievements;
         a.about_steam = false;
         let looking = records.is_some();
@@ -183,7 +190,9 @@ impl State {
             Some(r) => self.fx.push(Effect::XboxProgress(r, ids)),
             None => a.games.retain(|of, _| matches!(of, Of::Steam(_))),
         }
-        if self.settings.steam_key.is_empty() {
+        if !linked {
+            a.games_stage = if looking { Stage::Busy } else { Stage::Failed(NOT_LINKED) };
+        } else if self.settings.steam_key.is_empty() {
             a.games_stage = if looking { Stage::Busy } else { Stage::NoKey };
         } else if apps.is_empty() {
             a.games_stage = Stage::Failed("No Steam games found on this PC.");
@@ -197,7 +206,7 @@ impl State {
     pub fn achievement_games(&self) -> Vec<(Of, &Game)> {
         let mut v = self.games_with_records();
         // Nothing can be known of those on Steam without a key.
-        v.retain(|(of, _)| matches!(of, Of::Xbox(_)) || !self.settings.steam_key.is_empty());
+        v.retain(|(of, _)| matches!(of, Of::Xbox(_)) || !self.settings.steam_key.is_empty() && self.steam_id().is_some());
         v.retain(|(app, _)| self.achievements.games.get(app) != Some(&None));
         v
     }
@@ -234,7 +243,9 @@ impl State {
             Reply::Progress(app, p) => return self.know_progress(app, p),
             Reply::Xbox(all) => {
                 all.into_iter().for_each(|(id, p)| self.know_progress(Of::Xbox(id), p));
-                if self.settings.steam_key.is_empty() && self.achievements.games_stage == Stage::Busy {
+                if self.steam_id().is_none() {
+                    self.achievements.games_stage = Stage::Failed(NOT_LINKED);
+                } else if self.settings.steam_key.is_empty() && self.achievements.games_stage == Stage::Busy {
                     self.achievements.games_stage = Stage::NoKey;
                 }
                 return;
@@ -336,6 +347,7 @@ mod tests {
     #[test]
     fn the_screen_asks_for_a_key_then_shows_the_newest_first() {
         let mut s = State::new(Layout::built_in(), Settings::default(), 0.0);
+        s.people.list[0].steam = Some(1);
         s.open_achievements(Of::Steam(620), "Portal 2".into(), 1.0);
         assert_eq!(s.achievements.stage, Stage::NoKey);
         assert!(s.wants_key());
@@ -358,6 +370,7 @@ mod tests {
     }
     fn library() -> State {
         let mut s = State::new(Layout::built_in(), Settings { steam_key: "k".into(), ..Default::default() }, 0.0);
+        s.people.list[0].steam = Some(1);
         let game = |i: u64, t: String| Game { title: format!("G{i}"), target: t, last_played: i, ..Default::default() };
         s.set_games((1..=9).map(|i| game(i, format!("steam://rungameid/{i}"))).chain([game(10, "mine.exe".into())]).collect());
         s
@@ -412,6 +425,7 @@ mod tests {
     fn both(key: &str) -> State {
         use crate::{library::Source, xbox::menu::tests::ready};
         let mut s = ready();
+        s.people.list[0].steam = Some(1);
         s.settings.steam_key = key.into();
         let game = |t: &str, target: &str, last_played| Game { title: t.into(), target: target.into(), last_played, source: if target.starts_with("steam") { Source::Steam } else { Source::Xbox }, ..Default::default() };
         s.set_games(vec![game("Halo 3", "xenia:4D5307E6", 5), game("Fable II", "xenia:4D5307F1", 9), game("Fable II, disc 2", "xenia:4D5307F1:2", 2), game("No ID", "xenia:file-00000001", 1), game("Portal 2", "steam://rungameid/620", 7)]);

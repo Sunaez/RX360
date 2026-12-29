@@ -1,5 +1,6 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod accounts;
 mod achievements;
 mod anim;
 mod apps;
@@ -78,13 +79,14 @@ pub enum Msg {
     Icon(String, PathBuf),
     Info(Vec<(String, Arc<library::Info>)>),
     Hero(String, PathBuf),
-    Friends(friends::Reply),
-    Achievements(achievements::Reply),
+    /// With the `turn` it was asked in.
+    Friends(u64, friends::Reply),
+    Achievements(u64, achievements::Reply),
     /// A file with a profile was looked through.
     Pack(Result<Box<pack::Pack>, String>),
     Exported(Result<PathBuf, String>),
     Imported { pack: Box<pack::Pack>, new: bool, result: Result<usize, String> },
-    Profile(state::Profile),
+    Steam(Vec<accounts::Account>, Option<u64>),
     Gamer(gamer::Reply),
     Tube(tube::Event),
     Update(update::Event),
@@ -367,19 +369,22 @@ fn scan_apps(dir: PathBuf, proxy: Proxy) {
     });
 }
 
-/// The user's name and picture on Steam, as far as they are on this PC.
-fn local_profile() -> Option<(u64, state::Profile)> {
-    let user = platform::steam_user()?;
-    Some((user, library::steam_profile(&platform::steam_dir()?, user)))
+/// Who has used Steam here, with their names and pictures as far as they are on this PC, and who does now.
+fn local_accounts() -> (Vec<accounts::Account>, Option<u64>) {
+    (platform::steam_dir().map(|d| library::steam_accounts(&d)).unwrap_or_default(), platform::steam_user())
 }
 
-/// Look again at who uses Steam here, and ask Steam for what is not on this PC.
-fn find_profile(dir: PathBuf, proxy: Proxy, download: bool) {
+/// Look again at who uses Steam here, and ask Steam for what is not on this PC about those in `linked`.
+fn find_steam(dir: PathBuf, proxy: Proxy, download: bool, linked: Vec<u64>) {
     std::thread::spawn(move || {
-        let Some((user, here)) = local_profile() else { return };
-        let _ = proxy.send_event(Msg::Profile(here.clone()));
-        if download && (here.picture.is_none() || here.name.is_empty()) {
-            let _ = proxy.send_event(Msg::Profile(art::profile(art::Sites::default(), user, here, &dir.join("art/avatars"))));
+        let (all, now) = local_accounts();
+        let here = |id: u64| all.iter().find(|a| a.id == id).map(|a| a.profile.clone()).unwrap_or_default();
+        let wanted: std::collections::BTreeSet<u64> = linked.into_iter().chain(now).collect();
+        let missing: Vec<_> = wanted.into_iter().map(|id| (id, here(id))).filter(|(_, p)| download && (p.picture.is_none() || p.name.is_empty())).collect();
+        let _ = proxy.send_event(Msg::Steam(all, now));
+        for (id, p) in missing {
+            let profile = art::profile(art::Sites::default(), id, p, &dir.join("art/avatars"));
+            let _ = proxy.send_event(Msg::Steam(vec![accounts::Account { id, profile }], now));
         }
     });
 }
@@ -461,12 +466,14 @@ impl App {
         self.state.check_for_update(false, now);
         self.xbox(xbox::work::Ask::Look);
         self.state.check_xenia();
-        self.find_profile();
+        self.find_steam();
+        self.state.make_pending();
         self.state.first_friends(self.now());
     }
 
-    fn find_profile(&self) {
-        find_profile(self.dir.clone(), self.proxy.clone(), self.state.settings.download_artwork);
+    fn find_steam(&self) {
+        let linked = self.state.people.list.iter().filter_map(|p| p.linked()).collect();
+        find_steam(self.dir.clone(), self.proxy.clone(), self.state.settings.download_artwork, linked);
     }
 
     /// Do something slow on a thread of its own.
@@ -503,7 +510,7 @@ impl App {
             ("xenia", x.seen.xenia.as_ref().map_or("none".into(), |h| if h.ours { x.kept.build.clone().unwrap_or_default() } else { "the user's own".into() })),
         ];
         let people = s.people.list.iter().flat_map(|p| [p.name.clone(), p.xbox.as_ref().map_or(String::new(), |i| i.gamertag.clone())]);
-        let names: Vec<String> = people.chain([s.gamertag(), platform::user_name()]).chain(s.profile.iter().map(|p| p.name.clone())).collect();
+        let names: Vec<String> = people.chain([s.gamertag(), platform::user_name()]).chain(s.accounts.iter().map(|a| a.profile.name.clone())).collect();
         let r = report::write(&self.dir, &facts, &names);
         let file = r.as_ref().ok().cloned();
         self.check("The report was not made", r.map(drop));
@@ -640,7 +647,7 @@ impl App {
                 self.state.open_people(now);
             }
             // Steam may have started, or someone else signed in, since this program did.
-            find_profile(self.dir.clone(), self.proxy.clone(), self.state.settings.download_artwork);
+            self.find_steam();
         }
         w.set_minimized(false);
         platform::take_front(w);
@@ -724,6 +731,9 @@ impl App {
                     self.adding = self.check("Could not open the folder", r);
                 }
                 Effect::Style => self.restyle(),
+                Effect::Pictures => self.load_pictures(),
+                Effect::FindSteam => self.find_steam(),
+                Effect::SteamPicture if self.state.signed_out => {}
                 Effect::SteamPicture => {
                     let r = put_aside(&self.home, "gamer");
                     self.check("Could not change the picture", r);
@@ -787,11 +797,16 @@ impl App {
                     self.become_person(id);
                     return self.effects(el);
                 }
-                Effect::AddPerson(name) => {
+                Effect::AddPerson(new) => {
                     self.state.note_name();
-                    let r = people::add(&self.dir, &mut self.state.people, &name, &self.state.settings);
+                    let r = people::add(&self.dir, &mut self.state.people, &new.name, &self.state.settings);
                     match r {
-                        Ok(id) => self.become_person(id),
+                        Ok(id) => {
+                            if let Some(p) = self.state.people.list.iter_mut().find(|p| p.id == id) {
+                                (p.steam, p.xbox) = (Some(new.steam.unwrap_or(0)), Some(new.xbox));
+                            }
+                            self.become_person(id);
+                        }
                         Err(e) => drop(self.check("That was not saved", Err(e))),
                     }
                     return self.effects(el);
@@ -800,7 +815,7 @@ impl App {
                     let was = self.state.people.current == id;
                     let r = people::remove(&self.dir, &mut self.state.people, &id);
                     if self.check("Could not remove that", r) {
-                        if was {
+                        if was && !self.state.signed_out {
                             self.become_person(String::new());
                         } else {
                             self.save_people();
@@ -832,6 +847,8 @@ impl App {
                     }
                 }
                 Effect::SaveSettings => self.check_save(),
+                // What nobody does is not written down as somebody's.
+                Effect::SaveBook if self.state.signed_out => {}
                 Effect::SaveBook => {
                     let r = library::save(&self.home.join("library.json"), &self.state.book);
                     self.check("That was not saved", r);
@@ -856,7 +873,7 @@ impl App {
                     xbox::pages::Pages::forget(&xbox::xenia::cache(&self.dir));
                     self.scan();
                     self.xbox(xbox::work::Ask::Look);
-                    self.find_profile();
+                    self.find_steam();
                     scan_apps(self.dir.clone(), self.proxy.clone());
                     check_tube(self.proxy.clone());
                 }
@@ -887,33 +904,39 @@ impl App {
                     return self.effects(el);
                 }
                 Effect::Friends => {
-                    let key = self.state.settings.steam_key.clone();
+                    let (key, user, turn) = (self.state.settings.steam_key.clone(), self.state.steam_id(), self.state.turn);
                     self.away(move |dir, proxy| {
-                        let send = |r| proxy.send_event(Msg::Friends(r)).is_ok();
-                        art::friends_online(art::Sites::default(), &key, platform::steam_user(), &dir.join("art/avatars"), send);
+                        let send = |r| proxy.send_event(Msg::Friends(turn, r)).is_ok();
+                        art::friends_online(art::Sites::default(), &key, user, &dir.join("art/avatars"), send);
                     });
                 }
                 Effect::Achievements(app) => {
-                    let key = self.state.settings.steam_key.clone();
+                    let (key, user, turn) = (self.state.settings.steam_key.clone(), self.state.steam_id(), self.state.turn);
                     let language = lang::code(&self.state.settings.language);
                     self.away(move |dir, proxy| {
-                        let send = |r| proxy.send_event(Msg::Achievements(r)).is_ok();
-                        art::achievements(art::Sites::default(), &key, platform::steam_user(), app, &language, &dir.join("art/achievements"), send);
+                        let send = |r| proxy.send_event(Msg::Achievements(turn, r)).is_ok();
+                        art::achievements(art::Sites::default(), &key, user, app, &language, &dir.join("art/achievements"), send);
                     });
                 }
                 Effect::AllAchievements(apps) => {
-                    let key = self.state.settings.steam_key.clone();
+                    let (key, user, turn) = (self.state.settings.steam_key.clone(), self.state.steam_id(), self.state.turn);
                     self.away(move |dir, proxy| {
-                        let send = |r| proxy.send_event(Msg::Achievements(r)).is_ok();
-                        art::all_achievements(art::Sites::default(), &key, platform::steam_user(), apps, &dir.join("art/achievements"), send);
+                        let send = |r| proxy.send_event(Msg::Achievements(turn, r)).is_ok();
+                        art::all_achievements(art::Sites::default(), &key, user, apps, &dir.join("art/achievements"), send);
                     });
                 }
-                Effect::XboxAchievements(folder, id) => self.away(move |dir, proxy| {
-                    let _ = proxy.send_event(Msg::Achievements(xbox::gpd::achievements(&folder, id, &dir.join("art/achievements"))));
-                }),
-                Effect::XboxProgress(folder, ids) => self.away(move |_, proxy| {
-                    let _ = proxy.send_event(Msg::Achievements(achievements::Reply::Xbox(xbox::gpd::progress(&folder, &ids))));
-                }),
+                Effect::XboxAchievements(folder, id) => {
+                    let turn = self.state.turn;
+                    self.away(move |dir, proxy| {
+                        let _ = proxy.send_event(Msg::Achievements(turn, xbox::gpd::achievements(&folder, id, &dir.join("art/achievements"))));
+                    });
+                }
+                Effect::XboxProgress(folder, ids) => {
+                    let turn = self.state.turn;
+                    self.away(move |_, proxy| {
+                        let _ = proxy.send_event(Msg::Achievements(turn, achievements::Reply::Xbox(xbox::gpd::progress(&folder, &ids))));
+                    });
+                }
                 Effect::ShowFile(p) => {
                     let r = platform::show_file(&p);
                     self.check("Could not open the folder", r);
@@ -1078,7 +1101,8 @@ impl App {
 
     fn check_save(&mut self) {
         self.placed = None;
-        let r = people::save_settings(&self.dir, &self.state.people.current, &self.state.settings);
+        let (s, me) = (&self.state.settings, &self.state.people.current);
+        let r = if self.state.signed_out { people::save_shared(&self.dir, s) } else { people::save_settings(&self.dir, me, s) };
         self.check("Settings were not saved", r);
     }
 
@@ -1101,6 +1125,9 @@ impl App {
             File::Background => "background",
             File::GamerPicture => "gamer",
         };
+        if self.state.signed_out {
+            return self.state.say("Sign in first", now);
+        }
         let r = keep_picture(&path, &self.home, name);
         if self.check("Could not use that", r) {
             if name == "background" {
@@ -1144,15 +1171,17 @@ impl App {
 
     /// Read the user's own pictures again. The one of their Steam account stands in for a gamer picture.
     fn load_pictures(&mut self) {
-        self.pictures = find_pictures(&self.home);
-        // The one who has Steam here is most likely whoever had the launcher first.
-        let steam = self.state.profile.as_ref().and_then(|p| p.picture.clone());
-        if let Some(p) = steam.as_ref().filter(|_| self.state.people.current.is_empty() && !self.state.people.list.iter().any(|p| p.id.is_empty() && p.plain) && !self.pictures.contains_key("gamer")) {
-            self.pictures.insert("gamer".into(), p.to_string_lossy().into_owned());
-        }
-        for p in &mut self.state.people.list {
+        let s = &mut self.state;
+        for p in &mut s.people.list {
             let own = find_pictures(&people::home(&self.dir, &p.id)).remove("gamer").map(PathBuf::from);
-            p.picture = own.or_else(|| steam.clone().filter(|_| p.id.is_empty() && !p.plain));
+            let steam = p.linked().filter(|_| !p.plain).and_then(|id| s.accounts.iter().find(|a| a.id == id)?.profile.picture.clone());
+            p.picture = own.or(steam);
+        }
+        // With nobody signed in it looks as it did when it was new.
+        self.pictures = if s.signed_out { HashMap::new() } else { find_pictures(&self.home) };
+        let me = s.people.list.iter().find(|p| p.id == s.people.current).filter(|_| !s.signed_out);
+        if let Some(p) = me.and_then(|p| p.picture.as_ref()) {
+            self.pictures.insert("gamer".into(), p.to_string_lossy().into_owned());
         }
         if let Some(g) = &mut self.gfx {
             g.renderer.forget_pictures();
@@ -1545,26 +1574,25 @@ impl ApplicationHandler<Msg> for App {
                 self.state.set_hero(&target, p);
                 self.redraw();
             }
-            Msg::Friends(f) => {
+            // An answer to someone who is not here any more.
+            Msg::Friends(turn, _) | Msg::Achievements(turn, _) if turn != self.state.turn => {}
+            Msg::Friends(_, f) => {
                 let now = self.now();
                 self.state.friends_reply(f, now);
                 self.after(el);
             }
-            Msg::Achievements(r) => {
+            Msg::Achievements(_, r) => {
                 let now = self.now();
                 self.state.achievements_reply(r, now);
                 self.after(el);
             }
-            Msg::Profile(p) => {
-                // A name or picture that came from Steam's website stays until there is a newer one.
-                let old = self.state.profile.take().unwrap_or_default();
-                let new = state::Profile { name: if p.name.is_empty() { old.name.clone() } else { p.name }, picture: p.picture.or(old.picture.clone()) };
-                let same = new == old;
-                self.state.profile = Some(new);
-                if !same {
+            Msg::Steam(all, now) => {
+                let (old, whose) = (self.state.accounts.clone(), self.state.steam_id());
+                self.state.steam_found(all, now);
+                if old != self.state.accounts || whose != self.state.steam_id() {
                     self.load_pictures();
                 }
-                self.redraw();
+                self.after(el);
             }
             Msg::Gamer(r) => {
                 let now = self.now();
@@ -1928,7 +1956,9 @@ fn main() {
     state.xbox.seen = xbox::work::Seen::of(&dir, &kept);
     state.xbox.kept = kept;
     // What is on this PC is there from the first frame.
-    state.profile = local_profile().map(|p| p.1);
+    state.welcome = first && !background;
+    let (accounts, steam_now) = local_accounts();
+    state.steam_found(accounts, steam_now);
     // This is not the copy that Windows was told to start, or it was told so in the old way.
     let s = &state.settings;
     let moved = std::env::current_exe().is_ok_and(|e| *e.to_string_lossy() != *s.startup_exe);

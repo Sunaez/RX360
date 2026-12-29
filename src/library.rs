@@ -152,6 +152,13 @@ pub fn steam_profile(steam: &Path, user: u64) -> Profile {
     Profile { name, picture }
 }
 
+/// Everyone who has signed in to Steam on this PC and is still on its list.
+pub fn steam_accounts(steam: &Path) -> Vec<crate::accounts::Account> {
+    let text = fs::read_to_string(steam.join("config/loginusers.vdf")).unwrap_or_default();
+    let ids = text.lines().filter_map(|l| if let [one] = &tokens(l)[..] { one.parse().ok() } else { None });
+    ids.filter(|id| *id != 0).map(|id| crate::accounts::Account { id, profile: steam_profile(steam, id) }).collect()
+}
+
 fn library_roots(steam: &Path) -> Vec<PathBuf> {
     let mut roots = vec![steam.to_path_buf()];
     if let Ok(text) = fs::read_to_string(steam.join("steamapps/libraryfolders.vdf")) {
@@ -383,6 +390,8 @@ mod tests {
         assert_eq!((p.name.as_str(), p.picture.is_some()), ("Zoë \"Z\"", true));
         assert_eq!(steam_profile(&d, 76561197960265729).picture, None);
         assert_eq!(steam_profile(&d, 5), Profile::default());
+        assert_eq!(steam_accounts(&d).iter().map(|a| (a.id, a.profile.name.as_str())).collect::<Vec<_>>(), [(76561197960265729, "Other"), (76561197960265730, "Zoë \"Z\"")]);
+        assert!(steam_accounts(&d.join("none")).is_empty());
         fs::remove_dir_all(d).unwrap();
     }
 

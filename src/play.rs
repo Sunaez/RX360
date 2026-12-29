@@ -180,9 +180,10 @@ impl State {
         self.live.playing.as_ref().is_some_and(|p| p.seen && p.target.as_deref() == Some(target))
     }
 
-    /// Whether the user wants this closed.
-    pub(crate) fn closing(&self, target: &str) -> bool {
-        self.live.closing.as_ref().is_some_and(|c| c.what.target.as_deref() == Some(target))
+    /// For how long the window of what was opened last has been gone.
+    pub(crate) fn gone_for(&self, target: &str, now: f64) -> Option<f64> {
+        let p = self.live.playing.as_ref().filter(|p| p.seen && p.target.as_deref() == Some(target))?;
+        p.gone.map(|t| now - t)
     }
 
     /// What was opened from here last: its title, its target, and whether it is an app.
@@ -328,30 +329,37 @@ impl State {
         if o.app {
             return self.close_now(o, now);
         }
-        self.question = Some(Question {
-            title: t!("Close {}?", o.title),
-            text: t!("Anything you have not saved in the game is lost."),
-            answers: vec![("Close it", Answer::Close(o.clone())), ("Back to the game", Answer::GoTo(o)), ("Leave it open", Answer::Nothing)],
-            sel: 1,
-            opened: now,
-        });
+        self.ask_in_window(o, now);
+    }
+
+    /// What an answer says. Those that close something name it.
+    pub fn answer_label(&self, (label, what): &(&'static str, Answer)) -> String {
+        match (what, &self.xbox.running) {
+            (Answer::Close(o), _) => t!("Close {}", o.title),
+            (Answer::Xbox(crate::xbox::menu::Say::Stop(_)), Some((_, title))) => t!("Close {}", title),
+            _ => crate::lang::tr(label).into_owned(),
+        }
     }
 
     pub(crate) fn close_now(&mut self, o: Open, now: f64) {
         self.say(t!("Closing {}", o.title), now);
+        self.meant_to_close(o.target.as_deref(), true);
         self.fx.push(Effect::Close(o.windows.clone()));
         self.live.closing = Some(Closing { what: o, at: now, asked: false });
     }
 
     pub(crate) fn end_now(&mut self, o: Open, now: f64) {
         self.fx.push(Effect::End(o.windows.clone()));
+        self.meant_to_close(o.target.as_deref(), true);
         // Nothing more to ask, even if Windows takes a moment.
         self.live.closing = Some(Closing { what: o, at: now, asked: true });
     }
 
     /// Stop waiting for something to close.
     pub(crate) fn stop_closing(&mut self) {
-        self.live.closing = None;
+        if let Some(c) = self.live.closing.take() {
+            self.meant_to_close(c.what.target.as_deref(), false);
+        }
     }
 
     /// Windows does not let one program close another that has more rights.
@@ -531,10 +539,13 @@ mod tests {
         s.set_open(vec![], None, false, 30.0);
 
         s.ask_close(hades(&[7]), 40.0);
-        assert!(did(&mut s).is_empty());
+        s.input(Action::Activate, 40.5);
+        s.tick(40.9);
+        assert!(did(&mut s).is_empty() && s.guide.is_none(), "Cancel comes first, and leads back to where it was asked");
+        s.ask_close(hades(&[7]), 41.0);
         s.input(Action::Up, 41.0);
         s.input(Action::Activate, 41.0);
-        assert_eq!(did(&mut s), [Effect::Close(vec![7])]);
+        assert_eq!(did(&mut s), [Effect::ShowLauncher, Effect::Close(vec![7])]);
         s.set_open(vec![hades(&[7])], None, false, 50.0);
         s.input(Action::Down, 51.0);
         s.input(Action::Activate, 51.0);

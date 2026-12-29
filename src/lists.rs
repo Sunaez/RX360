@@ -35,6 +35,8 @@ pub enum Purpose {
     XboxProfile,
     Country,
     GameLanguage,
+    /// The Steam account of the one using the dashboard, or of someone new.
+    Steam { new: bool },
 }
 
 impl Purpose {
@@ -136,6 +138,8 @@ pub enum Pick {
     XboxFolders,
     /// One of a list that belongs to Xbox 360 games.
     Xbox(usize),
+    /// A Steam account, or none.
+    Steam(Option<u64>),
 }
 
 /// A target in lower case, for telling whether two are the same program.
@@ -168,6 +172,9 @@ impl State {
     pub fn choices(&self, p: &Purpose) -> Vec<Choice> {
         if p.is_xbox() {
             return self.xbox_choices(p);
+        }
+        if let Purpose::Steam { new } = p {
+            return self.account_choices(*new);
         }
         let mut v = vec![Choice { label: t!("Browse for a program"), note: "", icon: Some("icon:folder".into()), what: Pick::Browse }];
         if *p == Purpose::AddGame {
@@ -259,7 +266,13 @@ impl State {
             Action::Back => {
                 self.play(Sound::Back);
                 if !self.leave_folder(now) {
+                    let skipped = people && std::mem::take(&mut self.welcome);
                     self.pop_screen(now);
+                    if skipped {
+                        // As before there was anything to choose.
+                        self.steam_found(vec![], self.steam_now);
+                        self.fx.push(Effect::Pictures);
+                    }
                 }
             }
             Action::Activate if gamer => self.use_cell(sel, now),
@@ -284,6 +297,7 @@ impl State {
             Pick::Browse => self.fx.push(Effect::Choose(File::Program(p))),
             Pick::XboxFolders => self.use_xbox(crate::xbox::menu::Row::Folders, now),
             Pick::Xbox(i) => self.chose_xbox(p, i, now),
+            Pick::Steam(id) => self.chose_account(p == Purpose::Steam { new: true }, id, now),
             Pick::PutBack => {
                 if let Purpose::Replace(id) = &p {
                     self.book.tiles.remove(id);
@@ -481,8 +495,7 @@ impl State {
                 let look = looks::Look { name: looks::file_name(&text), ..looks::Look::of(&self.settings) };
                 self.fx.push(Effect::SaveLook(Box::new(look)));
             }
-            EntryFor::Person if self.welcome => self.welcome_as(text, now),
-            EntryFor::Person => self.fx.push(Effect::AddPerson(text)),
+            EntryFor::Person => self.named_person(text, now),
             EntryFor::Rename { app, target } => {
                 let list = if app { &mut self.apps } else { &mut self.games };
                 let mut old = String::new();

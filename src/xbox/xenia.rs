@@ -338,13 +338,25 @@ fn copy_all(from: &Path, to: &Path) -> std::io::Result<(usize, u64)> {
 
 /// Copy the profiles, and all that was saved with them, and keep the last few of these copies.
 pub fn back_up(dir: &Path, content: &Path, why: &str) -> Result<Option<PathBuf>, String> {
-    let people: Vec<PathBuf> = fs::read_dir(content)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.is_dir() && p.file_name().and_then(|n| n.to_str()).and_then(Xuid::parse).is_some())
-        .collect();
+    // Whoever asks is about to change them, so not being able to look must stop that.
+    let look = || -> std::io::Result<Vec<PathBuf>> {
+        let all = match fs::read_dir(content) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
+            r => r?,
+        };
+        let mut people = vec![];
+        for e in all {
+            let p = e?.path();
+            if p.file_name().and_then(|n| n.to_str()).and_then(Xuid::parse).is_some() && fs::metadata(&p)?.is_dir() {
+                people.push(p);
+            }
+        }
+        Ok(people)
+    };
+    let people = look().map_err(|e| {
+        note!(Error, "xenia.backup", "the profiles could not be looked at"; why = why, folder = content.display(), error = e);
+        e.to_string()
+    })?;
     if people.is_empty() {
         return Ok(None);
     }
@@ -551,6 +563,9 @@ pub(crate) mod tests {
         let d = dir("xenia-backup");
         let content = data(&d).join("content");
         assert_eq!(back_up(&d, &content, "test"), Ok(None), "there is nothing to copy");
+        fs::write(d.join("odd"), b"no folder").unwrap();
+        assert!(back_up(&d, &d.join("odd"), "test").is_err(), "not being able to look is not the same as nothing");
+        said();
         let id = profile::create(&content, "Tester", 0).unwrap();
         let save = content.join(id.to_string()).join("4D5307E6/00000001/save/data.bin");
         fs::create_dir_all(save.parent().unwrap()).unwrap();

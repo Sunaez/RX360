@@ -402,8 +402,8 @@ early, the last errors of Xenia itself follow under `xenia.log`; its whole log i
 at 1 MB, and four older ones are kept. Start `rx360.exe --debug` to also have every setting and every file that was looked at.
 
 **Settings > System > Make a report** puts the version, the settings and the ends of both logs into `logs\report.txt`, for a
-question or [an issue](https://github.com/Sunaez/RX360/issues). Keys, names and the name of your Windows account are
-left out, but the names of games and folders are in it, so read it first. It is not sent anywhere.
+question or [an issue](https://github.com/Sunaez/RX360/issues). Keys, names, the numbers of Xbox 360 profiles and
+the name of your Windows account are left out, but the names of games and folders are in it, so read it first. It is not sent anywhere.
 
 ## Building
 

@@ -296,8 +296,9 @@ fn errors_in(log: &Path) -> Vec<String> {
 }
 
 /// The games in these folders: at once what is known of them, then again whenever there is more to show.
-/// `send` gets the games and what is known of their settings.
-pub fn games(site: (&str, &str), dir: &Path, folders: &[PathBuf], online: bool, send: impl Fn(Vec<Game>, Option<HashMap<String, Read>>) -> bool) -> usize {
+/// `send` gets the games and what is known of their settings. Names and settings are looked for whatever the
+/// choice about artwork is, as games need them to run well.
+pub fn games(site: (&str, &str), dir: &Path, folders: &[PathBuf], send: impl Fn(Vec<Game>, Option<HashMap<String, Read>>) -> bool) -> usize {
     let cache = xenia::cache(dir);
     let mut before = library::before(&cache);
     if folders.is_empty() && before.is_empty() {
@@ -320,7 +321,7 @@ pub fn games(site: (&str, &str), dir: &Path, folders: &[PathBuf], online: bool, 
     if found != before {
         wanted = show(&found, &names, &pages).1;
     }
-    if !online || found.is_empty() {
+    if found.is_empty() {
         return wanted.len();
     }
     if old && let Some(n) = names::fetch(site.0, &cache) {
@@ -499,21 +500,21 @@ mod tests {
             "/Some-Game-3.md" => Some(wiki::tests::PAGE.as_bytes().to_vec()),
             _ => None,
         });
-        let see = |folders: &[PathBuf], online: bool| {
+        let see = |folders: &[PathBuf]| {
             let all = RefCell::new(vec![]);
-            let n = games((&site, &site), &d, folders, online, |g, p| {
+            let n = games((&site, &site), &d, folders, |g, p| {
                 all.borrow_mut().push((g.iter().map(|g| g.title.clone()).collect::<Vec<_>>(), p.map_or(0, |p| p.len())));
                 true
             });
             (n, all.into_inner())
         };
         let one = |t: &str| vec![t.to_string()];
-        assert_eq!(see(&[], true), (0, vec![(vec![], 0)]), "nobody is asked anything without a folder with games");
+        assert_eq!(see(&[]), (0, vec![(vec![], 0)]), "nobody is asked anything without a folder with games");
         assert!(asked.lock().unwrap().is_empty());
-        assert_eq!(see(std::slice::from_ref(&g), true), (1, vec![(vec![], 0), (one("sg3"), 0), (one("Some Game 3"), 0), (one("Some Game 3"), 1)]));
+        assert_eq!(see(std::slice::from_ref(&g)), (1, vec![(vec![], 0), (one("sg3"), 0), (one("Some Game 3"), 0), (one("Some Game 3"), 1)]));
         asked.lock().unwrap().clear();
-        assert_eq!(see(std::slice::from_ref(&g), true), (1, vec![(one("Some Game 3"), 1)]), "the next time it is all there");
+        assert_eq!(see(std::slice::from_ref(&g)), (1, vec![(one("Some Game 3"), 1)]), "the next time it is all there");
         assert!(asked.lock().unwrap().is_empty());
-        assert_eq!(see(&[], true), (0, vec![(vec![], 0), ]), "and gone with its folder");
+        assert_eq!(see(&[]), (0, vec![(vec![], 0), ]), "and gone with its folder");
     }
 }

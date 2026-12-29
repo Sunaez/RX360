@@ -3,6 +3,13 @@
 What is under a version here is what its release says on GitHub. A version without a section here lists its commits
 there instead.
 
+## 0.8.6
+
+- The names and optimised settings of Xbox 360 games are also fetched when Download artwork is off.
+- If the profiles cannot be copied before an update, a new gamertag or adding a profile from a file, nothing is changed.
+- A report no longer has the numbers of Xbox 360 profiles in it.
+- A damaged file with a profile can no longer use up the memory of the PC.
+
 ## 0.8.5
 
 - **Xbox 360 games.** Add a folder with your own games under Add a game > Xbox 360 games, and they are in My Games with

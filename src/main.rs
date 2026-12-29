@@ -313,7 +313,7 @@ fn scan_games(dir: PathBuf, proxy: Proxy, folders: Vec<PathBuf>, download: bool,
             });
         };
         let (first, last) = (std::cell::Cell::new(true), std::cell::RefCell::new(vec![]));
-        let n = xbox::work::games(xbox::work::SITES, &dir, &folders, download, |found, pages| {
+        let n = xbox::work::games(xbox::work::SITES, &dir, &folders, |found, pages| {
             if SCAN.load(Ordering::Relaxed) != scan {
                 return false;
             }

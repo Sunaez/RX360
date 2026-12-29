@@ -581,9 +581,7 @@ pub(crate) fn button(l: &mut Layer, g: &Group, x: f64, name: &str, colour: Rgba,
         // The size of the circle does not change.
         let [tx, ty, ..] = g.rect([x, 676.0, 0.0, 0.0]);
         let size = if name.len() > 1 { 9.0 } else { 12.0 };
-        // White would be lost on yellow.
-        let ink = if c == Y { grey(0.10, 1.0) } else { WHITE };
-        l.texts.push(Text { s: name.into(), size, weight: 600, colour: g.fade(ink), x: tx, y: ty + (12.0 - size) * 0.665 * g.s, align: Align::Centre, width: 18.0, lines: 1, scale: g.s, clip: g.clip });
+        l.texts.push(Text { s: name.into(), size, weight: 600, colour: g.fade(WHITE), x: tx, y: ty + (12.0 - size) * 0.665 * g.s, align: Align::Centre, width: 18.0, lines: 1, scale: g.s, clip: g.clip });
     };
     // What the button in the same place is called on other controllers.
     match (l.style.buttons, name) {

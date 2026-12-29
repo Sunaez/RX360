@@ -192,7 +192,7 @@ impl State {
         Some((p.title.clone(), p.target.clone()?, p.app))
     }
 
-    fn leave_starting(&mut self, now: f64) {
+    pub(crate) fn leave_starting(&mut self, now: f64) {
         if let Some(s) = self.live.starting.as_mut().filter(|s| s.leaving.is_none()) {
             s.leaving = Some(now);
         }

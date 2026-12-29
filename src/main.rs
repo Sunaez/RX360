@@ -675,11 +675,12 @@ impl App {
     fn redraw(&self) {
         let Some(g) = &self.gfx else { return };
         // One window at a time: each waits for the screen, so drawing both would halve the frame rate.
-        // While the Guide covers a game, the launcher behind it can wait.
-        match &g.overlay {
-            Some(o) => o.window.request_redraw(),
-            None if !self.hidden => g.main.window.request_redraw(),
-            None => {}
+        // While the Guide covers a game, the launcher behind it can wait, but not once it is about to be seen.
+        if let Some(o) = &g.overlay {
+            o.window.request_redraw();
+        }
+        if !self.hidden && (g.overlay.is_none() || self.state.uncovers_dashboard()) {
+            g.main.window.request_redraw();
         }
     }
 
@@ -1068,6 +1069,8 @@ impl App {
                         g.overlay = None;
                     }
                     self.set_focus(self.main_focus, false);
+                    // Its animations may have ended behind the Guide, and then nothing else would draw it.
+                    self.redraw();
                 }
                 Effect::ShowLauncher => self.show(),
                 Effect::Leave => self.hide(),

@@ -519,6 +519,11 @@ impl State {
         }
     }
 
+    /// The Guide's own window is on its way out, and the dashboard is what comes next.
+    pub fn uncovers_dashboard(&self) -> bool {
+        self.guide.as_ref().is_some_and(|g| g.over_game && g.closing.is_some() && !g.back_to_game)
+    }
+
     pub(crate) fn guide_moving(&self, now: f64) -> bool {
         self.guide.as_ref().is_some_and(|g| g.closing.is_some() || now < g.opened + OPENING || !g.shift.done(now) || !g.nudge.done(now))
     }
@@ -620,6 +625,16 @@ impl State {
     }
 
     fn guide_run(&mut self, cmd: Cmd, now: f64) {
+        let before = self.fx.len();
+        self.guide_do(cmd, now);
+        // What was asked for would be behind the launch screen, which takes every button for itself.
+        // It stays for minutes if what was started is never recognised.
+        if self.fx[before..].contains(&Effect::ShowLauncher) {
+            self.leave_starting(now);
+        }
+    }
+
+    fn guide_do(&mut self, cmd: Cmd, now: f64) {
         self.play(Sound::Select);
         match cmd {
             Cmd::Nothing => {}
@@ -650,7 +665,14 @@ impl State {
             }
             Cmd::Launch(r) => {
                 self.close_guide(false, now);
+                let before = self.fx.len();
+                self.live.starting = None;
                 self.launch(r, now);
+                // It asks or says something first, which can only be seen on the dashboard.
+                let opens = self.fx[before..].iter().any(|e| matches!(e, Effect::Open { .. } | Effect::Enter { .. }));
+                if !opens && self.live.starting.is_none() {
+                    self.fx.push(Effect::ShowLauncher);
+                }
             }
             Cmd::SoundSet => self.change_item(Item::SoundSet, true, now),
             Cmd::Power => self.show_power(now),
@@ -716,7 +738,7 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::{Layout, Settings, Wake};
+    use crate::state::{Layout, Settings, Wake, What};
 
     fn open(over: bool) -> State {
         let mut s = State::new(Layout::built_in(), Settings::default(), 0.0);
@@ -1047,5 +1069,326 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// What the screen on top is.
+    fn on_top(s: &State) -> &'static str {
+        use crate::shelf::{Screen, Which};
+        match s.screens.last() {
+            None if s.question.is_some() => "question",
+            None => "",
+            Some(Screen::Shelf(x)) => match x.which {
+                Which::Games => "games",
+                Which::Apps => "apps",
+                Which::Pins => "pins",
+            },
+            Some(Screen::People(_)) => "people",
+            Some(Screen::AllAchievements(_)) => "achievements",
+            Some(Screen::Friends(_)) => "friends",
+            Some(Screen::Chooser(crate::lists::Purpose::Steam { .. }, _)) => "accounts",
+            Some(Screen::Settings(Page::Personalise, _)) => "personalise",
+            Some(Screen::Settings(Page::Profile, _)) => "profile",
+            Some(_) => "another",
+        }
+    }
+
+    /// A game and an app are open, and the Guide is over the game or the dashboard.
+    fn busy(over: bool, signed_out: bool, linked: bool) -> State {
+        let mut s = State::new(Layout::built_in(), Settings::default(), 0.0);
+        s.set_games(crate::state::tests::games(4));
+        s.set_apps(vec![crate::state::tests::app("Paint", 9)]);
+        s.book.pins = vec!["Paint.exe".into()];
+        s.history_changed();
+        if linked {
+            s.steam_found(vec![crate::accounts::Account { id: 77, profile: crate::state::Profile { name: "Ada".into(), picture: None } }], Some(77));
+        }
+        s.signed_out = signed_out;
+        s.live.open = vec![
+            Open { title: "G002".into(), target: Some("steam://rungameid/2".into()), windows: vec![5], ..Default::default() },
+            Open { title: "Paint".into(), target: Some("Paint.exe".into()), app: true, windows: vec![6], ..Default::default() },
+        ];
+        s.guide_press(over, 5.0);
+        s.live.front = over.then_some(5);
+        s.take_effects();
+        s
+    }
+
+    /// What a button of the Guide does: whether the Guide stays, whether the dashboard comes to the
+    /// front, what is on the dashboard then, and what else has to happen.
+    struct Does {
+        stays: bool,
+        front: bool,
+        screen: &'static str,
+        also: Vec<Effect>,
+        /// Whatever was in front comes back.
+        back: bool,
+    }
+
+    fn does(label: &str, s: &State) -> Does {
+        let shows = |screen| Does { stays: false, front: true, screen, also: vec![], back: false };
+        let stays = |also| Does { stays: true, front: false, screen: "", also, back: false };
+        let gone = |also| Does { stays: false, front: false, screen: "", also, back: false };
+        let steam = |uri: &str| gone(vec![Effect::Open { target: format!("steam://{uri}"), args: String::new(), what: What::Link }]);
+        let linked = s.steam_id().is_some();
+        match label {
+            "Home" | "All Settings" => shows(""),
+            "Return to Game" => gone(vec![Effect::Enter { window: 5, hide: true }]),
+            "Return to App" => Does { back: true, ..gone(vec![]) },
+            "Close Game" | "Friends" | "Sound Style" | "Power" => stays(vec![]),
+            "Close App" => Does { also: vec![Effect::Close(vec![6])], ..shows("") },
+            "My Games" => shows("games"),
+            "My Apps" => shows("apps"),
+            "My Pins" => shows("pins"),
+            "Game Store" => steam("store"),
+            "Switch Profile" => shows("people"),
+            "Sign In" | "Create Profile" => shows("people"),
+            "My Profile" if linked => steam("url/SteamIDPage/77"),
+            "My Profile" => shows("accounts"),
+            "Achievements" => shows("achievements"),
+            "Active Downloads" => steam("open/downloads"),
+            "Screenshots" => steam("open/screenshots"),
+            "Redeem Code" => steam("open/activateproduct"),
+            "Personalise" => shows("personalise"),
+            "Profile" if s.signed_out => shows("people"),
+            "Profile" => shows("profile"),
+            "Sounds" => stays(vec![Effect::SaveSettings]),
+            "Full Screen" => stays(vec![Effect::Fullscreen(!s.settings.fullscreen), Effect::SaveSettings]),
+            // Those that are open are gone to, and the others started.
+            "Paint" => gone(vec![Effect::Enter { window: 6, hide: false }]),
+            "G002" if s.live.open.len() == 2 => gone(vec![Effect::Enter { window: 5, hide: true }]),
+            g if g.starts_with('G') => gone(vec![Effect::Open { target: format!("steam://rungameid/{}", &g[3..]), args: String::new(), what: What::Game }]),
+            other => panic!("nobody has said what {other} does"),
+        }
+    }
+
+    #[test]
+    fn every_button_of_every_section_does_what_it_says() {
+        let mut pressed = std::collections::BTreeSet::new();
+        for case in 0..32 {
+            let [over, signed_out, linked, starting, app] = [1, 2, 4, 8, 16].map(|b| case & b != 0);
+            let fresh = || {
+                let mut s = busy(over, signed_out, linked);
+                if app {
+                    // No game is open, and the Guide may be over the app.
+                    s.live.open.remove(0);
+                    s.live.front = over.then_some(6);
+                }
+                if starting {
+                    // What was started last was never recognised, so its launch screen is still there.
+                    s.settings.launch_screen = true;
+                    s.begin("Mystery", "mystery", false, 5.0);
+                    s.take_effects();
+                }
+                s
+            };
+            for page in (0..PAGES).filter(|&p| p != MUSIC) {
+                let labels_of = |s: &mut State| {
+                    s.guide_page(page, 5.5);
+                    labels(s)
+                };
+                for label in labels_of(&mut fresh()) {
+                    let what = format!("{label} (over something: {over}, that is an app: {app}, signed out: {signed_out}, Steam: {linked}, starting: {starting})");
+                    let mut s = fresh();
+                    labels_of(&mut s);
+                    s.take_effects();
+                    let want = does(&label, &s);
+                    select(&mut s, &label, 6.0);
+                    let g = s.guide.as_ref();
+                    assert_eq!(g.is_some_and(|g| g.closing.is_none()), want.stays, "{what}: whether the Guide stays");
+                    let fx = s.take_effects();
+                    assert_eq!(fx.contains(&Effect::ShowLauncher), want.front, "{what}: whether the dashboard comes to the front");
+                    assert_eq!(on_top(&s), want.screen, "{what}");
+                    for e in &want.also {
+                        assert!(fx.contains(e), "{what}: {e:?} is not in {fx:?}");
+                    }
+                    assert!(!fx.iter().any(|e| matches!(e, Effect::Exit | Effect::Leave | Effect::Power(_) | Effect::End(_))), "{what}: {fx:?}");
+                    // Once the Guide is gone, what was asked for is there to be used.
+                    s.tick(7.0);
+                    let fx = s.take_effects();
+                    if want.stays {
+                        assert!(s.guide.is_some(), "{what}");
+                    } else {
+                        assert!(fx.contains(&Effect::GuideGone { back_to_game: want.back }) && s.guide.is_none(), "{what}: {fx:?}");
+                    }
+                    if want.front {
+                        assert!(s.live.starting.is_none(), "{what}: the launch screen is in the way");
+                        let before = s.screens.len();
+                        s.input(Action::Down, 7.1);
+                        s.input(Action::Back, 7.2);
+                        assert!(before == 0 || s.screens.len() < before || s.osk.is_none(), "{what}: B does nothing there");
+                    }
+                    pressed.insert(label);
+                }
+            }
+        }
+        // So that none is left out because its section did not show it.
+        let all = [
+            "Achievements", "Active Downloads", "All Settings", "Close App", "Close Game", "Create Profile", "Friends", "Full Screen", "G000", "G001", "G002", "G003", "Game Store", "Home", "My Apps",
+            "My Games", "My Pins", "My Profile", "Paint", "Personalise", "Power", "Profile", "Redeem Code", "Return to App", "Return to Game", "Screenshots", "Sign In", "Sound Style", "Sounds", "Switch Profile",
+        ];
+        assert_eq!(pressed.iter().map(String::as_str).collect::<Vec<_>>(), all);
+    }
+
+    #[test]
+    fn every_button_of_the_player_does_what_it_says() {
+        use Control::*;
+        let all = [(Previous, MediaKey::Previous), (Play, MediaKey::PlayPause), (Next, MediaKey::Next), (Quieter, MediaKey::VolumeDown), (Louder, MediaKey::VolumeUp), (Mute, MediaKey::Mute)];
+        for over in [false, true] {
+            for (c, key) in all {
+                let mut s = open(over);
+                s.guide_page(MUSIC, 6.0);
+                s.guide_control(c);
+                s.input(Action::Activate, 6.1);
+                assert!(s.take_effects().contains(&Effect::Media(key)), "{c:?}");
+                let g = s.guide.as_ref().unwrap();
+                assert!(g.closing.is_none() && g.control == c, "it can be pressed again");
+            }
+            // Each can be got to with the controller alone.
+            for (c, _) in all {
+                let mut s = open(over);
+                s.guide_page(MUSIC, 6.0);
+                let way: &[Action] = match c {
+                    Play => &[],
+                    Previous => &[Action::Left],
+                    Next => &[Action::Right],
+                    Quieter => &[Action::Down],
+                    Louder => &[Action::Down, Action::Right],
+                    Mute => &[Action::Down, Action::Right, Action::Right],
+                };
+                way.iter().for_each(|&a| s.input(a, 6.1));
+                assert_eq!(s.guide.as_ref().unwrap().control, c);
+            }
+        }
+    }
+
+    #[test]
+    fn every_button_of_the_power_menu_does_what_it_says() {
+        for over in [false, true] {
+            for held in [false, true] {
+                let menu = || {
+                    let mut s = busy(over, false, true);
+                    if held {
+                        s.power_press(over, 6.0);
+                    } else {
+                        s.guide_page(PAGES - 1, 6.0);
+                        select(&mut s, "Power", 6.0);
+                    }
+                    s.take_effects();
+                    s
+                };
+                // What each does, and whether it asks first.
+                let all = [
+                    ("Exit Dashboard", Effect::Leave, false),
+                    ("Turn Off Controller", Effect::PadOff, false),
+                    ("Sleep", Effect::Power(Power::Sleep), false),
+                    ("Restart", Effect::Power(Power::Restart), true),
+                    ("Shut Down", Effect::Power(Power::ShutDown), true),
+                    ("Sign Out", Effect::Power(Power::SignOut), true),
+                    ("Turn Off Launcher", Effect::Exit, false),
+                ];
+                assert_eq!(labels(&menu()), all.each_ref().map(|a| a.0));
+                for (label, effect, asks) in all {
+                    let mut s = menu();
+                    select(&mut s, label, 6.1);
+                    let mut fx = s.take_effects();
+                    if asks {
+                        assert!(!fx.contains(&effect), "{label} asks first");
+                        assert_eq!((s.guide_heading(), labels(&s)), (label, vec![label.to_string(), "Cancel".into()]));
+                        select(&mut s, "Cancel", 6.2);
+                        assert_eq!(s.guide_rows()[s.guide.as_ref().unwrap().row()].label, label, "back where it was");
+                        select(&mut s, label, 6.3);
+                        assert!(!s.take_effects().contains(&effect));
+                        select(&mut s, label, 6.4);
+                        fx = s.take_effects();
+                    }
+                    s.tick(9.0);
+                    fx.extend(s.take_effects());
+                    assert!(fx.contains(&effect), "{label}: {fx:?}");
+                    let others = fx.iter().filter(|e| matches!(e, Effect::Leave | Effect::PadOff | Effect::Power(_) | Effect::Exit)).count();
+                    assert_eq!(others, 1, "{label} does only that: {fx:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_button_of_the_controller_works_in_every_section() {
+        let state = |s: &State| s.guide.as_ref().filter(|g| g.closing.is_none()).map(|g| (g.page, g.row(), g.inner.is_some()));
+        for over in [false, true] {
+            for page in 0..PAGES {
+                let at = |a| {
+                    let mut s = busy(over, false, true);
+                    s.guide_page(page, 6.0);
+                    s.take_effects();
+                    s.input(a, 6.1);
+                    s
+                };
+                for (a, to) in [(Action::PrevTab, page.saturating_sub(1)), (Action::NextTab, (page + 1).min(PAGES - 1)), (Action::JumpBack, 0), (Action::JumpNext, PAGES - 1)] {
+                    assert_eq!(state(&at(a)), Some((to, 0, false)), "{a:?} on page {page}");
+                }
+                if page != MUSIC {
+                    assert_eq!(state(&at(Action::Down)), Some((page, 1, false)));
+                    assert_eq!(state(&at(Action::Up)), Some((page, 0, false)));
+                    assert_eq!(state(&at(Action::Left)), Some((page.saturating_sub(1), 0, false)));
+                    assert_eq!(state(&at(Action::Right)), Some(((page + 1).min(PAGES - 1), 0, false)));
+                }
+                for a in [Action::Back, Action::Options] {
+                    let mut s = at(a);
+                    s.tick(7.0);
+                    assert!(s.take_effects().contains(&Effect::GuideGone { back_to_game: over }), "{a:?} goes back to the game");
+                }
+                let s = at(Action::Details);
+                assert_eq!((s.guide_heading(), labels(&s)), ("Sign Out", vec!["Yes".into(), "No".into()]));
+                let mut s = at(Action::Search);
+                assert!(state(&s).is_none() && s.take_effects().contains(&Effect::ShowLauncher), "Y goes home");
+            }
+        }
+    }
+
+    #[test]
+    fn every_friend_can_be_talked_to() {
+        for over in [false, true] {
+            let mut s = busy(over, false, true);
+            select(&mut s, "Friends", 6.0);
+            let one = |i: usize| crate::friends::Friend { id: i.to_string(), name: format!("Friend {i}"), status: "Online", ..Default::default() };
+            s.friends_reply(crate::friends::Reply::Online { friends: (0..3).map(one).collect(), total: 3 }, 6.1);
+            assert_eq!(labels(&s), ["Friend 0", "Friend 1", "Friend 2"]);
+            select(&mut s, "Friend 1", 6.2);
+            assert!(s.take_effects().contains(&Effect::Open { target: "steam://friends/message/1".into(), args: String::new(), what: What::Link }));
+            assert!(s.guide.as_ref().unwrap().closing.is_some());
+            // Without an account there is a way to set it up, on the dashboard.
+            let mut s = busy(over, false, false);
+            select(&mut s, "Friends", 6.0);
+            select(&mut s, "Set up friends", 6.1);
+            assert!(s.take_effects().contains(&Effect::ShowLauncher) && on_top(&s) == "friends");
+        }
+    }
+
+    #[test]
+    fn a_game_that_asks_something_first_brings_the_dashboard() {
+        let xbox = |s: &mut State| {
+            let mut g = crate::state::tests::games(4);
+            g.push(crate::library::Game { title: "Crackdown".into(), target: "xbox:4D5307DC".into(), last_played: 99, source: crate::library::Source::Xbox, place: Some("a.iso".into()), ..Default::default() });
+            s.set_games(g);
+        };
+        let mut s = busy(true, false, true);
+        xbox(&mut s);
+        select(&mut s, "Crackdown", 6.0);
+        assert!(s.question.is_some() && s.take_effects().contains(&Effect::ShowLauncher), "there is no Xenia yet, which is asked about on the dashboard");
+        // Another one is open.
+        let mut s = busy(true, false, true);
+        xbox(&mut s);
+        s.begin("Halo 3", "xbox:4D5307E6", false, 5.0);
+        s.take_effects();
+        s.xbox.running = Some(("xbox:4D5307E6".into(), "Halo 3".into()));
+        select(&mut s, "Crackdown", 6.0);
+        s.tick(7.0);
+        assert!(s.question.is_some() && s.take_effects().contains(&Effect::ShowLauncher));
+        assert!(s.live.starting.is_none(), "the launch screen of the other one is not over the question");
+        // Nothing to ask: whatever is in front stays there until the game is.
+        let mut s = busy(true, false, true);
+        select(&mut s, "G003", 6.0);
+        assert!(!s.take_effects().contains(&Effect::ShowLauncher));
+        assert!(s.live.starting.is_some());
     }
 }

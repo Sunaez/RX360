@@ -215,9 +215,12 @@ pub struct Settings {
     pub view_pins: View,
     /// A game's achievements as pictures, or as a list.
     pub achievements_grid: bool,
-    /// The user's own key for steamgriddb.com. Empty until they add one.
+    /// The user's own key for steamgriddb.com. Empty until they add one. Neither key is written with
+    /// the settings: see `keys.rs`.
+    #[serde(skip_serializing)]
     pub steamgriddb_key: String,
     /// The user's own Steam Web API key, for the friends list.
+    #[serde(skip_serializing)]
     pub steam_key: String,
     /// Wait in the background from the moment Windows starts, ready for the Guide.
     pub startup: bool,

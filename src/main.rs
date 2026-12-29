@@ -13,6 +13,7 @@ mod guide;
 mod images;
 mod input;
 mod interlude;
+mod keys;
 mod lang;
 mod library;
 mod log;
@@ -30,6 +31,7 @@ mod play;
 mod recall;
 mod render;
 mod report;
+mod saver;
 mod scene;
 mod screens;
 mod settings;
@@ -98,6 +100,12 @@ pub enum Msg {
     Chosen(File, PathBuf, Option<Game>),
     /// Something went wrong out of sight.
     Say(String),
+    /// Something could not be written: what to say, and why.
+    NotSaved(&'static str, String),
+    /// The user's own list of games, or of apps, has changed.
+    OwnChanged { app: bool },
+    /// A theme of the user's own is in its folder.
+    LookSaved(String),
     /// A file the user can put right has something wrong with it.
     Mistake(library::Problem),
     /// The program was started again while this copy was running.
@@ -202,7 +210,7 @@ fn new_loader(proxy: &Proxy) -> images::Loader {
     images::Loader::new(move || drop(proxy.send_event(Msg::Picture)))
 }
 
-fn get_ready(screen: &str, glass: bool, proxy: &Proxy) -> Option<Early> {
+fn get_ready(screen: &str, needs: render::Needs, proxy: &Proxy) -> Option<Early> {
     let fonts = render::read_fonts();
     platform::load_system_libraries();
     let ids = platform::gpu_of_screen(screen);
@@ -212,7 +220,7 @@ fn get_ready(screen: &str, glass: bool, proxy: &Proxy) -> Option<Early> {
         Some((i, card))
     })?;
     times::step("the graphics card is ready");
-    let renderer = Renderer::new(card.1.clone(), card.2.clone(), FORMAT, new_loader(proxy), fonts, glass);
+    let renderer = Renderer::new(card.1.clone(), card.2.clone(), FORMAT, new_loader(proxy), fonts, needs);
     times::step("shaders and fonts are ready");
     Some(Early { instance, card, ids, renderer })
 }
@@ -271,6 +279,7 @@ struct App {
     placed: Option<f64>,
     media: mpsc::Sender<media::Ask>,
     startup: mpsc::Sender<platform::AtStart>,
+    saver: saver::Saver,
     clock_due: f64,
     pointer: Option<(f64, f64)>,
     /// The window the pointer was last in.
@@ -486,9 +495,8 @@ impl App {
     fn xbox(&mut self, ask: xbox::work::Ask) {
         use xbox::work::Ask;
         if ask == Ask::Save {
-            let r = library::save(&self.dir.join(xbox::xenia::KEPT), &self.state.xbox.kept);
-            self.check("That was not saved", r);
-            return;
+            let (file, kept) = (self.dir.join(xbox::xenia::KEPT), self.state.xbox.kept.clone());
+            return self.saver.replace("That was not saved", "xbox", move || library::save(&file, &kept));
         }
         if let Ask::Start(s) = &ask {
             let browser = self.state.xbox.seen.xenia.as_ref().map_or(String::new(), |x| x.exe.to_string_lossy().into_owned());
@@ -502,6 +510,7 @@ impl App {
     fn report(&mut self) {
         let (s, x) = (&self.state, &self.state.xbox);
         let screen = self.gfx.as_ref().map_or(String::new(), |g| format!("{} x {}, {:.0} Hz", g.main.config.width, g.main.config.height, refresh_rate(&g.main.window)));
+        self.saver.finish();
         let facts = [
             ("windows", platform::system()),
             ("graphics", self.gfx.as_ref().map_or(String::new(), |g| g.gpu.name.clone())),
@@ -585,8 +594,10 @@ impl App {
     /// Someone else is going to use the dashboard.
     fn become_person(&mut self, id: String) {
         self.state.note_name();
+        // Someone's own files are read again now.
+        self.saver.finish();
         let mut problems = vec![];
-        let settings = people::settings(&self.dir, &id, &mut problems).unwrap_or_default();
+        let settings = people::settings(&self.dir, &id, &mut problems).unwrap_or_else(|| keys::with(&self.dir, Settings::default()));
         let book = people::book(&self.dir, &id).unwrap_or_else(|e| {
             problems.push(e);
             Default::default()
@@ -604,8 +615,8 @@ impl App {
     }
 
     fn save_people(&mut self) {
-        let r = library::save(&self.dir.join("profiles.json"), &self.state.people);
-        self.check("That was not saved", r);
+        let (file, people) = (self.dir.join("profiles.json"), self.state.people.clone());
+        self.saver.replace("That was not saved", "profiles", move || library::save(&file, &people));
     }
 
     /// Remember where the window is, unless it fills a screen or cannot be seen.
@@ -789,11 +800,12 @@ impl App {
                     }
                 }
                 Effect::SaveLook(l) => {
-                    let r = looks::save(&self.dir.join("themes"), &l);
-                    if self.check("That was not saved", r) {
-                        self.find_own();
-                        self.state.say(t!("Saved as {}", l.name), now);
-                    }
+                    let (dir, proxy) = (self.dir.join("themes"), self.proxy.clone());
+                    self.saver.change("That was not saved", move || {
+                        looks::save(&dir, &l)?;
+                        let _ = proxy.send_event(Msg::LookSaved(l.name));
+                        Ok(())
+                    });
                 }
                 Effect::Switch(id) => {
                     self.become_person(id);
@@ -815,6 +827,7 @@ impl App {
                 }
                 Effect::RemovePerson(id) => {
                     let was = self.state.people.current == id;
+                    self.saver.finish();
                     let r = people::remove(&self.dir, &mut self.state.people, &id);
                     if self.check("Could not remove that", r) {
                         if was && !self.state.signed_out {
@@ -852,8 +865,8 @@ impl App {
                 // What nobody does is not written down as somebody's.
                 Effect::SaveBook if self.state.signed_out => {}
                 Effect::SaveBook => {
-                    let r = library::save(&self.home.join("library.json"), &self.state.book);
-                    self.check("That was not saved", r);
+                    let (file, book) = (self.home.join("library.json"), self.state.book.clone());
+                    self.saver.replace("That was not saved", file.to_string_lossy().into_owned(), move || library::save(&file, &book));
                 }
                 Effect::Fullscreen(on) => {
                     if let Some(w) = self.gfx.as_ref().map(|g| g.main.window.clone()) {
@@ -978,22 +991,28 @@ impl App {
                     });
                 }
                 Effect::AddOwn { app, game } => {
-                    let r = library::add_own(&self.own(app), &game);
-                    if self.check("That was not saved", r) && !app {
-                        self.scan();
-                    }
+                    let (file, proxy) = (self.own(app), self.proxy.clone());
+                    self.saver.change("That was not saved", move || {
+                        library::add_own(&file, &game)?;
+                        if !app {
+                            let _ = proxy.send_event(Msg::OwnChanged { app });
+                        }
+                        Ok(())
+                    });
                 }
                 Effect::RenameOwn { app, target, old, title } => {
-                    let r = library::rename_own(&self.own(app), &target, &title);
-                    if self.check("That was not saved", r) {
-                        art::rename(&self.dir.join("art"), &target, &old, &title);
+                    let (file, art, proxy) = (self.own(app), self.dir.join("art"), self.proxy.clone());
+                    self.saver.change("That was not saved", move || {
+                        library::rename_own(&file, &target, &title)?;
+                        art::rename(&art, &target, &old, &title);
                         // The new name may be one that artwork can be found by.
-                        if app { scan_apps(self.dir.clone(), self.proxy.clone()) } else { self.scan() }
-                    }
+                        let _ = proxy.send_event(Msg::OwnChanged { app });
+                        Ok(())
+                    });
                 }
                 Effect::RemoveOwn { app, target } => {
-                    let r = library::remove_own(&self.own(app), &target);
-                    self.check("That was not saved", r);
+                    let file = self.own(app);
+                    self.saver.change("That was not saved", move || library::remove_own(&file, &target));
                 }
                 Effect::Startup => {
                     let exe = std::env::current_exe().unwrap_or_default().to_string_lossy().into_owned();
@@ -1011,6 +1030,7 @@ impl App {
                 Effect::UpdateCheck => self.away(|_, proxy| drop(proxy.send_event(Msg::Update(update::check())))),
                 Effect::UpdateDownload(v) => self.away(move |dir, proxy| drop(proxy.send_event(Msg::Update(update::download(&dir.join("updates"), &v))))),
                 Effect::UpdateInstall(p) => {
+                    self.saver.finish();
                     let r = update::install(&p);
                     if !self.check("Could not install the update", r) {
                         self.state.update_failed();
@@ -1021,7 +1041,9 @@ impl App {
                     let name = self.state.gamertag();
                     let Some(who) = self.state.people.list.iter().find(|p| p.id == self.state.people.current).cloned() else { continue };
                     let content = pack::content(&self.dir, &self.state.xbox.kept);
+                    let saver = self.saver.clone();
                     self.away(move |dir, proxy| {
+                        saver.finish();
                         let _ = proxy.send_event(Msg::Exported(pack::export(&dir, &who, &name, &content)));
                     });
                 }
@@ -1076,7 +1098,9 @@ impl App {
                 Effect::Leave => self.hide(),
                 Effect::Power(p) => {
                     let window = self.gfx.as_ref().map_or(0, |g| platform::handle(&g.main.window));
+                    let saver = self.saver.clone();
                     self.away(move |_, proxy| {
+                        saver.finish();
                         if let Err(e) = platform::power(p, window) {
                             let _ = proxy.send_event(Msg::Say(e));
                         }
@@ -1105,9 +1129,12 @@ impl App {
 
     fn check_save(&mut self) {
         self.placed = None;
-        let (s, me) = (&self.state.settings, &self.state.people.current);
-        let r = if self.state.signed_out { people::save_shared(&self.dir, s) } else { people::save_settings(&self.dir, me, s) };
-        self.check("Settings were not saved", r);
+        let (dir, s) = (self.dir.clone(), self.state.settings.clone());
+        let who = (!self.state.signed_out).then(|| self.state.people.current.clone());
+        self.saver.replace("Settings were not saved", format!("settings of {who:?}"), move || match who {
+            Some(id) => people::save_settings(&dir, &id, &s),
+            None => people::save_shared(&dir, &s),
+        });
     }
 
     fn chosen(&mut self, what: File, path: PathBuf, game: Option<Game>) {
@@ -1443,8 +1470,12 @@ impl App {
         // On Windows, a window made in full screen presses the Alt key to get to the front.
         let attrs = if cfg!(windows) { attrs } else { attrs.with_fullscreen(full.clone()) };
         let window = Arc::new(el.create_window(attrs)?);
-        let proxy = self.proxy.clone();
-        platform::when_told_to_end(platform::handle(&window), move || drop(proxy.send_event(Msg::End)));
+        let (proxy, saver) = (self.proxy.clone(), self.saver.clone());
+        platform::when_told_to_end(platform::handle(&window), move || {
+            let _ = proxy.send_event(Msg::End);
+            // Windows may not wait for more than this.
+            saver.finish();
+        });
         if cfg!(windows) && full.is_some() {
             window.set_fullscreen(full);
         }
@@ -1472,7 +1503,7 @@ impl App {
         times::step("the screen is ready to draw to");
         let renderer = match ready.filter(|r| r.format() == main.config.format) {
             Some(r) => r,
-            None => Renderer::new(gpu.device.clone(), queue, main.config.format, new_loader(&self.proxy), render::read_fonts(), s.tile_style == state::TileStyle::Glass),
+            None => Renderer::new(gpu.device.clone(), queue, main.config.format, new_loader(&self.proxy), render::read_fonts(), render::Needs::of(s)),
         };
         // Windows would fade it in, which only makes it later.
         platform::animate(&main.window, false);
@@ -1664,6 +1695,18 @@ impl ApplicationHandler<Msg> for App {
             Msg::Imported { pack, new, result } => {
                 self.imported(*pack, new, result.map(drop));
                 self.after(el);
+            }
+            Msg::NotSaved(what, why) => {
+                self.check(what, Err(why));
+                self.redraw();
+            }
+            Msg::OwnChanged { app: true } => scan_apps(self.dir.clone(), self.proxy.clone()),
+            Msg::OwnChanged { app: false } => self.scan(),
+            Msg::LookSaved(name) => {
+                self.find_own();
+                let now = self.now();
+                self.state.say(t!("Saved as {}", name), now);
+                self.redraw();
             }
             Msg::Mistake(p) => {
                 self.state.warn(p);
@@ -1862,6 +1905,7 @@ impl ApplicationHandler<Msg> for App {
         if self.placed.is_some() {
             self.check_save();
         }
+        self.saver.finish();
     }
 }
 
@@ -1907,9 +1951,12 @@ fn main() {
     // Nothing has been saved yet, so this is the very first start.
     let first = !dir.join("profiles.json").exists() && !dir.join("settings.json").exists();
     let people = people::load(&dir, &mut problems);
+    if let Err(e) = keys::move_old(&dir) {
+        note!(Error, "keys", "the keys are still in the settings"; why = e);
+    }
     let settings: Settings = people::settings(&dir, &people.current, &mut problems).unwrap_or_else(|| {
         let (clock_24, high_contrast, still) = platform::preferences();
-        Settings { clock_24, high_contrast, motion: if still { looks::Motion::Off } else { looks::Motion::Full }, ..Default::default() }
+        keys::with(&dir, Settings { clock_24, high_contrast, motion: if still { looks::Motion::Off } else { looks::Motion::Full }, ..Default::default() })
     });
     for key in [&settings.steam_key, &settings.steamgriddb_key] {
         log::hide_key(key);
@@ -1927,8 +1974,8 @@ fn main() {
     let el = EventLoop::<Msg>::with_user_event().build().expect("event loop");
     let proxy = el.create_proxy();
     // This takes longest by far, so it comes first and the rest goes on beside it.
-    let (screen, glass, own) = (settings.screen.clone(), settings.tile_style == state::TileStyle::Glass, proxy.clone());
-    let early = std::thread::spawn(move || get_ready(&screen, glass, &own));
+    let (screen, needs, own) = (settings.screen.clone(), render::Needs::of(&settings), proxy.clone());
+    let early = std::thread::spawn(move || get_ready(&screen, needs, &own));
     let shared = input::Shared::default();
     let live = shared.live.clone();
     live.store(!background, Ordering::Relaxed);
@@ -1951,6 +1998,8 @@ fn main() {
             }
         }
     });
+    let told = proxy.clone();
+    let saver = saver::Saver::start(move |what, why| drop(told.send_event(Msg::NotSaved(what, why))));
     let mut state = State::new(layout, settings, 0.0);
     match people::book(&dir, &people.current) {
         Ok(book) => state.book = book,
@@ -2009,6 +2058,7 @@ fn main() {
         placed: None,
         media,
         startup,
+        saver,
         clock_due: 0.0,
         pointer: None,
         pointer_in: None,

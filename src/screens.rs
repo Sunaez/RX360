@@ -265,6 +265,8 @@ fn details(l: &mut Layer, s: &State, d: &Details, g: &Group, now: f64) {
     }
     l.fill(still, s.window, [0.0, 0.0, 0.0, 0.42]);
     l.grad(still, s.window, [0.0, 0.0, 0.0, 0.55], [0.0, 0.0, 0.0, 0.0], [1.0, 0.0]);
+    l.grad(still, [-2000.0, 590.0, 5280.0, 80.0], [0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.3], [0.0, 1.0]);
+    l.fill(still, [-2000.0, 670.0, 5280.0, 2050.0], [0.0, 0.0, 0.0, 0.3]);
     l.backdrop = l.quads.len();
 
     let g = &rise(g, d.opened, now);
@@ -902,7 +904,7 @@ pub fn starting(l: &mut Layer, s: &State, pics: Pictures, now: f64) {
             l.fill(still, s.window, [0.0, 0.0, 0.0, 0.5]);
         }
         let [x, y, w, h] = s.window;
-        l.grad(still, [x, y + h * 0.45, w, h * 0.55], [0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, if st.app { 0.35 } else { 0.8 }], [0.0, 1.0]);
+        l.grad(still, [x, y + h * 0.45, w, h * 0.55], [0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, if st.app { 0.55 } else { 0.8 }], [0.0, 1.0]);
     }
     let g = &still.zoomed(0.95 + 0.05 * e + 0.03 * gone, 640.0, 330.0);
     match (item, found) {

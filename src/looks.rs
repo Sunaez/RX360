@@ -330,9 +330,42 @@ pub fn under_white(mut c: Rgb, ratio: f32) -> Rgb {
     c
 }
 
+/// How far a colour is on its way to another, from 0 to 1.
+pub fn between(a: Rgb, b: Rgb, t: f32) -> Rgb {
+    std::array::from_fn(|i| (a[i] as f32 + (b[i] as f32 - a[i] as f32) * t).round() as u8)
+}
+
+/// How well one colour can be told from another: 1 is not at all. Small writing should have 4.5.
+pub fn contrast(a: Rgb, b: Rgb) -> f32 {
+    let (a, b) = (brightness(a) + 0.05, brightness(b) + 0.05);
+    a.max(b) / a.min(b)
+}
+
+/// How dark a background has to be made, from 0 to 1, for white writing of this opacity to be easy to read on it.
+pub fn shade_under(back: Rgb, alpha: f32) -> f32 {
+    let reads = |k: f32| {
+        let dark = between(back, [0; 3], k);
+        contrast(between(dark, [255; 3], alpha), dark) >= 4.8
+    };
+    (0..80).map(|k| k as f32 / 100.0).find(|k| reads(*k)).unwrap_or(0.8)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn white_writing_can_be_read_on_every_background() {
+        let all = THEMES.iter().flat_map(|t| t.1).chain([[0; 3], [255; 3], [255, 255, 0], [0, 255, 0]]);
+        for back in all {
+            for alpha in [1.0, 0.7] {
+                let dark = between(back, [0; 3], shade_under(back, alpha));
+                assert!(contrast(between(dark, [255; 3], alpha), dark) >= 4.5, "{back:?} at {alpha}");
+            }
+        }
+        assert_eq!(shade_under([22, 26, 34], 1.0), 0.0, "what is dark already stays as it is");
+        assert!((contrast([0; 3], [255; 3]) - 21.0).abs() < 0.01);
+    }
 
     #[test]
     fn themes_are_all_different_and_can_be_read() {

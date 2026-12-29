@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     fs,
+    io::Write,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -328,11 +329,19 @@ fn edit(file: &Path, f: impl FnOnce(&mut Vec<Value>)) -> Result<(), String> {
     save(file, &list)
 }
 
-/// Written beside the old file and swapped in, so a crash cannot leave half a file.
+/// Written beside the old file and swapped in, so a crash cannot leave half a file. It is on the disk
+/// itself before that, or else a power cut could leave an empty one.
 pub fn save(file: &Path, what: &impl Serialize) -> Result<(), String> {
     let tmp = file.with_extension("json.tmp");
     let json = serde_json::to_string_pretty(what).map_err(|e| e.to_string())?;
-    fs::write(&tmp, json).and_then(|_| fs::rename(&tmp, file)).map_err(|e| e.to_string())
+    let write = || {
+        let mut f = fs::File::create(&tmp)?;
+        f.write_all(json.as_bytes())?;
+        f.sync_all()?;
+        drop(f);
+        fs::rename(&tmp, file)
+    };
+    write().map_err(|e| e.to_string())
 }
 
 pub fn add_own(file: &Path, g: &Game) -> Result<(), String> {

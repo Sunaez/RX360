@@ -105,7 +105,17 @@ fn load(k: &Key) -> Option<RgbaImage> {
     }
     // Trust the contents over the extension: Steam names some PNG files .jpg.
     let img = image::ImageReader::open(&k.path).ok()?.with_guessed_format().ok()?.decode().ok()?;
-    Some(img.resize_to_fill(k.w, k.h, imageops::FilterType::Triangle).into_rgba8())
+    Some(fill(img, k.w, k.h))
+}
+
+/// The middle of a picture, in the shape of the place it goes. It is made smaller if it is larger than
+/// that, but never larger: the graphics card does that while drawing, and a small picture stays small.
+fn fill(img: image::DynamicImage, w: u32, h: u32) -> RgbaImage {
+    let (iw, ih, tw, th) = (img.width() as u64, img.height() as u64, w as u64, h as u64);
+    // What will not be seen goes first, so that no time is spent on it.
+    let (cw, ch) = if iw * th > ih * tw { ((ih * tw).div_ceil(th), ih) } else { (iw, (iw * th).div_ceil(tw)) };
+    let seen = img.crop_imm(((iw - cw) / 2) as u32, ((ih - ch) / 2) as u32, cw as u32, ch as u32);
+    if cw <= tw { seen.into_rgba8() } else { seen.resize_exact(w, h, imageops::FilterType::Triangle).into_rgba8() }
 }
 
 pub struct Loader {
@@ -165,6 +175,21 @@ mod tests {
         let [r, g, b, a] = load(&k("grey:")).unwrap()[(3, 3)].0;
         assert!(r == g && g == b && a == 255 && r > 20, "{r} {g} {b}");
         std::fs::remove_file(f).unwrap();
+    }
+
+    #[test]
+    fn a_picture_fills_its_place_and_is_never_made_larger() {
+        // Red on the left, green in the middle, blue on the right.
+        let wide = |w: u32, h: u32| image::DynamicImage::ImageRgba8(RgbaImage::from_fn(w, h, |x, _| image::Rgba(if x < w / 4 { [255, 0, 0, 255] } else if x < w * 3 / 4 { [0, 255, 0, 255] } else { [0, 0, 255, 255] })));
+        let green = |i: &RgbaImage| i.pixels().all(|p| p.0 == [0, 255, 0, 255]);
+        let small = fill(wide(80, 20), 40, 20);
+        assert_eq!((small.dimensions(), green(&small)), ((40, 20), true), "only the middle");
+        let shrunk = fill(wide(800, 200), 40, 20);
+        assert_eq!((shrunk.dimensions(), green(&shrunk)), ((40, 20), true));
+        let huge = fill(wide(80, 20), 4000, 2000);
+        assert_eq!((huge.dimensions(), green(&huge)), ((40, 20), true), "the graphics card enlarges it");
+        assert_eq!(fill(wide(20, 90), 10, 10).dimensions(), (10, 10), "a tall one");
+        assert_eq!(fill(wide(1, 900), 300, 1).dimensions(), (1, 1), "something is always left");
     }
 
     #[test]

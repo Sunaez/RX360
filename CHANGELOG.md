@@ -16,7 +16,6 @@ there instead.
   bubbles, soft lights, light ribbons, hills and clouds, flowers and leaves.
 - Personalise, and anything else on the dashboard, can be opened from the Guide while something is starting. It was
   behind the launch screen before, which did not react to any button but B and could stay for minutes.
-- The dashboard no longer shows an old picture after the Guide was over another program.
 - An Xbox 360 game started from the Guide over another program brings the dashboard along if it has something to ask.
 - Closing a game asks in a small window like the power menu, with the name of the game on the button.
 - "Stopped early" no longer appears for an Xbox 360 game that you closed yourself.

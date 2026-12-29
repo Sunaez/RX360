@@ -288,6 +288,7 @@ impl State {
         (self.settings, self.book) = (shared(&self.settings, fresh(&self.settings)), Book::default());
         self.kept.clear();
         self.shows.clear();
+        self.finds.clear();
         self.start_afresh();
         self.history_changed();
         if let Some(i) = self.layout.tabs.iter().position(|t| t.key == "home") {
@@ -381,6 +382,7 @@ impl State {
         (self.settings, self.book, self.people.current) = (settings, book, id);
         self.kept.clear();
         self.shows.clear();
+        self.finds.clear();
         self.start_afresh();
         self.history_changed();
         self.note_name();

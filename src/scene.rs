@@ -967,7 +967,7 @@ fn keyboard(l: &mut Layer, s: &State, o: &Osk, now: f64) {
     for (n, c, t) in [("A", A, "Type"), ("X", X, "Delete"), ("Y", Y, "Space"), ("B", B, "Close")] {
         x = button(l, g, x, n, c, t);
     }
-    l.text(g, if s.entry.is_some() { "Start saves" } else { "Start searches" }, 15.0, 400, WHITE, x, 674.0, Align::Left, 200.0, 1);
+    l.text(g, if s.entry.as_ref().is_some_and(|e| !matches!(e.what, crate::lists::EntryFor::Find(_))) { "Start saves" } else { "Start searches" }, 15.0, 400, WHITE, x, 674.0, Align::Left, 200.0, 1);
 }
 
 /// Every section is always in view: the open one is wide, the others are strips on their own side of it.

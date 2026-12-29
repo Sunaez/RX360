@@ -1,0 +1,36 @@
+# Looks up every library RX360 is made of in the list of known security problems, https://rustsec.org. Such a
+# problem is usually found long after a release, so it also does this once a week. A library that is only no
+# longer looked after is a warning. This does not hold up a release, which may well be what puts it right.
+name: Security
+on:
+  push:
+    branches: [main]
+    paths: [Cargo.lock, .github/workflows/audit.yml]
+  pull_request:
+    paths: [Cargo.lock, .github/workflows/audit.yml]
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      VERSION: 0.23.0
+      SHA256: 4f01c74ed84b2dffd0b1d37012a62cdf2a92c96e25bdf8eec7fcc0d4d3eb7811
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Get cargo-audit
+        run: |
+          name=cargo-audit-x86_64-unknown-linux-musl-v$VERSION
+          curl -fsSL --retry 3 -o audit.tgz "https://github.com/rustsec/rustsec/releases/download/cargo-audit%2Fv$VERSION/$name.tgz"
+          echo "$SHA256  audit.tgz" | sha256sum -c
+          tar xzf audit.tgz --strip-components=1 -C "$RUNNER_TEMP" "$name/cargo-audit"
+      - name: Look for known security problems
+        run: '"$RUNNER_TEMP/cargo-audit" audit'

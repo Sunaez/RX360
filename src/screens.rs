@@ -17,8 +17,17 @@ use crate::{
     t,
 };
 
-/// Left edge and width of the buttons above the covers, and how far in what is chosen starts.
-const DROPS: [(f64, f64, f64); 4] = [(STRIP_X, 268.0, 82.0), (STRIP_X + 278.0, 304.0, 94.0), (STRIP_X + 592.0, 168.0, 60.0), (STRIP_X + 770.0, 200.0, 36.0)];
+/// Where a button above the covers is, and how far in what is chosen starts.
+fn drop_rect(d: Drop) -> ([f64; 4], f64) {
+    let (x, w, into) = match d {
+        Drop::Sort => (0.0, 268.0, 82.0),
+        Drop::Show => (278.0, 304.0, 94.0),
+        Drop::View => (592.0, 168.0, 60.0),
+        Drop::Add => (770.0, 200.0, 36.0),
+        Drop::Find => return ([905.0, 60.0, 300.0, DROP_H], 38.0),
+    };
+    ([STRIP_X + x, DROP_Y, w, DROP_H], into)
+}
 /// An open menu is at least this wide.
 const MENU_W: f64 = 180.0;
 const DROP_Y: f64 = 112.0;
@@ -79,14 +88,21 @@ pub fn shelf(l: &mut Layer, top: &mut Layer, s: &State, v: &Shelf, g: &Group, no
     };
     l.text(g, title, 44.0, 300, WHITE, STRIP_X, 44.0, Align::Left, 500.0, 1);
     for (i, d) in v.drops().iter().enumerate() {
-        let (x, w, into) = DROPS[i];
+        let ([x, y, w, h], into) = drop_rect(*d);
         let on = v.bar == Some(i);
-        panel(l, s, g, [x, DROP_Y, w, DROP_H], on, 0.36);
+        panel(l, s, g, [x, y, w, h], on, 0.36);
         if on && straight(s) {
-            l.fill(g, [x, DROP_Y + DROP_H - 2.0, w, 2.0], WHITE);
+            l.fill(g, [x, y + h - 2.0, w, 2.0], WHITE);
         }
         let (name, value) = s.drop_label(v.which, *d);
-        if *d == Drop::Add {
+        if *d == Drop::Find {
+            l.image(g, [x + 11.0, y + 8.0, 18.0, 18.0], "icon:search".into());
+            if value.is_empty() {
+                l.text(g, name, 17.0, 400, grey(1.0, 0.72), x + into, y + 5.0, Align::Left, w - into - 12.0, 1);
+            } else {
+                l.raw(g, &value, 17.0, 600, WHITE, x + into, y + 5.0, Align::Left, w - into - 12.0, 1);
+            }
+        } else if *d == Drop::Add {
             l.image(g, [x + 10.0, DROP_Y + 8.0, 18.0, 18.0], "icon:plus".into());
             l.raw(g, &value, 17.0, 600, WHITE, x + 36.0, DROP_Y + 5.0, Align::Left, w - 44.0, 1);
         } else {
@@ -99,10 +115,13 @@ pub fn shelf(l: &mut Layer, top: &mut Layer, s: &State, v: &Shelf, g: &Group, no
     }
     if v.view.is_empty() {
         let looking = if v.which == Which::Apps { s.scanning_apps } else { s.scanning };
-        let msg = if looking && v.which != Which::Pins { "Looking on this PC" } else if all { empty } else { "Nothing matches. Choose something else under Show me." };
+        let msg = if looking && v.which != Which::Pins { "Looking on this PC" } else if all { empty } else if s.finds.contains_key(&v.which) { "Nothing has that in its name." } else { "Nothing matches. Choose something else under Show me." };
         l.text(g, msg, 22.0, 300, WHITE, STRIP_X, 300.0, Align::Left, 1100.0, 1);
     } else {
         l.raw(g, &t!("{} of {}", v.sel + 1, v.view.len()), 19.0, 300, WHITE, 1280.0 - STRIP_X - 300.0, DROP_Y + 4.0, Align::Right, 300.0, 1);
+    }
+    if !v.grid && let Some(r) = v.view.get(v.sel) {
+        about(l, s, s.item(*r), r.app, g);
     }
     // Only covers on screen are drawn, however large the library is.
     let (clip, from, to) = if v.grid {
@@ -126,18 +145,65 @@ pub fn shelf(l: &mut Layer, top: &mut Layer, s: &State, v: &Shelf, g: &Group, no
             l.soon.push(ImageRef { path: file(p), w: w as u32, h: h as u32 });
         }
     }
-    if v.menu.is_some() {
+    // The keyboard has buttons of its own in the same place.
+    if s.entry.is_some() {
+        return;
+    }
+    let back = if s.finds.contains_key(&v.which) { "Clear Search" } else { "Back" };
+    let x = if v.menu.is_some() {
         let x = button(l, g, 112.0, "A", A, "Choose");
         button(l, g, x, "B", B, "Close");
+        return;
     } else if v.bar.is_some() {
         let x = button(l, g, 112.0, "A", A, "Open");
-        button(l, g, x, "B", B, "Back");
+        button(l, g, x, "B", B, back)
     } else {
         let app = v.view.get(v.sel).is_some_and(|r| r.app);
         let x = button(l, g, 112.0, "A", A, if app { "Open" } else { "Play" });
         let x = button(l, g, x, "X", X, "Details");
         let x = button(l, g, x, "Y", Y, "Artwork");
-        button(l, g, x, "B", B, "Back");
+        button(l, g, x, "B", B, back)
+    };
+    l.text(g, "Start searches", 15.0, 400, WHITE, x, 674.0, Align::Left, 300.0, 1);
+}
+
+/// What there is to say about the selected cover, in the space under a row of them.
+fn about(l: &mut Layer, s: &State, item: &Game, app: bool, g: &Group) {
+    let [x, y, w, h] = [STRIP_X, 508.0, 1130.0, 146.0];
+    // Dark enough for white letters on any background. Glass lets more of it through.
+    panel(l, s, g, [x, y, w, h], false, if s.settings.high_contrast || !crate::scene::glassy(s) { 0.62 } else { 0.92 });
+    let of = crate::achievements::Of::target(&item.target).and_then(|of| *s.achievements.games.get(&of)?);
+    let (x, w) = (x + 18.0, w - 36.0);
+    let left = if of.is_some() { w - 330.0 } else { w };
+    l.raw(g, &item.title, 26.0, 300, WHITE, x, y + 8.0, Align::Left, left, 1);
+    l.raw(g, &facts_of(item), 17.0, 600, grey(1.0, 0.85), x, y + 46.0, Align::Left, left, 1);
+    l.raw(g, &last_time(s, item, app), 17.0, 400, grey(1.0, 0.8), x, y + 70.0, Align::Left, left, 1);
+    if let Some(p) = of {
+        progress(l, s, g, [x + w - 300.0, y + 14.0, 300.0], p, false);
+    }
+    let words = item.info.as_ref().map_or("", |i| i.about.as_str());
+    l.raw(g, words, 16.0, 400, grey(1.0, 0.92), x, y + 98.0, Align::Left, w, if s.settings.text_size > 100 { 1 } else { 2 });
+}
+
+/// Where it is from, what kind of game it is, who made it and when.
+fn facts_of(item: &Game) -> String {
+    let mut facts: Vec<String> = vec![if source_name(item).is_empty() { String::new() } else { tr(source_name(item)).into_owned() }];
+    if let Some(i) = item.info.as_deref() {
+        facts.extend([i.genres.iter().take(3).map(|g| tr(g)).collect::<Vec<_>>().join(", "), i.by.clone()]);
+        facts.extend(i.year.map(|y| y.to_string()));
+    }
+    facts.retain(|f| !f.is_empty());
+    facts.join("   |   ")
+}
+
+/// When it was last played or opened.
+fn last_time(s: &State, item: &Game, app: bool) -> String {
+    match (item.last_played, app) {
+        _ if s.open_as(&item.target).is_some() => t!("Open now"),
+        (0, true) => t!("Not opened from here yet"),
+        (0, false) => t!("Not played yet"),
+        (t, true) => t!("Last opened {}", ago(t, crate::library::unix_now())),
+        (t, false) => t!("Last played {}", ago(t, crate::library::unix_now())),
     }
 }
 
@@ -206,7 +272,8 @@ fn menu(l: &mut Layer, s: &State, v: &Shelf, g: &Group, now: f64) {
     let e = Ease::CubicOut.at((now - m.opened) / 0.14);
     let g = &Group { a: g.a * e, ..g.moved(0.0, -10.0 * (1.0 - e)) };
     let rows = s.menu_rows(v.which, m.of);
-    let (x, w) = (DROPS[m.at].0, DROPS[m.at].1.max(MENU_W));
+    let ([x, _, w, _], _) = drop_rect(m.of);
+    let w = w.max(MENU_W);
     let (y, h) = (DROP_Y + DROP_H + 2.0, rows.len().min(MENU_ROWS) as f64 * MENU_ROW);
     l.shadow(g, [x + 5.0, y + 5.0, w, h], 16.0, 0.5);
     l.fill(g, [x, y, w, h], hex(0xE9EEEE));
@@ -280,23 +347,9 @@ fn details(l: &mut Layer, s: &State, d: &Details, g: &Group, now: f64) {
     }
 
     l.raw(g, &item.title, 40.0, 300, WHITE, DETAIL_X, 108.0, Align::Left, 815.0, 1);
-    let info = item.info.as_deref();
-    let mut facts: Vec<String> = vec![if source_name(item).is_empty() { String::new() } else { tr(source_name(item)).into_owned() }];
-    if let Some(i) = info {
-        facts.extend([i.genres.iter().take(3).map(|g| tr(g)).collect::<Vec<_>>().join(", "), i.by.clone()]);
-        facts.extend(i.year.map(|y| y.to_string()));
-    }
-    facts.retain(|f| !f.is_empty());
-    l.raw(g, &facts.join("   |   "), 17.0, 600, grey(1.0, 0.85), DETAIL_X, 166.0, Align::Left, 815.0, 1);
-    let last = match (item.last_played, r.app) {
-        _ if open => t!("Open now"),
-        (0, true) => t!("Not opened from here yet"),
-        (0, false) => t!("Not played yet"),
-        (t, true) => t!("Last opened {}", ago(t, crate::library::unix_now())),
-        (t, false) => t!("Last played {}", ago(t, crate::library::unix_now())),
-    };
-    l.raw(g, &last, 17.0, 400, grey(1.0, 0.7), DETAIL_X, 190.0, Align::Left, 815.0, 1);
-    let about = info.map(|i| i.about.as_str()).unwrap_or_default();
+    l.raw(g, &facts_of(item), 17.0, 600, grey(1.0, 0.85), DETAIL_X, 166.0, Align::Left, 815.0, 1);
+    l.raw(g, &last_time(s, item, r.app), 17.0, 400, grey(1.0, 0.7), DETAIL_X, 190.0, Align::Left, 815.0, 1);
+    let about = item.info.as_ref().map(|i| i.about.as_str()).unwrap_or_default();
     l.raw(g, about, 17.0, 400, grey(1.0, 0.92), DETAIL_X, 222.0, Align::Left, 780.0, 3);
 
     for (i, (label, icon, _)) in s.details_rows(d).iter().enumerate() {
@@ -987,6 +1040,7 @@ pub fn entry(l: &mut Layer, s: &State, now: f64) {
         EntryFor::Background => "background colour, such as #1080FF",
         EntryFor::Theme => "name of the theme",
         EntryFor::Person => "name of the new profile",
+        EntryFor::Find(_) => "search",
         EntryFor::XboxName => "gamertag in xbox 360 games",
     };
     l.text(g, title, 40.0, 300, WHITE, 315.0, 236.0, Align::Left, 650.0, 1);
@@ -1010,12 +1064,13 @@ pub fn hit(s: &State, screen: &Screen, x: f64, y: f64, now: f64) -> Option<Hit> 
     match screen {
         Screen::Shelf(v) => {
             if let Some(m) = &v.menu {
-                let (l, w) = (DROPS[m.at].0, DROPS[m.at].1.max(MENU_W));
+                let ([l, _, w, _], _) = drop_rect(m.of);
+                let w = w.max(MENU_W);
                 let i = (y - DROP_Y - DROP_H - 2.0) / MENU_ROW;
                 let n = s.menu_rows(v.which, m.of).len();
                 return (x >= l && x < l + w && i >= 0.0 && i < MENU_ROWS as f64).then_some(i as usize + m.top).filter(|&i| i < n).map(Hit::MenuRow);
             }
-            if let Some(i) = (0..v.drops().len()).find(|&i| inside([DROPS[i].0, DROP_Y, DROPS[i].1, DROP_H])) {
+            if let Some(i) = v.drops().iter().position(|&d| inside(drop_rect(d).0)) {
                 return Some(Hit::Drop(i));
             }
             if v.grid && !(v.place(0)[1]..v.place(0)[1] + GRID_H).contains(&y) {

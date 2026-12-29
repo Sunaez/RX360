@@ -1,6 +1,7 @@
 # Times how long RX360 takes until the dashboard can be seen, next to the last release, as part of
-# .github/workflows/build.yml. It uses the settings of the user it runs as, so do not run it elsewhere.
-param([Parameter(Mandatory)] [string] $New, [Parameter(Mandatory)] [string] $Old, [int] $Times = 5)
+# .github/workflows/build.yml, and fails if that has become much slower. It uses the settings of the user it
+# runs as, so do not run it elsewhere.
+param([Parameter(Mandatory)] [string] $New, [Parameter(Mandatory)] [string] $Old, [int] $Times = 5, [double] $Limit = 1.25)
 $ErrorActionPreference = 'Stop'
 if (-not $env:CI) { throw 'This is for the build machine only' }
 $programs = [ordered] @{ old = (Resolve-Path $Old).Path; new = (Resolve-Path $New).Path }
@@ -74,16 +75,28 @@ function Measure-Start([string] $what) {
     $own = Get-Content "$data\start-up.txt" -ErrorAction Ignore | Where-Object { $_ -match ' s  ' }
     $said.Add("$what, step by step: $(($own | ForEach-Object { $_.Trim() -replace '\s+', ' ' }) -join '; ')")
     Write-Host ($said -join "`n")
+    @{ old = (Middle $took.old); new = (Middle $took.new) }
+}
+$slow = [System.Collections.Generic.List[string]]::new()
+function Test-Start([string] $what) {
+    # Other work on the build machine can slow a round down, so it has to be slow twice. A few hundredths
+    # of a second are nothing anyone would see, however large a part of the whole they are.
+    foreach ($try in 1..2) {
+        $ms = Measure-Start $what
+        if ($ms.new -le $ms.old * $Limit -or $ms.new - $ms.old -lt 40) { return }
+    }
+    $slow.Add("${what}: $($ms.new) ms, and $($ms.old) ms in the last release")
 }
 
 $busy = @()
 try {
-    Measure-Start 'idle'
+    Test-Start 'idle'
     # As it is just after signing in, when everything starts at once
     $busy = 1..([Environment]::ProcessorCount) | ForEach-Object { Start-Process pwsh -ArgumentList '-NoProfile', '-Command', 'while ($true) {}' -PassThru -WindowStyle Hidden }
     Start-Sleep 3
-    Measure-Start 'busy'
+    Test-Start 'busy'
 } catch {
+    $slow.Add("it could not be timed: $_")
     $said.Add("STOPPED: $_ at line $($_.InvocationInfo.ScriptLineNumber)")
 } finally {
     [Screen]::Stop()
@@ -91,4 +104,8 @@ try {
     $log = Get-Content "$data\error.log" -Raw -ErrorAction Ignore
     if ($log) { $said.Add("error.log: $log") }
     Write-Host "::notice title=Starting::$($said -join '%0A')"
+}
+if ($slow.Count) {
+    Write-Host "::error title=Starting is slower::$($slow -join '%0A')"
+    throw "Starting takes more than $([math]::Round(($Limit - 1) * 100))% longer than in the last release, or could not be timed"
 }

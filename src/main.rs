@@ -38,6 +38,8 @@ mod settings;
 mod shelf;
 mod shot;
 mod state;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod stores;
 mod times;
 mod tube;
 mod update;
@@ -1319,6 +1321,7 @@ impl App {
                 }
                 return self.after(el);
             }
+            Key::Character(c) if self.ctrl && c.eq_ignore_ascii_case("f") && !typing => Action::Options,
             Key::Character(_) if self.ctrl => return,
             Key::Character(_) if typing => {
                 ev.text.iter().flat_map(|t| t.chars()).for_each(|c| self.state.type_char(c));

@@ -60,8 +60,6 @@ pub struct Shelf {
 
 pub struct Menu {
     pub of: Drop,
-    /// The number of its button.
-    pub at: usize,
     pub sel: usize,
     /// First row shown, when there are more than fit.
     pub top: usize,
@@ -74,6 +72,8 @@ pub enum Drop {
     Show,
     View,
     Add,
+    /// Look for something by its name.
+    Find,
 }
 
 pub struct Details {
@@ -169,7 +169,7 @@ impl Shelf {
     }
 
     pub fn drops(&self) -> &'static [Drop] {
-        if self.which == Which::Pins { &[Drop::Sort, Drop::Show, Drop::View] } else { &[Drop::Sort, Drop::Show, Drop::View, Drop::Add] }
+        if self.which == Which::Pins { &[Drop::Sort, Drop::Show, Drop::View, Drop::Find] } else { &[Drop::Sort, Drop::Show, Drop::View, Drop::Add, Drop::Find] }
     }
 }
 
@@ -214,7 +214,7 @@ impl State {
         let grid = self.layout_of(which) == View::Grid;
         let mut s = Shelf { which, grid, view, sel, scroll: Tween::fixed(0.0), scales: HashMap::new(), bar: None, menu: None, opened: now };
         if s.view.is_empty() {
-            s.bar = Some(0);
+            s.bar = self.way_out(&s);
         } else {
             s.scales.insert(sel, Tween::fixed(1.07));
             s.scroll = Tween::fixed(s.scroll_for(sel));
@@ -224,7 +224,46 @@ impl State {
 
     pub(crate) fn open_shelf(&mut self, which: Which, now: f64) {
         self.leave_screens(now);
+        self.finds.remove(&which);
+        if which == Which::Games {
+            self.look_for_shelf_achievements(now);
+        }
         self.push_screen(Screen::Shelf(self.a_shelf(which, now)), now);
+    }
+
+    /// The button that helps when there is nothing on a shelf: the one that changes what is looked for or
+    /// shown, or else the one that adds something.
+    fn way_out(&self, s: &Shelf) -> Option<usize> {
+        let of = if self.finds.contains_key(&s.which) {
+            Drop::Find
+        } else if self.show_of(s.which) != Show::All || s.which == Which::Pins {
+            Drop::Show
+        } else {
+            Drop::Add
+        };
+        s.drops().iter().position(|d| *d == of)
+    }
+
+    /// Only show what has all of these words in its name. Without any, everything is back.
+    pub(crate) fn find_on_shelf(&mut self, which: Which, text: &str, now: f64) {
+        let words = crate::art::plain(text);
+        if words.is_empty() {
+            // The one that was found stays selected.
+            if let Some(r) = self.shelf().and_then(|s| s.view.get(s.sel).copied()) {
+                self.kept.insert(which, self.item(r).target.clone());
+            }
+            self.finds.remove(&which);
+        } else {
+            self.finds.insert(which, text.trim().into());
+            self.kept.remove(&which);
+            self.shelf_mut().into_iter().for_each(|s| s.sel = 0);
+        }
+        self.refresh_shelves();
+        // On to what was found.
+        if self.shelf().is_some_and(|s| !s.view.is_empty() && s.bar.is_some()) {
+            let sel = self.shelf().map_or(0, |s| s.sel);
+            self.select_cover(sel, true, now);
+        }
     }
 
     pub fn sort_of(&self, w: Which) -> Sort {
@@ -276,6 +315,13 @@ impl State {
         let show = self.show_of(w);
         let mut v = self.all_of(w);
         v.retain(|&r| self.matches(r, &show));
+        if let Some(find) = self.finds.get(&w) {
+            let words = crate::art::plain(find);
+            v.retain(|&r| {
+                let title = crate::art::plain(&self.item(r).title);
+                words.split(' ').all(|w| title.contains(w))
+            });
+        }
         match (self.sort_of(w), w) {
             (Sort::Recent, _) => v.sort_by_key(|&r| Reverse(self.item(r).last_played)),
             (Sort::Title, Which::Pins) => v.sort_by_cached_key(|&r| self.item(r).title.to_lowercase()),
@@ -296,10 +342,18 @@ impl State {
             // The places in the old view may no longer mean the same, so go by what was noted.
             let keep = self.kept.get(&which).and_then(|k| view.iter().position(|&r| (if r.app { &self.apps[r.i] } else { &self.games[r.i] }).target == *k));
             s.sel = keep.unwrap_or(s.sel.min(view.len().saturating_sub(1)));
+            // The first games are here: go to them, as when the shelf opens with them on it.
+            if s.view.is_empty() && !view.is_empty() && s.menu.is_none() {
+                s.bar = None;
+            }
             s.view = view;
             s.scales.clear();
+            let Screen::Shelf(s) = &self.screens[n] else { continue };
+            let bar = if s.view.is_empty() { s.bar.or(self.way_out(s)) } else { s.bar };
+            let Screen::Shelf(s) = &mut self.screens[n] else { continue };
+            s.bar = bar;
             if s.view.is_empty() {
-                s.bar = s.bar.or(Some(0));
+                s.menu = None;
             } else if s.bar.is_none() {
                 s.scales.insert(s.sel, Tween::fixed(1.07));
             }
@@ -360,6 +414,7 @@ impl State {
 
     pub fn drop_label(&self, w: Which, d: Drop) -> (&'static str, String) {
         match d {
+            Drop::Find => ("Search", self.finds.get(&w).cloned().unwrap_or_default()),
             Drop::Add => ("", if w == Which::Games { t!("Add a game") } else { t!("Add an app") }),
             _ => {
                 let rows = self.menu_rows(w, d);
@@ -386,7 +441,7 @@ impl State {
         let any = |s: &Show| all.iter().any(|&r| self.matches(r, s));
         let row = |n: &str, s: Show| (crate::lang::tr(n).into_owned(), s);
         let mut v = match w {
-            Which::Games => vec![row("All games", Show::All), row("Steam", Show::From(Source::Steam)), row("Xbox 360", Show::From(Source::Xbox)), row("Added by me", Show::From(Source::Own)), row("My pins", Show::Pinned)],
+            Which::Games => vec![row("All games", Show::All), row("Steam", Show::From(Source::Steam)), row("Epic Games", Show::From(Source::Epic)), row("GOG", Show::From(Source::Gog)), row("EA app", Show::From(Source::Ea)), row("Xbox 360", Show::From(Source::Xbox)), row("Added by me", Show::From(Source::Own)), row("My pins", Show::Pinned)],
             Which::Apps => vec![
                 row("All apps", Show::All),
                 row("On this PC", Show::From(Source::Desktop)),
@@ -417,8 +472,12 @@ impl State {
         if of == Drop::Add {
             return self.open_chooser(if w == Which::Games { Purpose::AddGame } else { Purpose::AddApp }, now);
         }
+        if of == Drop::Find {
+            let text = self.finds.get(&w).cloned().unwrap_or_default();
+            return self.open_entry(EntryFor::Find(w), text, now);
+        }
         let sel = self.menu_rows(w, of).iter().position(|r| r.2).unwrap_or(0);
-        let menu = Menu { of, at, sel, top: keep_in_view(0, sel, MENU_ROWS), opened: now };
+        let menu = Menu { of, sel, top: keep_in_view(0, sel, MENU_ROWS), opened: now };
         self.shelf_mut().unwrap().menu = Some(menu);
     }
 
@@ -489,6 +548,17 @@ impl State {
             return self.menu_input(a);
         }
         let (sel, last, empty) = (s.sel, s.view.len().saturating_sub(1), s.view.is_empty());
+        if a == Action::Back && self.finds.contains_key(&s.which) {
+            let w = s.which;
+            self.play(Sound::Back);
+            return self.find_on_shelf(w, "", now);
+        }
+        if a == Action::Options {
+            if let Some(at) = s.drops().iter().position(|d| *d == Drop::Find) {
+                self.open_menu(at, now);
+            }
+            return;
+        }
         if a == Action::Back {
             // Hidden things are looked at once in a while; next time it is the usual ones again.
             let w = s.which;
@@ -502,6 +572,8 @@ impl State {
             match a {
                 Action::Left => self.select_drop(b.saturating_sub(1), now),
                 Action::Right => self.select_drop(b + 1, now),
+                // The search box is above the others.
+                Action::Up => self.select_drop(s.drops().len() - 1, now),
                 Action::Down if !empty => self.select_cover(sel, true, now),
                 Action::Activate => self.open_menu(b, now),
                 _ => {}
@@ -770,6 +842,9 @@ pub fn source_name(g: &Game) -> &'static str {
         Source::Store => "Microsoft Store",
         Source::Web => "Website",
         Source::Xbox => "Xbox 360",
+        Source::Epic => "Epic Games",
+        Source::Gog => "GOG",
+        Source::Ea => "EA app",
         Source::Own | Source::Desktop => "PC",
     }
 }
@@ -948,18 +1023,72 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_shelf_still_leads_to_adding_a_game() {
+    fn an_empty_shelf_leads_to_adding_a_game() {
         let mut s = state();
         s.set_games(vec![]);
         s.input(Action::Search, 1.0);
-        for a in [Action::Down, Action::Details, Action::NextTab, Action::Search, Action::Left] {
+        for a in [Action::Down, Action::Details, Action::NextTab, Action::Search, Action::Left, Action::Right] {
             s.input(a, 2.0);
-        }
-        for _ in 0..3 {
-            s.input(Action::Right, 3.0);
         }
         s.input(Action::Activate, 3.0);
         assert!(matches!(s.screens.last(), Some(Screen::Chooser(Purpose::AddGame, _))));
+        // Once games are found, they are what is selected.
+        s.input(Action::Back, 4.0);
+        s.set_games(games(3));
+        assert!(s.shelf().unwrap().bar.is_none() && title(&s) == "G000");
+    }
+
+    #[test]
+    fn games_can_be_looked_for_by_name() {
+        let mut s = mixed();
+        s.input(Action::Search, 1.0);
+        let find = |s: &mut State, text: &str| {
+            s.input(Action::Options, 2.0); // Start
+            assert!(s.typing());
+            while s.entry.as_ref().is_some_and(|e| !e.text.is_empty()) {
+                s.delete_char();
+            }
+            text.chars().for_each(|c| s.type_char(c));
+            s.submit_text(2.0);
+        };
+        find(&mut s, " A ");
+        assert_eq!(titles(&s), ["7 Days", "Alpha", "Ant", "Cat"], "whatever has it in its name");
+        assert!(s.shelf().unwrap().bar.is_none() && title(&s) == "7 Days");
+        find(&mut s, "days 7");
+        assert_eq!(titles(&s), ["7 Days"], "in any order");
+        s.input(Action::Back, 3.0);
+        assert!(titles(&s).len() == 7 && title(&s) == "7 Days", "B shows everything again, and stays on what was found");
+        find(&mut s, "zzz");
+        let v = s.shelf().unwrap();
+        assert!(v.view.is_empty() && v.bar.map(|b| v.drops()[b]) == Some(Drop::Find), "to try something else");
+        find(&mut s, "");
+        assert!(titles(&s).len() == 7 && s.shelf().unwrap().bar.is_none());
+        find(&mut s, "cow");
+        s.input(Action::Up, 4.0);
+        s.input(Action::Up, 4.0);
+        assert_eq!(s.shelf().unwrap().bar, Some(4), "the search box is above the other buttons");
+        s.input(Action::Back, 5.0);
+        s.input(Action::Back, 5.0);
+        assert!(s.screens.is_empty());
+        find_is_gone_when_opened_again(&mut s);
+    }
+    fn find_is_gone_when_opened_again(s: &mut State) {
+        s.finds.insert(Which::Games, "cow".into());
+        s.input(Action::Search, 6.0);
+        assert_eq!(titles(s).len(), 7);
+    }
+
+    #[test]
+    fn games_from_other_stores_have_a_place_of_their_own() {
+        let mut s = mixed();
+        let mut g = s.games.clone();
+        (g[0].source, g[2].source) = (Source::Epic, Source::Gog);
+        s.set_games(g);
+        s.input(Action::Search, 1.0);
+        let labels: Vec<String> = s.menu_rows(Which::Games, Drop::Show).into_iter().map(|r| r.0).collect();
+        assert_eq!(labels[..5], ["All games", "Steam", "Epic Games", "GOG", "Added by me"], "and only those that have games");
+        choose(&mut s, 1, "GOG", 2.0);
+        assert_eq!(titles(&s).len(), 1);
     }
 
     #[test]

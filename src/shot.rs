@@ -227,6 +227,12 @@ pub fn run(args: &[String]) -> Res<()> {
                 names.iter().zip(files).for_each(|(n, p)| s.achievements_reply(Reply::Icon(Of::Steam(620), n.to_string(), p), t));
                 continue;
             }
+            // How far along the achievements of each game are.
+            "progress" => {
+                use crate::achievements::{Of, Reply};
+                (0..s.games.len() as u32).for_each(|i| s.achievements_reply(Reply::Progress(Of::Steam(i), Some((7 + i * 5 % 31, 38))), t));
+                continue;
+            }
             // Pin the first few games and an app.
             "pins" => {
                 s.book.pins = s.games.iter().step_by(3).take(5).chain(s.apps.iter().take(1)).map(|g| g.target.clone()).collect();

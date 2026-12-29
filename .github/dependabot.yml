@@ -1,0 +1,27 @@
+# Once a week, asks to update the libraries RX360 is made of and the actions that build it, and at once when
+# one of them has a known security problem. Each is a pull request that is built and tested like any other.
+# Remember that merging one releases a new version.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      # These only work with certain versions of each other.
+      graphics:
+        patterns: [wgpu, glyphon, winit, pollster, bytemuck]
+      windows:
+        patterns: [windows, windows-*]
+      small:
+        update-types: [minor, patch]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      actions:
+        patterns: ["*"]

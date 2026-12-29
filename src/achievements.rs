@@ -19,8 +19,9 @@ use std::{
 pub const ROWS: usize = 6;
 /// Side by side, and rows of them on screen, as pictures.
 pub const GRID: (usize, usize) = (10, 4);
-/// How long the progress in all games is good for.
+/// How long the progress in all games is good for: where it is all there is to see, and where it is one thing of many.
 const AGAIN: f64 = 60.0;
+const AGAIN_ON_SHELF: f64 = 1800.0;
 
 /// The game that achievements belong to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -175,6 +176,13 @@ impl State {
         self.look_for_all_achievements(now);
     }
 
+    /// For the line under the covers in My Games. There it is not worth asking Steam about every game each time.
+    pub(crate) fn look_for_shelf_achievements(&mut self, now: f64) {
+        if self.achievements.asked.is_none_or(|t| now >= t + AGAIN_ON_SHELF) && !self.games_with_records().is_empty() {
+            self.look_for_all_achievements(now);
+        }
+    }
+
     pub(crate) fn look_for_all_achievements(&mut self, now: f64) {
         // Also those without any the last time, as a game can get achievements later.
         let all: Vec<Of> = self.games_with_records().into_iter().map(|g| g.0).collect();
@@ -196,7 +204,7 @@ impl State {
             a.games_stage = if looking { Stage::Busy } else { Stage::NoKey };
         } else if apps.is_empty() {
             a.games_stage = Stage::Failed("No Steam games found on this PC.");
-        } else if a.games_stage != Stage::Ready || a.asked.is_none_or(|t| now >= t + AGAIN) {
+        } else if !matches!(a.games_stage, Stage::Ready | Stage::Busy) || a.asked.is_none_or(|t| now >= t + AGAIN) {
             (a.games_stage, a.asked) = (Stage::Busy, Some(now));
             self.fx.push(Effect::AllAchievements(apps));
         }
@@ -259,7 +267,9 @@ impl State {
                 // What was found another day is better than nothing, but say that it is old.
                 if let Some(why) = why.filter(|_| known) {
                     self.achievements.asked = None;
-                    self.say(why, now);
+                    if matches!(self.screens.last(), Some(Screen::AllAchievements(_))) {
+                        self.say(why, now);
+                    }
                 }
                 return;
             }

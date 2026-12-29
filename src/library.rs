@@ -25,6 +25,17 @@ pub enum Source {
     Web,
     /// An Xbox 360 game, for Xenia.
     Xbox,
+    Epic,
+    Gog,
+    /// From the EA app.
+    Ea,
+}
+
+impl Source {
+    /// Whether all that is known of where a game is, is its folder.
+    pub fn by_folder(self) -> bool {
+        matches!(self, Self::Steam | Self::Epic | Self::Gog | Self::Ea)
+    }
 }
 
 /// What Steam's store says about a game.
@@ -63,9 +74,12 @@ pub struct Game {
     pub played: u64,
     #[serde(skip)]
     pub source: Source,
-    /// The program itself, or for Steam games the folder it is in.
+    /// The program itself, or the folder it is in for games from Steam and other stores.
     #[serde(skip)]
     pub place: Option<PathBuf>,
+    /// For those from other stores the program as well, if known.
+    #[serde(skip)]
+    pub program: Option<PathBuf>,
     #[serde(skip)]
     pub info: Option<Arc<Info>>,
     /// For Xbox 360 games, the number their pictures are kept under online.
@@ -260,12 +274,28 @@ impl Problem {
     }
 }
 
-/// Steam games plus the user's own `games.json`, sorted by title, and what is wrong with that file.
+/// Games from Steam and other stores plus the user's own `games.json`, sorted by title, and what is wrong
+/// with that file.
 pub fn load(data_dir: &Path) -> (Vec<Game>, Option<Problem>) {
     let mut games = crate::platform::steam_dir().map(|d| scan_steam(&d)).unwrap_or_default();
-    let problem = own(&data_dir.join("games.json")).map(|v| games.extend(v)).err();
+    let mut others = crate::stores::scan();
+    let problem = own(&data_dir.join("games.json"))
+        .map(|v| {
+            others.retain(|g| !v.iter().any(|own| is_same(own, g)));
+            games.extend(v);
+        })
+        .err();
+    games.append(&mut others);
     sort(&mut games);
     (games, problem)
+}
+
+/// Whether what the user added is a game that has also been found in a store. Theirs is the one to keep: it
+/// has the name and the pictures that they chose.
+fn is_same(own: &Game, found: &Game) -> bool {
+    let (Some(mine), Some(folder)) = (&own.place, &found.place) else { return own.target == found.target };
+    let name = |g: &Game| crate::art::plain(&g.title);
+    found.program.as_ref() == Some(mine) || name(own) == name(found) && crate::recall::belongs(&mine.to_string_lossy(), &folder.to_string_lossy(), true)
 }
 
 /// Text as an editor on Windows may have saved it, with or without the mark at its start.

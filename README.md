@@ -142,14 +142,15 @@ looks after for you. RX360 has no games and does not help to find any: use copie
 
 1. **Say where they are**: Add a game > Xbox 360 games, or Settings > Xbox 360 > Folders with games. ISO files, folders
    with a `default.xex`, downloads of the console, and ZAR archives work. Names, covers and pictures come by themselves.
-2. **Press A on a game.** The first time, RX360 asks whether to get Xenia (about 4 MB), then makes your profile. All of
-   it is filled in already, so A is enough.
+2. **Press A on a game.** The first time, RX360 asks whether to get Xenia (about 4 MB). Your Xbox 360 profile is made
+   by itself, so there is nothing else to fill in.
 3. From then on, A starts the game at once.
 
 - **One profile.** Everyone with a profile in RX360 gets an Xbox 360 profile to match, with the same name if it is
   allowed as a gamertag, and with saved games of their own. It is only on this PC: there is no account or password. It
-  starts without achievements or gamerscore, like any new one. If you change your name, RX360 asks whether the gamertag
-  should follow.
+  starts without achievements or gamerscore, like any new one. If you change your name, the gamertag follows, unless you
+  chose another one under Settings > Xbox 360. RX360 only asks which profile to use if Xenia has some that nobody here
+  has.
 - **Optimised settings.** For each game, RX360 uses what
   [A1eNaz's list](https://github.com/A1eNaz/Xenia-Game-Settings/wiki) says it needs to run well. They are on from the
   start. Turn them off under Settings > Xbox 360, or for one game under X > Xbox 360 Settings, where its page on the list
@@ -183,9 +184,12 @@ its download page. You can also keep the one you have, or skip that version.
 
 ## Profile
 
-Your name and picture are those of the Steam account that is signed in on this PC. They are read from
-Steam's own files, and from your public Steam profile if they are not there. Without Steam, it is your name
-in Windows.
+Every profile can have its own Steam account. Its name and picture are used unless you choose others, and the friends
+and achievements you see are those of that account. **Settings > Profile > Steam account** links one or unlinks it. The
+list has everyone who has signed in to Steam on this PC, so sign in there once if an account is missing. The first
+profile starts with the account that Steam is signed in to; the others start without one. Names and pictures are read
+from Steam's own files, and from the public Steam profile if they are not there. Without an account, it is your name in
+Windows. Steam games always start with the account that Steam itself is signed in to.
 
 **Settings > Profile** changes both. **Gamer picture** opens folders of pictures:
 
@@ -201,7 +205,8 @@ they will be gone if those servers ever stop. The one you choose is kept on your
 
 **Several people** can each have a profile, with pins, a history, a theme, a name and a picture of their own: Settings
 > Profile > Switch profile. The first time RX360 starts, it asks who is
-signing in: your Steam profile, a default one with your Windows name, or a new one. When there is more than one
+signing in: your Steam profile, a default one with your Windows name, or a new one. A new one asks for a name, the
+country and language that Xbox 360 games are told, and a Steam account, and makes the Xbox 360 profile as well. When there is more than one
 profile, it asks who is playing each time it is started or opened again. **Auto Sign-In**, in the Guide under
 Settings > Profile, signs one profile in without asking. Profiles have no passwords. Removing one moves
 its files to `%APPDATA%\RX360\profiles\removed`.
@@ -216,7 +221,9 @@ RX360 has short animations of its own when it starts, when someone signs in and 
 skips the first two, and Settings > Accessibility > Animations makes them faster or turns them off.
 
 In the Guide, **X** signs out, after asking. Signed out, the Guide offers to sign in or to make a new profile, and
-**X** signs in. Games that are open stay open. **Y** goes to Home. At the top of the Guide is the number of the
+**X** signs in. Signed out, the dashboard has its first look again and shows nothing of whoever was there. An Xbox 360
+game that is running is ended when you sign out, as it would go on saving to that profile; RX360 says so first. Other
+games stay open. **Y** goes to Home. At the top of the Guide is the number of the
 controller you are using: Xbox controllers have the number Windows gives them, and others get the next free one,
 up to 8.
 
@@ -227,8 +234,9 @@ only sees which pictures are fetched.
 
 The Social tab and the Guide show which of your Steam friends are online and what they are playing. Steam
 only tells this to programs with a key, so you need your own, which is free: open Friends, press A to open
-Steam's key page, register one, copy it, then press X. Your friends list must be visible to you on Steam,
-and Steam must have been signed in on this PC. The key is kept as plain text in `settings.json` and is sent
+Steam's key page, register one, copy it, then press X. The profile needs a Steam account, linked under Settings >
+Profile. One key does for everyone on this PC, but Steam only shows it the friends of whoever registered it and of those
+whose friends list is public. The key is kept as plain text in `settings.json` and is sent
 only to Steam.
 
 ## Achievements
@@ -329,7 +337,7 @@ store and kept in `%APPDATA%\RX360\art`. No account or key is needed.
 | Menu | What is in it |
 |---|---|
 | Personalise | theme, background, pattern, colours, tile style, corners, gaps, what is selected, names, colours of the Guide |
-| Profile | gamer picture, name, Steam friends, switching profile |
+| Profile | gamer picture, name, Steam account, Steam friends, switching profile |
 | Sounds | style, volume, on or off, your own sounds |
 | Display | full screen, which screen, clock, date, button names, first tab, frame rate |
 | Accessibility | language, text size, high contrast, animations |
@@ -341,13 +349,15 @@ store and kept in `%APPDATA%\RX360\art`. No account or key is needed.
 
 **Themes** set everything in Personalise at once. Save as my theme writes yours to `%APPDATA%\RX360\themes` as a
 small file, and files from others work when you put them there.
+There are 35 to start from, from the look of the Xbox 360 and Windows Phone to the glossy skies, bubbles and light of
+Metro Aero and Frutiger Aero, and some with flowers and leaves.
 
 **Languages** are English, Spanish, French, German, Italian and Brazilian Portuguese. The translations have not been
 checked by native speakers yet, so corrections are welcome. Add a language opens a folder with a note on how to make
 one, or how to change a text.
 
-**Glass**, one of the three tile styles, bends and blurs what is behind the tiles, like a thick piece of
-glass with light on its edges.
+**Tiles** can be a gradient, flat, glossy or glass. Glossy ones have the curved shine of the late 2000s. Glass bends
+and blurs what is behind the tiles, like a thick piece of glass with light on its edges.
 
 **Sounds** come in twelve styles:
 
@@ -402,8 +412,8 @@ early, the last errors of Xenia itself follow under `xenia.log`; its whole log i
 at 1 MB, and four older ones are kept. Start `rx360.exe --debug` to also have every setting and every file that was looked at.
 
 **Settings > System > Make a report** puts the version, the settings and the ends of both logs into `logs\report.txt`, for a
-question or [an issue](https://github.com/Sunaez/RX360/issues). Keys, names and the name of your Windows account are
-left out, but the names of games and folders are in it, so read it first. It is not sent anywhere.
+question or [an issue](https://github.com/Sunaez/RX360/issues). Keys, names, the numbers of Xbox 360 profiles and
+the name of your Windows account are left out, but the names of games and folders are in it, so read it first. It is not sent anywhere.
 
 ## Building
 
@@ -438,6 +448,7 @@ commits since the last release. Put `[skip ci]` in the last commit message to pu
 | `guide.rs`, `recall.rs` | the Guide's sections, rows and player; which game was in front last |
 | `play.rs` | starting, resuming, closing and coming back |
 | `people.rs`, `looks.rs`, `lang.rs` | profiles; themes, colours and patterns; languages, clock and date |
+| `accounts.rs` | whose Steam account it is, and the form for a new profile |
 | `pack.rs` | a profile as one file, for another PC |
 | `friends.rs`, `tube.rs` | Steam friends; finding VacuumTube |
 | `scene.rs`, `screens.rs` | state and time to quads and text |

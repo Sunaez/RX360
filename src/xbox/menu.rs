@@ -28,6 +28,8 @@ const RUNTIME: &str = "https://aka.ms/vc14/vc_redist.x64.exe";
 const NO_RUNTIME: i32 = 0xC000_0135u32 as i32;
 /// A game that ends sooner than this, in seconds, and with an error, most likely never got going.
 const EARLY: u64 = 120;
+/// Seconds between the window and the program going, from which on someone must have closed it.
+const ORDERLY: f64 = 0.8;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Stage {
@@ -58,8 +60,12 @@ pub struct Xbox {
     pub form: Id,
     /// The user asked for this, and wants to hear how it went.
     by_hand: bool,
-    /// They ended the game themselves, in a way that looks like a mistake.
+    /// They ended the game themselves, however that looks to Windows.
     stopped: bool,
+    /// Whose profile is being made in Xenia.
+    making: Option<String>,
+    /// New gamertags, by the number of the profile, for when the game is over that has them open.
+    renames: HashMap<String, String>,
     /// They chose a folder, and want to hear what is in it.
     counting: bool,
 }
@@ -73,7 +79,6 @@ pub enum Say {
     NewProfile,
     PickProfile,
     ChangeProfile,
-    Rename(String),
     Again(String),
     Safer(String),
     Runtime,
@@ -138,7 +143,44 @@ impl State {
 
     /// Who the one using the dashboard is in Xbox 360 games.
     pub fn xbox_id(&self) -> Option<&Id> {
-        self.people.list.iter().find(|p| p.id == self.people.current)?.xbox.as_ref()
+        self.people.list.iter().find(|p| p.id == self.people.current).filter(|_| !self.signed_out)?.xbox.as_ref()
+    }
+
+    /// What someone with this name starts with. Windows knows the country, and the language is the one here.
+    pub(crate) fn default_xbox(&self, name: &str) -> Id {
+        let code = crate::lang::code(&self.settings.language);
+        // Languages of the user's own have a name instead of a code. Windows' is the best guess then.
+        let language = if crate::lang::LANGUAGES.iter().any(|l| l.0 == code) { code } else { crate::platform::language() };
+        Id { xuid: String::new(), gamertag: profile::suggest(name), country: profile::country(&crate::platform::country()), language: profile::language(&language) }
+    }
+
+    /// Write the profile into Xenia, if there is one that is not there yet, and a Xenia.
+    pub(crate) fn make_pending(&mut self) {
+        if self.xbox.making.is_some() || self.xbox.seen.xenia.is_none() {
+            return;
+        }
+        if let Some(id) = self.xbox_id().filter(|i| i.xuid.is_empty()).cloned() {
+            let who = self.people.current.clone();
+            self.xbox.making = Some(who.clone());
+            self.fx.push(Effect::Xbox(Ask::Make { who, id }));
+        }
+    }
+
+    /// Let go of the game that is running, whatever it is doing.
+    pub(crate) fn end_xbox(&mut self) {
+        self.xbox.next = None;
+        if let Some((target, _)) = &self.xbox.running {
+            self.xbox.stopped = true;
+            self.fx.push(Effect::Xbox(Ask::Stop(target.clone())));
+            self.stop_following();
+        }
+    }
+
+    /// The user wants this closed, or does not want that any more.
+    pub(crate) fn meant_to_close(&mut self, target: Option<&str>, yes: bool) {
+        if self.xbox.running.as_ref().is_some_and(|r| Some(&*r.0) == target) {
+            self.xbox.stopped = yes;
+        }
     }
 
     /// Where the games write down the achievements of the one using the dashboard.
@@ -147,9 +189,12 @@ impl State {
         Some(profile::package(&self.xbox.seen.xenia.as_ref()?.content, id))
     }
 
-    fn set_xbox_id(&mut self, id: Id) {
-        let me = self.people.current.clone();
-        if let Some(p) = self.people.list.iter_mut().find(|p| p.id == me) {
+    pub(crate) fn set_xbox_id(&mut self, id: Id) {
+        self.set_xbox_of(&self.people.current.clone(), id);
+    }
+
+    fn set_xbox_of(&mut self, who: &str, id: Id) {
+        if let Some(p) = self.people.list.iter_mut().find(|p| p.id == who) {
             p.xbox = Some(id);
             self.fx.push(Effect::SavePeople);
         }
@@ -177,15 +222,27 @@ impl State {
                 ),
             };
         }
+        // Saved games belong to someone.
+        if self.must_sign_in(now) {
+            return;
+        }
         self.xbox.next = Some(g.target.clone());
         if self.xbox.seen.xenia.is_none() {
             return self.ask_for_xenia(now);
         }
-        let Some(id) = self.xbox_id().cloned() else { return self.ask_for_profile(now) };
+        let Some(id) = self.xbox_id().cloned() else {
+            // Only someone who has saved games in Xenia already has anything to choose.
+            return if self.free_profiles().is_empty() { self.make_mine() } else { self.ask_for_profile(now) };
+        };
+        if id.xuid.is_empty() {
+            // The game starts once it is there.
+            return self.make_pending();
+        }
         self.xbox.next = None;
         let Some(file) = g.place.clone() else { return self.say("Could not open that", now) };
         self.remember(&g.target);
         self.xbox.running = Some((g.target.clone(), g.title.clone()));
+        self.xbox.stopped = false;
         self.fx.push(Effect::Xbox(Ask::Start(Box::new(Start { title: g.title.clone(), target: g.target.clone(), file, id }))));
         self.begin(&g.title, &g.target, false, now);
     }
@@ -220,25 +277,23 @@ impl State {
         self.xbox.seen.profiles.iter().filter(|p| !taken(&p.id.to_string())).collect()
     }
 
-    /// The first time someone plays: say what a profile is for.
+    /// A profile with the name of the one here, without anything to ask.
+    fn make_mine(&mut self) {
+        self.set_xbox_id(self.default_xbox(&self.gamertag()));
+        self.make_pending();
+    }
+
+    /// There are profiles in Xenia that nobody here has. One of them may be theirs.
     fn ask_for_profile(&mut self, now: f64) {
-        let mut answers = vec![("Make my profile", Answer::Xbox(Say::NewProfile)), ("Not now", Answer::Xbox(Say::NotNow))];
-        if !self.free_profiles().is_empty() {
-            answers.insert(1, ("Use one that is in Xenia", Answer::Xbox(Say::PickProfile)));
-        }
-        let text = t!("Games save your progress in an Xbox 360 profile. RX360 makes one for {} that is only on this PC. No account, e-mail or password is needed.", self.gamertag());
+        let answers = vec![("Make a new one", Answer::Xbox(Say::NewProfile)), ("Use one that is in Xenia", Answer::Xbox(Say::PickProfile)), ("Not now", Answer::Xbox(Say::NotNow))];
+        let text = t!("There are profiles in Xenia already, with saved games of their own. Use one of them for {}, or make a new one?", self.gamertag());
         self.put_question(t!("Your Xbox 360 profile"), text, answers, 0, now);
     }
 
     /// The menu to fill in a profile. What is known already is there, and the button to make it is selected.
     fn open_form(&mut self, now: f64) {
         let old = self.xbox_id().cloned();
-        self.xbox.form = old.unwrap_or_else(|| {
-            let code = crate::lang::code(&self.settings.language);
-            // Languages of the user's own have a name instead of a code. Windows' is the best guess then.
-            let language = if crate::lang::LANGUAGES.iter().any(|l| l.0 == code) { code } else { crate::platform::language() };
-            Id { xuid: String::new(), gamertag: profile::suggest(&self.gamertag()), country: profile::country(&crate::platform::country()), language: profile::language(&language) }
-        });
+        self.xbox.form = old.unwrap_or_else(|| self.default_xbox(&self.gamertag()));
         self.open_page(Page::XboxProfile, now);
         if let Some(Screen::Settings(_, l)) = self.screens.last_mut() {
             l.sel = FORM.len() - 1;
@@ -254,9 +309,9 @@ impl State {
             }
             Say::OwnXenia => self.fx.push(Effect::Choose(File::Xenia)),
             Say::NotNow => self.xbox.next = None,
-            Say::NewProfile | Say::ChangeProfile => self.open_form(now),
+            Say::NewProfile => self.make_mine(),
+            Say::ChangeProfile => self.open_form(now),
             Say::PickProfile => self.open_chooser(Purpose::XboxProfile, now),
-            Say::Rename(gamertag) => self.rename_xbox(gamertag, now),
             Say::Again(t) => {
                 self.xbox.next = Some(t);
                 self.start_next(now);
@@ -332,6 +387,7 @@ impl State {
                 self.xbox.seen = *s;
                 if self.xbox.seen.xenia.is_some() {
                     self.start_next(now);
+                    self.make_pending();
                 }
             }
             Event::Known(k) => self.xbox.known = k,
@@ -369,23 +425,32 @@ impl State {
                 }
             }
             Event::Pages(p) => self.xbox.pages = p,
-            Event::Made(Ok(id)) => {
-                self.set_xbox_id(id);
+            Event::Made { who, made: Ok(id) } => {
+                self.xbox.making = None;
+                self.set_xbox_of(&who, id);
                 self.fx.push(Effect::Xbox(Ask::Look));
-                self.leave_form(now);
-                self.say("Your Xbox 360 profile is ready", now);
-                self.start_next(now);
+                if who == self.people.current && !self.signed_out {
+                    self.leave_form(now);
+                    self.say("Your Xbox 360 profile is ready", now);
+                    self.start_next(now);
+                }
+                // Someone else may have come in the meantime.
+                self.make_pending();
             }
-            Event::Made(Err(why)) => self.say(t!("The profile was not made: {}", why), now),
-            Event::Renamed(Ok(gamertag)) => {
-                if let Some(id) = self.xbox_id().cloned() {
-                    self.set_xbox_id(Id { gamertag, ..id });
+            Event::Made { made: Err(why), .. } => {
+                (self.xbox.making, self.xbox.next) = (None, None);
+                self.say(t!("The profile was not made: {}", why), now);
+            }
+            Event::Renamed { xuid, renamed: Ok(gamertag) } => {
+                let whose = self.people.list.iter().find(|p| p.xbox.as_ref().is_some_and(|i| i.xuid == xuid)).cloned();
+                if let Some((who, id)) = whose.and_then(|p| Some((p.id, p.xbox?))) {
+                    self.set_xbox_of(&who, Id { gamertag, ..id });
                 }
                 self.fx.push(Effect::Xbox(Ask::Look));
                 self.leave_form(now);
                 self.say("Your gamertag is changed", now);
             }
-            Event::Renamed(Err(why)) => self.say(t!("The gamertag was not changed: {}", why), now),
+            Event::Renamed { renamed: Err(why), .. } => self.say(t!("The gamertag was not changed: {}", why), now),
             Event::NotStarted { target, why } => {
                 self.over(&target);
                 self.say(why, now);
@@ -408,6 +473,7 @@ impl State {
     /// It is not being played any more. Whether it ever had a window.
     fn over(&mut self, target: &str) -> bool {
         self.xbox.running = None;
+        self.fx.extend(self.xbox.renames.drain().map(|(xuid, gamertag)| Effect::Xbox(Ask::Rename { xuid, gamertag })));
         let seen = self.was_seen(target);
         if !seen {
             self.launch_failed();
@@ -417,9 +483,13 @@ impl State {
 
     fn xbox_ended(&mut self, target: String, code: Option<i32>, seconds: u64, now: f64) {
         let title = self.xbox.running.as_ref().map_or(String::new(), |r| r.1.clone());
-        let meant_to = self.closing(&target) | std::mem::take(&mut self.xbox.stopped);
+        // Whoever closes the window of Xenia itself means to as well. It then takes a while to end, and often
+        // ends with an error. When it breaks, its window goes together with it.
+        let closed = self.gone_for(&target, now).is_some_and(|t| t > ORDERLY);
+        let meant_to = std::mem::take(&mut self.xbox.stopped) || closed;
         let seen = self.over(&target);
-        let failed = !meant_to && (!seen || code != Some(0) && seconds < EARLY);
+        let failed = !meant_to && seconds < EARLY && (!seen || code != Some(0));
+        note!(Info, "xbox.play", "what the end of the game means"; game = target, asked_to = meant_to, window_closed_first = closed, had_window = seen, ask_about_it = failed);
         if !failed || self.question.is_some() {
             return;
         }
@@ -451,23 +521,22 @@ impl State {
     pub(crate) fn follow_name(&mut self, before: &str, now: f64) {
         let new = profile::suggest(&self.gamertag());
         let same = self.xbox_id().is_some_and(|i| i.gamertag == profile::suggest(before) && i.gamertag != new);
-        if same && self.question.is_none() {
-            self.put_question(
-                t!("Change your gamertag too?"),
-                t!("You are {} in Xbox 360 games. Your saved games stay with you either way.", self.xbox_id().unwrap().gamertag),
-                vec![("Change it too", Answer::Xbox(Say::Rename(new))), ("Keep it", Answer::Nothing)],
-                0,
-                now,
-            );
+        if same {
+            self.rename_xbox(new, now);
         }
     }
 
     fn rename_xbox(&mut self, gamertag: String, now: f64) {
-        let Some(id) = self.xbox_id() else { return };
+        let Some(id) = self.xbox_id().cloned() else { return };
         let xuid = id.xuid.clone();
+        if xuid.is_empty() {
+            return self.set_xbox_id(Id { gamertag, ..id });
+        }
         if let Some((_, title)) = &self.xbox.running {
             // Xenia has it open, and would write the old one back.
-            return self.say(t!("Close {} first", title), now);
+            let text = t!("Your gamertag changes when {} is closed", title);
+            self.xbox.renames.insert(xuid, gamertag);
+            return self.say(text, now);
         }
         self.fx.push(Effect::Xbox(Ask::Rename { xuid, gamertag }));
     }
@@ -554,7 +623,7 @@ impl State {
         let (own, page) = (self.own_here(), self.page_here());
         let same = || tr("As all games");
         let id = self.xbox_id();
-        let editing = !x.form.xuid.is_empty();
+        let editing = id.is_some();
         let version = k.build.clone().filter(|_| k.own.is_none()).unwrap_or_default();
         let (icon, label, value, help) = match r {
             Row::Folders => ("folder", "Folders with games", k.folders.len().to_string(), "Games you have copied from your own discs, or downloads of the console. Folders inside these are looked through as well."),
@@ -569,7 +638,7 @@ impl State {
                 };
                 ("down", label, value, "Xenia is the program that plays Xbox 360 games. It is made by other people, and is not a part of RX360. Your profiles are copied before each update.")
             }
-            Row::Profile => ("person", "Xbox 360 profile", id.map_or_else(|| tr("Not set up"), |i| i.gamertag.clone()), "Who you are in Xbox 360 games. Everyone who has a profile in RX360 has one of their own, with their own saved games."),
+            Row::Profile => ("person", "Xbox 360 profile", id.map_or_else(|| tr("Not set up"), |i| i.gamertag.clone()), "Who you are in Xbox 360 games. Everyone who has a profile in RX360 has one of their own, with their own saved games. It has the same name."),
             Row::Optimised => ("resume", "Optimised settings", on(k.every.optimised), "Uses the settings that A1eNaz's list has for each game: what it needs to run well or without mistakes. Your own choices for a game come first."),
             Row::Quality => ("screen", "Quality", tr(k.every.quality.name()), "High and Highest draw games in two or three times the detail, for a fast graphics card. Performance is for a slow one."),
             Row::Sharpening => ("brush", "Sharpening", tr(k.every.sharpening.name()), "Sharpen makes edges clearer. Upscale also makes up for a low resolution, and costs a little speed."),
@@ -693,9 +762,8 @@ impl State {
             }
             Row::Profile => {
                 self.xbox.next = None;
-                if self.xbox.seen.xenia.is_none() {
-                    self.ask_for_xenia(now);
-                } else if self.xbox_id().is_none() {
+                if self.must_sign_in(now) {
+                } else if self.xbox_id().is_none() && !self.free_profiles().is_empty() {
                     self.ask_for_profile(now);
                 } else if self.free_profiles().is_empty() {
                     self.open_form(now);
@@ -766,13 +834,18 @@ impl State {
             return self.say(why, now);
         }
         match self.xbox_id().cloned() {
-            None => self.fx.push(Effect::Xbox(Ask::Make(form))),
+            None => {
+                self.set_xbox_id(form);
+                self.make_pending();
+                self.leave_form(now);
+                self.say("Your Xbox 360 profile is saved", now);
+            }
             Some(old) => {
                 self.set_xbox_id(Id { gamertag: old.gamertag.clone(), ..form.clone() });
+                self.leave_form(now);
                 if form.gamertag != old.gamertag {
                     return self.rename_xbox(form.gamertag, now);
                 }
-                self.leave_form(now);
                 self.say("Your Xbox 360 profile is saved", now);
             }
         }
@@ -906,9 +979,8 @@ pub(crate) mod tests {
         s.open_details(r, None, 3.0);
         draw(&s, 4.0);
         // Each question, by what leads to it.
-        let ways: [fn(&mut State); 11] = [
+        let ways: [fn(&mut State); 9] = [
             |s| *s = new(),
-            |s| s.people.list[0].xbox = None,
             |s| {
                 s.people.list[0].xbox = None;
                 s.xbox_event(xenia(&[(1, "x")]), 9.0);
@@ -924,10 +996,6 @@ pub(crate) mod tests {
                 s.xbox_event(Event::Ended { target: HALO.into(), code: Some(1), seconds: 2 }, 9.0);
             },
             |s| s.xbox_event(Event::Ended { target: HALO.into(), code: Some(NO_RUNTIME), seconds: 2 }, 9.0),
-            |s| {
-                s.settings.gamertag = "Other".into();
-                s.follow_name("Márlowe", 9.0);
-            },
             |s| s.chose_xbox(Purpose::XboxFolders, 0, 9.0),
             |s| {
                 s.xbox_event(xenia(&[(0xE030_0000_0000_0001, "a"), (1, "x")]), 9.0);
@@ -944,6 +1012,15 @@ pub(crate) mod tests {
             assert!(s.question.is_some());
             draw(&s, 11.0);
         }
+        // Signing out and closing with a game running.
+        let mut s = ready();
+        playing(&mut s);
+        s.guide_press(false, 12.0);
+        s.input(Action::Details, 13.0);
+        draw(&s, 14.0);
+        s.guide = None;
+        s.ask_close(s.open_as(HALO).unwrap().clone(), 15.0);
+        draw(&s, 16.0);
         let mut s = ready();
         s.xbox.kept.own = Some("x".into());
         s.use_xbox(Row::OwnXenia, 9.0);
@@ -968,14 +1045,14 @@ pub(crate) mod tests {
         assert_eq!(s.xbox.kept.build.as_deref(), Some("9f27f98"));
         // Now it goes on by itself.
         s.xbox_event(xenia(&[]), 6.0);
-        assert_eq!(answers(&s), ["Make my profile", "Not now"]);
-        s.input(Action::Activate, 7.0);
-        assert!(matches!(s.screens.last(), Some(Screen::Settings(Page::XboxProfile, l)) if l.sel == 3));
-        assert_eq!((s.show_xbox(Row::Gamertag).value.as_str(), s.show_xbox(Row::Language).value.as_str()), ("Marlowe", "Deutsch"));
-        s.input(Action::Activate, 8.0);
+        assert!(s.question.is_none(), "a profile with the name of the one here is made without asking");
         let a = asked(&mut s);
-        let [Ask::Make(form)] = &a[..] else { panic!("{a:?}") };
-        s.xbox_event(Event::Made(Ok(Id { xuid: "E030000000000001".into(), ..form.clone() })), 9.0);
+        let [Ask::Make { who, id }] = &a[..] else { panic!("{a:?}") };
+        assert_eq!((id.gamertag.as_str(), profile::LANGUAGES.iter().find(|l| l.0 == id.language).unwrap().2), ("Marlowe", "Deutsch"));
+        // Looking again while it is being made does not make another.
+        s.xbox_event(xenia(&[]), 8.0);
+        assert!(asked(&mut s).is_empty());
+        s.xbox_event(Event::Made { who: who.clone(), made: Ok(Id { xuid: "E030000000000001".into(), ..id.clone() }) }, 9.0);
         assert!(s.screens.is_empty());
         let fx = s.take_effects();
         assert!(fx.contains(&Effect::SavePeople) && fx.contains(&Effect::Xbox(Ask::Look)), "{fx:?}");
@@ -1030,6 +1107,7 @@ pub(crate) mod tests {
         s.tick(10.0);
         go(&mut s, FABLE, 11.0);
         assert_eq!(answers(&s), ["Close it", "Go to it", "Leave it open"]);
+        assert_eq!(s.answer_label(&s.question.as_ref().unwrap().answers[0]), "Close Halo 3");
         say(&mut s, "Go to it", 12.0);
         assert!(s.take_effects().contains(&Effect::Enter { window: 7, hide: true }));
         // It hangs, or shows nothing.
@@ -1065,6 +1143,112 @@ pub(crate) mod tests {
         assert!(s.question.is_none());
     }
 
+    /// A game that is being played, with its window there.
+    fn playing(s: &mut State) {
+        go(s, HALO, 1.0);
+        window(s, "Halo 3", HALO, &[7], 5.0);
+        s.tick(10.0);
+        s.take_effects();
+    }
+    fn ended(s: &mut State, code: i32, seconds: u64, now: f64) {
+        s.xbox_event(Event::Ended { target: HALO.into(), code: Some(code), seconds }, now);
+    }
+
+    #[test]
+    fn a_game_that_was_closed_did_not_stop_early() {
+        // From the dashboard. The window goes first, then the dashboard says so, then Xenia ends, with an error.
+        let mut s = ready();
+        playing(&mut s);
+        s.ask_close(s.open_as(HALO).unwrap().clone(), 100.0);
+        assert!(s.question.is_none() && s.guide.as_ref().unwrap().is_window());
+        assert_eq!(s.guide_rows().iter().map(|r| r.label.as_str()).collect::<Vec<_>>(), ["Close Halo 3", "Cancel"]);
+        s.input(Action::Up, 101.0);
+        s.input(Action::Activate, 101.0);
+        assert!(s.take_effects().contains(&Effect::Close(vec![7])));
+        s.set_open(vec![], None, false, 102.0);
+        assert_eq!(toast(&s), "Halo 3 is closed");
+        ended(&mut s, -1, 112, 113.0);
+        assert!(s.question.is_none());
+
+        // With the button of its own window, or Alt+F4.
+        let mut s = ready();
+        playing(&mut s);
+        s.set_open(vec![], None, false, 60.0);
+        ended(&mut s, -1, 60, 62.0);
+        assert!(s.question.is_none());
+
+        // By itself: the window goes together with the program.
+        let mut s = ready();
+        playing(&mut s);
+        s.set_open(vec![], None, false, 60.0);
+        ended(&mut s, -1, 60, 60.2);
+        assert!(answers(&s).contains(&"Try again"));
+
+        // Not closed after all, and then it breaks.
+        let mut s = ready();
+        playing(&mut s);
+        s.close_now(s.open_as(HALO).unwrap().clone(), 20.0);
+        window(&mut s, "Halo 3", HALO, &[7], 30.0);
+        say(&mut s, "Leave it open", 31.0);
+        ended(&mut s, -1, 60, 60.0);
+        assert!(answers(&s).contains(&"Try again"));
+
+        // The dashboard was put away in the meantime, and the game ended as it should.
+        let mut s = ready();
+        playing(&mut s);
+        s.stop_following();
+        ended(&mut s, 0, 7000, 7001.0);
+        assert!(s.question.is_none());
+    }
+
+    #[test]
+    fn signing_out_ends_the_game_and_leaves_nothing_of_whoever_it_was() {
+        let mut s = ready();
+        (s.settings.accent, s.settings.fullscreen) = ([9, 9, 9], false);
+        s.book.pins = vec![HALO.into()];
+        playing(&mut s);
+        s.guide_press(true, 50.0);
+        s.input(Action::Details, 51.0);
+        assert!(s.power_note().contains("Halo 3 will be closed") && s.power_note().contains("unsaved"), "{}", s.power_note());
+        s.input(Action::Up, 52.0);
+        s.input(Action::Activate, 52.0);
+        let fx = s.take_effects();
+        assert!([Effect::Xbox(Ask::Stop(HALO.into())), Effect::ShowLauncher, Effect::Pictures].iter().all(|e| fx.contains(e)), "{fx:?}");
+        assert!(!fx.contains(&Effect::SaveSettings) && !fx.contains(&Effect::SaveBook), "their things are not written over");
+        assert!(s.signed_out && s.book.pins.is_empty() && s.layout.tabs[s.tab].key == "home");
+        assert_eq!((s.settings.accent, s.settings.fullscreen, s.settings.language.as_str()), (crate::state::Settings::default().accent, false, "de"));
+        assert!(s.games.iter().all(|g| g.last_played == 0) && s.friends.stage == crate::friends::Stage::NotLinked);
+        ended(&mut s, 1, 52, 53.0);
+        assert!(s.question.is_none() && s.xbox.running.is_none());
+        // A game would save to nobody's profile.
+        s.set_open(vec![], None, false, 54.0);
+        s.tick(60.0);
+        s.take_effects();
+        go(&mut s, HALO, 60.0);
+        assert_eq!(asked(&mut s), []);
+        assert!(matches!(s.screens.last(), Some(Screen::People(_))), "{:?} {:?}", s.toast, s.interlude.is_some());
+        s.input(Action::Activate, 61.0);
+        assert!(s.take_effects().contains(&Effect::Switch(String::new())), "their things are read again");
+    }
+
+    #[test]
+    fn a_new_profile_gets_one_for_the_xbox_as_soon_as_there_is_a_xenia() {
+        let mut s = new();
+        s.set_xbox_id(s.default_xbox("Zoë"));
+        s.make_pending();
+        assert!(asked(&mut s).is_empty());
+        s.xbox_event(xenia(&[(5, "Old Me")]), 1.0);
+        let a = asked(&mut s);
+        let [Ask::Make { who, id }] = &a[..] else { panic!("{a:?}") };
+        assert_eq!((who.as_str(), id.gamertag.as_str()), ("", "Zoe"));
+        // Someone else is here by the time it is made.
+        s.people.list.push(crate::people::Person { id: "2".into(), xbox: Some(Id { gamertag: "Ben".into(), ..Default::default() }), ..Default::default() });
+        s.people.current = "2".into();
+        s.xbox_event(Event::Made { who: who.clone(), made: Ok(Id { xuid: "E030000000000001".into(), ..id.clone() }) }, 2.0);
+        assert_eq!(s.people.list[0].xbox.as_ref().unwrap().xuid, "E030000000000001");
+        assert!(asked(&mut s).iter().any(|a| matches!(a, Ask::Make { who, .. } if who == "2")), "and then it is their turn");
+    }
+
     #[test]
     fn what_windows_lacks_is_said_with_where_to_get_it() {
         let mut s = ready();
@@ -1087,7 +1271,7 @@ pub(crate) mod tests {
         s.people.current = "2".into();
         s.settings.gamertag = "Ann".into();
         go(&mut s, HALO, 1.0);
-        assert_eq!(answers(&s), ["Make my profile", "Use one that is in Xenia", "Not now"]);
+        assert_eq!(answers(&s), ["Make a new one", "Use one that is in Xenia", "Not now"]);
         assert!(s.question.as_ref().unwrap().text.contains("Ann"));
         say(&mut s, "Use one that is in Xenia", 2.0);
         assert_eq!(s.choices(&Purpose::XboxProfile).iter().map(|c| c.label.as_str()).collect::<Vec<_>>(), ["Old Me"], "not the one that is somebody's");
@@ -1097,24 +1281,26 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_new_name_can_be_the_gamertag_too() {
+    fn a_new_name_is_the_gamertag_too() {
         let mut s = ready();
         s.settings.gamertag = "Philip".into();
         s.follow_name("Márlowe", 1.0);
-        s.input(Action::Activate, 2.0);
+        assert!(s.question.is_none(), "they are the same person, so there is nothing to ask");
         assert_eq!(asked(&mut s), [Ask::Rename { xuid: "E030000000000001".into(), gamertag: "Philip".into() }]);
         assert_eq!(s.xbox_id().unwrap().gamertag, "Marlowe", "not before it is done");
-        s.xbox_event(Event::Renamed(Ok("Philip".into())), 3.0);
+        s.xbox_event(Event::Renamed { xuid: "E030000000000001".into(), renamed: Ok("Philip".into()) }, 3.0);
         assert_eq!(s.xbox_id().unwrap().gamertag, "Philip");
         // One that was chosen apart from the name stays as it is.
         s.settings.gamertag = "Sam".into();
+        s.take_effects();
         s.follow_name("Someone", 4.0);
-        assert!(s.question.is_none());
+        assert!(asked(&mut s).is_empty());
+        // Xenia would write the old one back, so it waits.
         s.xbox.running = Some((HALO.into(), "Halo 3".into()));
         s.follow_name("Philip", 5.0);
-        s.take_effects();
-        s.input(Action::Activate, 6.0);
-        assert!(asked(&mut s).is_empty() && toast(&s) == "Close Halo 3 first");
+        assert!(asked(&mut s).is_empty() && toast(&s) == "Your gamertag changes when Halo 3 is closed");
+        s.xbox_event(Event::Ended { target: HALO.into(), code: Some(0), seconds: 700 }, 6.0);
+        assert_eq!(asked(&mut s), [Ask::Rename { xuid: "E030000000000001".into(), gamertag: "Sam".into() }]);
     }
 
     #[test]
@@ -1266,9 +1452,7 @@ pub(crate) mod tests {
             x.xenia.as_mut().unwrap().ours = false;
         }
         s.xbox_event(seen, 7.0);
-        assert_eq!(answers(&s)[0], "Make my profile", "and the game goes on");
-        s.input(Action::Back, 8.0);
-        s.take_effects();
+        assert!(asked(&mut s).iter().any(|a| matches!(a, Ask::Make { .. })), "and the game goes on");
         row(&mut s, Row::Xenia, Action::Activate, 9.0);
         assert!(asked(&mut s).is_empty(), "it is not updated");
         row(&mut s, Row::OwnXenia, Action::Activate, 10.0);

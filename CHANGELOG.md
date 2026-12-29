@@ -3,6 +3,29 @@
 What is under a version here is what its release says on GitHub. A version without a section here lists its commits
 there instead.
 
+## 0.8.6
+
+- **Everyone has their own Steam account.** Settings > Profile > Steam account links one to your profile or unlinks it,
+  and the friends, achievements, name and picture you see are those of that account. The first profile keeps the account
+  that Steam is signed in to. All others start without one, so link yours once.
+- A new profile asks for all it needs on one page, and makes the Xbox 360 profile with the same name by itself. A new
+  name is your new gamertag too, without asking.
+- **Thirteen new themes**, glossy ones of the late 2000s and some with flowers: Metro Aero, Frutiger Aero, Aero Glass,
+  Aqua, Dewdrops, City Lights, Daybreak, Fresh Leaves, Wildflowers, Peony Garden, Lavender Fields, Sunflower and
+  Rainforest. What they are made of can be chosen by itself too: glossy tiles, ten backgrounds, and the patterns
+  bubbles, soft lights, light ribbons, hills and clouds, flowers and leaves.
+- Personalise, and anything else on the dashboard, can be opened from the Guide while something is starting. It was
+  behind the launch screen before, which did not react to any button but B and could stay for minutes.
+- An Xbox 360 game started from the Guide over another program brings the dashboard along if it has something to ask.
+- Closing a game asks in a small window like the power menu, with the name of the game on the button.
+- "Stopped early" no longer appears for an Xbox 360 game that you closed yourself.
+- Signing out ends an Xbox 360 game that is running, after a warning about unsaved progress. It then goes to Home, which
+  has the first look of RX360 and nothing of whoever was there.
+- The names and optimised settings of Xbox 360 games are also fetched when Download artwork is off.
+- If the profiles cannot be copied before an update, a new gamertag or adding a profile from a file, nothing is changed.
+- A report no longer has the numbers of Xbox 360 profiles in it.
+- A damaged file with a profile can no longer use up the memory of the PC.
+
 ## 0.8.5
 
 - **Xbox 360 games.** Add a folder with your own games under Add a game > Xbox 360 games, and they are in My Games with

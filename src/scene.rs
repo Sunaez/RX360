@@ -38,6 +38,8 @@ pub enum Kind {
     Ring,
     /// One of `Pattern`, by its number in `dir`, from one colour at the top to another at the bottom.
     Pattern,
+    /// Light on a glossy surface, with the thickness of its rim in `dir`.
+    Gloss,
 }
 
 /// `path` is a file, `icon:name` or `logo:name` for a built-in one, or `side:size:text` for text turned to read downwards. The size is in design units.
@@ -199,6 +201,10 @@ impl Layer {
     pub(crate) fn ring(&mut self, g: &Group, r: [f64; 4], c: Rgba, radius: f64, thick: f64) {
         self.push(g, r, c, c, [(thick * g.s) as f32, 1.0], radius, Kind::Ring, None);
     }
+    /// The shine of a glossy surface, laid over what it is made of.
+    pub(crate) fn gloss(&mut self, g: &Group, r: [f64; 4], radius: f64, strength: f32) {
+        self.push(g, r, grey(1.0, strength), grey(1.0, strength), [g.s as f32, 1.0], radius, Kind::Gloss, None);
+    }
     /// Shades that go from one corner to the other, with round corners.
     pub(crate) fn slab(&mut self, g: &Group, r: [f64; 4], a: Rgba, b: Rgba, radius: f64) {
         self.push(g, r, a, b, [1.0, 1.0], radius, Kind::Fill, None);
@@ -319,6 +325,8 @@ fn solid(s: &State, (a, b): (Rgba, Rgba)) -> (Rgba, Rgba) {
             let m = std::array::from_fn(|i| (a[i] + b[i]) / 2.0);
             (m, m)
         }
+        // The light at the bottom looks brighter against a darker colour.
+        TileStyle::Gloss => (a, [b[0] * 0.80, b[1] * 0.80, b[2] * 0.80, b[3]]),
         TileStyle::Glass => ([a[0], a[1], a[2], 0.44], [b[0], b[1], b[2], 0.34]),
     }
 }
@@ -337,6 +345,10 @@ pub(crate) fn glassy(s: &State) -> bool {
     s.settings.tile_style == TileStyle::Glass && !s.settings.high_contrast
 }
 
+fn glossy(s: &State) -> bool {
+    s.settings.tile_style == TileStyle::Gloss && !s.settings.high_contrast
+}
+
 /// Pieces of glass stand a little apart, so that each has a rim of its own.
 const APART: f64 = 3.0;
 const ROUND: f64 = 20.0;
@@ -348,7 +360,13 @@ fn slab(l: &mut Layer, s: &State, g: &Group, r: [f64; 4], colours: (Rgba, Rgba),
         return l.ring(g, r, WHITE, 0.0, 2.0);
     }
     let (a, b) = styled(s, colours);
-    if glassy(s) { l.glass(g, r, a, b, ROUND, focus) } else { l.slab(g, r, a, b, roundness(s)) }
+    if glassy(s) {
+        return l.glass(g, r, a, b, ROUND, focus);
+    }
+    l.slab(g, r, a, b, roundness(s));
+    if glossy(s) {
+        l.gloss(g, r, roundness(s), 0.80 + 0.20 * focus as f32);
+    }
 }
 
 /// The background of a button or a row in a list, in the tile style the user chose.
@@ -361,7 +379,12 @@ pub(crate) fn panel(l: &mut Layer, s: &State, g: &Group, r: [f64; 4], on: bool, 
         let c = if on { [c[0], c[1], c[2], 0.62] } else { [0.0, 0.0, 0.0, dark * 0.62] };
         l.glass(g, r, c, c, (r[3] / 2.0).min(14.0), if on { 1.0 } else { 0.0 });
     } else {
-        l.round(g, r, if on { c } else { [0.0, 0.0, 0.0, dark] }, (r[3] / 2.0).min(roundness(s) * 0.7));
+        let radius = (r[3] / 2.0).min(roundness(s) * 0.7);
+        l.round(g, r, if on { c } else { [0.0, 0.0, 0.0, dark] }, radius);
+        // Less than on a tile, as there is writing all over it.
+        if glossy(s) && r[3] < 100.0 {
+            l.gloss(g, r, radius, if on { 0.55 } else { 0.24 });
+        }
     }
 }
 
@@ -487,6 +510,9 @@ fn tile_face(l: &mut Layer, s: &State, pics: Pictures, t: &Tile, g: &Group, r: [
             return l.rim(g, r, ROUND, focus);
         }
         l.photo(g, r, p, radius);
+        if glossy(s) {
+            l.gloss(g, r, radius, 0.45);
+        }
         if !label.is_empty() && named > 0.0 {
             let strip = [x, y + h - 30.0, w, 30.0];
             // The same round corners as the tile, but only at the bottom.
@@ -523,6 +549,8 @@ fn tab(l: &mut Layer, top: &mut Layer, s: &State, pics: Pictures, i: usize, g: &
     if let Some([x, y, ..]) = first.filter(|t| !s.shown(t)).map(|t| t.rect) {
         use crate::friends::Stage as F;
         let (title, text) = match s.friends.stage {
+            F::NotLinked if s.signed_out => ("See who is online", "Sign in to see your friends."),
+            F::NotLinked => ("See who is online", "Choose Friends to link your Steam account."),
             F::NoKey | F::Refused => ("See who is online", "Choose Friends to connect your Steam friends."),
             F::Busy => ("Asking Steam who is online", ""),
             F::Failed(why) => ("Friends", why),
@@ -753,7 +781,8 @@ pub fn build(s: &State, pics: Pictures, now: f64) -> Layers {
     }
     if s.settings.pattern != Pattern::None && !s.settings.high_contrast {
         let which = Pattern::ALL.iter().position(|p| *p == s.settings.pattern).unwrap_or(0) as f32;
-        base.push(&full, s.window, grey(1.0, 0.05), grey(1.0, 0.13), [which, 1.0], 0.0, Kind::Pattern, None);
+        let (top, bottom) = s.settings.pattern.strength();
+        base.push(&full, s.window, grey(1.0, top), grey(1.0, bottom), [which, 1.0], 0.0, Kind::Pattern, None);
     }
     base.backdrop = base.quads.len();
 
@@ -1118,7 +1147,7 @@ fn window(l: &mut Layer, s: &State, gd: &Guide, now: f64) {
         l.fill(g, [x, y, w, 1.0], grey(1.0, 0.5));
     }
     // The green ball with a question mark, or a yellow one that warns.
-    let warns = gd.inner == Some(Inner::SignOut);
+    let warns = gd.warns();
     let (rim, ball) = if warns { (hex(0xB57F00), hex(0xF2B705)) } else { (hex(0x4F8A12), hex(0x7DBB2A)) };
     l.round(g, [x + 13.0, y + 11.0, 28.0, 28.0], rim, 14.0);
     l.round(g, [x + 14.5, y + 12.0, 25.0, 24.0], ball, 12.0);
@@ -1126,7 +1155,7 @@ fn window(l: &mut Layer, s: &State, gd: &Guide, now: f64) {
     l.raw(g, if warns { "!" } else { "?" }, 20.0, 600, WHITE, x + 13.0, y + 11.0, Align::Centre, 28.0, 1);
     l.text(g, s.guide_heading(), 23.0, 400, WHITE, x + 52.0, y + 9.0, Align::Left, w - 70.0, 1);
     let all = s.guide_rows();
-    l.text(g, s.power_note(), 21.0, 400, soft, x + 26.0, y + POWER_HEAD + 22.0, Align::Left, w - 52.0, 5);
+    l.raw(g, &s.power_note(), 21.0, 400, soft, x + 26.0, y + POWER_HEAD + 22.0, Align::Left, w - 52.0, 5);
     for (i, r) in all.iter().enumerate() {
         let (y, on) = (power_top(all.len()) + i as f64 * POWER_ROW, i == gd.row());
         l.fill(g, [x, y, w, 1.0], line);
@@ -1140,7 +1169,7 @@ fn window(l: &mut Layer, s: &State, gd: &Guide, now: f64) {
     }
     let foot = &g.moved(0.0, y + h + 10.0 - 675.0);
     let next = button(l, foot, x + 4.0, "A", A, "Select");
-    button(l, foot, next, "B", B, if matches!(gd.inner, Some(Inner::Sure(_) | Inner::SignOut)) { "Back" } else { "Close" });
+    button(l, foot, next, "B", B, if matches!(gd.inner, Some(Inner::Sure(_) | Inner::SignOut | Inner::Close)) { "Back" } else { "Close" });
 }
 
 /// How far through the part from `a` to `b` this is, easing out.
@@ -1618,9 +1647,31 @@ mod tests {
         // The very first start.
         {
             let mut s = state(10);
-            s.profile = Some(crate::state::Profile { name: "Ann".into(), picture: None });
+            s.welcome = true;
+            s.steam_found(vec![crate::accounts::tests::account(1, "Ann")], Some(1));
             s.open_welcome(t);
             draw(&s, t + 1.0);
+            // A new profile, and the accounts it can have.
+            s.named_person("Zoe".into(), t + 1.0);
+            for n in 0..crate::accounts::FORM.len() {
+                if let Some(crate::shelf::Screen::Settings(_, l)) = s.screens.last_mut() {
+                    l.sel = n;
+                }
+                draw(&s, t + 2.0);
+            }
+            s.open_accounts(true, t + 2.0);
+            draw(&s, t + 3.0);
+            s.newcomer = None;
+            s.leave_screens(t + 3.0);
+            s.welcome = false;
+            s.adopt_steam();
+            s.open_accounts(false, t + 3.0);
+            draw(&s, t + 4.0);
+            s.link_steam(None, t + 4.0);
+            s.leave_screens(t + 4.0);
+            draw(&s, t + 5.0);
+            s.open_friends(t + 5.0);
+            draw(&s, t + 6.0);
         }
         // Signing out from there, and what the Guide offers afterwards.
         {

@@ -28,9 +28,11 @@ const SETTINGS: &str = "settings.json";
 const BOOK: &str = "library.json";
 const SAVES: &str = "saves/";
 const TILES: &str = "tiles/";
-/// As much as such an archive can hold, less some room for the list at its end.
-const MOST: u64 = u32::MAX as u64 - (64 << 20);
+/// As much as such an archive can hold, less the room for the list at its end.
+const MOST: u64 = u32::MAX as u64 - MOST_LIST;
 const MOST_FILES: usize = 60_000;
+/// The list at the end, which is read as a whole.
+const MOST_LIST: u64 = 64 << 20;
 /// Of what is not a saved game: settings and pictures.
 const LARGE: u64 = 64 << 20;
 
@@ -159,7 +161,7 @@ pub fn export(dir: &Path, who: &people::Person, name: &str, content: &Path) -> R
     if let Some(p) = wrong.first() {
         return Err(p.words());
     }
-    let about = Note { rx360: env!("CARGO_PKG_VERSION").into(), format: FORMAT, name: name.into(), plain: who.plain, xbox: who.xbox.clone() };
+    let about = Note { rx360: env!("CARGO_PKG_VERSION").into(), format: FORMAT, name: name.into(), plain: who.plain, xbox: who.xbox.clone().filter(|x| Xuid::parse(&x.xuid).is_some()) };
     let mut files = vec![];
     if home.is_dir() {
         for (n, p) in fs::read_dir(&home).into_iter().flatten().flatten().filter_map(|e| Some((e.file_name().to_str()?.to_string(), e.path()))) {
@@ -250,6 +252,9 @@ impl Pack {
         if start + len + 22 != size || n > MOST_FILES {
             return Err(bad("its list is not where it should be"));
         }
+        if len > MOST_LIST {
+            return Err(bad("its list is too long"));
+        }
         let mut list = vec![0; len as usize];
         f.seek(SeekFrom::Start(start))?;
         f.read_exact(&mut list)?;
@@ -310,15 +315,30 @@ impl Pack {
     }
 
     fn bytes(&self, p: &Part) -> io::Result<Vec<u8>> {
+        let mut b = vec![];
+        self.copy(p, &mut b)?;
+        Ok(b)
+    }
+
+    /// Bit by bit, as a saved game can be of any size.
+    fn copy(&self, p: &Part, to: &mut impl Write) -> io::Result<()> {
         let mut f = fs::File::open(&self.file)?;
         f.seek(SeekFrom::Start(p.at))?;
-        let mut b = vec![];
-        f.take(p.len).read_to_end(&mut b)?;
+        let (mut sum, mut from, mut some) = (crc32fast::Hasher::new(), f.take(p.len), vec![0; 64 << 10]);
+        loop {
+            match from.read(&mut some)? {
+                0 => break,
+                n => {
+                    sum.update(&some[..n]);
+                    to.write_all(&some[..n])?;
+                }
+            }
+        }
         // It was right a moment ago, but the file may be on a stick that was pulled out.
-        if crc32fast::hash(&b) != p.sum {
+        if sum.finalize() != p.sum {
             return Err(io::Error::other(format!("{} has changed", p.name)));
         }
-        Ok(b)
+        Ok(())
     }
 
     fn saves(&self) -> impl Iterator<Item = &Part> {
@@ -347,7 +367,7 @@ impl Pack {
             for p in self.saves() {
                 let to = new.join(&p.name[SAVES.len()..]);
                 fs::create_dir_all(to.parent().unwrap_or(&new)).map_err(words)?;
-                fs::write(to, self.bytes(p).map_err(words)?).map_err(words)?;
+                self.copy(p, &mut fs::File::create(to).map_err(words)?).map_err(words)?;
                 n += 1;
             }
             let there = at.exists();
@@ -588,6 +608,17 @@ mod tests {
             assert!(e.contains(why), "{:?}: {e}", files.iter().map(|f| f.0).collect::<Vec<_>>());
         }
         assert!(Pack::open(&d.join("none.zip")).is_err());
+        // One that says its list is larger than any can be. Nearly all of it is a hole, so it takes no room.
+        let (f, len) = (d.join("huge.zip"), (MOST_LIST + 1) as u32);
+        let mut end = b"PK\x05\x06\0\0\0\0\x01\0\x01\0".to_vec();
+        end.extend(len.to_le_bytes());
+        end.extend([0; 6]);
+        let mut h = fs::File::create(&f).unwrap();
+        h.seek(SeekFrom::Start(len as u64)).unwrap();
+        h.write_all(&end).unwrap();
+        said();
+        assert!(Pack::open(&f).unwrap_err().contains(odd));
+        assert!(said().iter().any(|l| l.contains("its list is too long")));
         // Cut short anywhere, or with any one byte changed, it is refused or still says the same.
         let f = made(&d, &[note, ("saves/a", b"some bytes")]);
         let (whole, good) = (fs::read(&f).unwrap(), Pack::open(&f).unwrap());

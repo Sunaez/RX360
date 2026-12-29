@@ -320,6 +320,7 @@ fn chooser(l: &mut Layer, s: &State, p: &Purpose, v: &List, g: &Group, now: f64)
         Purpose::XboxFolders => (t!("folders with games"), "Games in these folders are in My Games."),
         Purpose::XboxProfile => (t!("xbox 360 profile"), "These are in Xenia already, with their saved games."),
         Purpose::Country => (t!("country"), "Some games ask the console where it is."),
+        Purpose::Steam { .. } => (t!("steam account"), "Everyone who has used Steam on this PC. Sign in to Steam with another account once, and it is listed here too."),
         Purpose::GameLanguage => (t!("language of games"), "For games that have more than one."),
     };
     l.raw(g, &title, 44.0, 300, WHITE, LIST_X, 40.0, Align::Left, 900.0, 1);
@@ -336,7 +337,7 @@ fn chooser(l: &mut Layer, s: &State, p: &Purpose, v: &List, g: &Group, now: f64)
         l.raw(clip, &c.label, 20.0, 400, WHITE, LIST_X + 58.0, y + 9.0, Align::Left, 780.0, 1);
         l.text(clip, c.note, 16.0, 400, grey(1.0, 0.7), LIST_X + 850.0, y + 12.0, Align::Right, 250.0, 1);
     }
-    if s.scanning_apps && !p.is_xbox() {
+    if s.scanning_apps && !p.is_xbox() && !matches!(p, Purpose::Steam { .. }) {
         l.text(g, "Looking for more apps", 17.0, 400, grey(1.0, 0.8), 899.0, 660.0, Align::Right, 300.0, 1);
     }
     let x = button(l, g, 112.0, "A", A, "Choose");
@@ -361,6 +362,12 @@ fn friends(l: &mut Layer, s: &State, v: &List, g: &Group, now: f64) {
             line(l, 4, "The key stays on this PC. Do not show it to anyone.");
             let x = button(l, g, 112.0, "A", A, "Open website");
             let x = button(l, g, x, "X", X, "Paste key");
+            button(l, g, x, "B", B, "Back");
+            return;
+        }
+        Stage::NotLinked => {
+            line(l, 0, if s.signed_out { "Sign in to see your friends." } else { "Link your Steam account to see your own friends here." });
+            let x = button(l, g, 112.0, "A", A, if s.signed_out { "Sign In" } else { "Link account" });
             button(l, g, x, "B", B, "Back");
             return;
         }
@@ -768,7 +775,10 @@ fn preview(l: &mut Layer, s: &State, on: Item, pics: Pictures, g: &Group) {
         t.tiles.iter().filter(|t| t.rect[1] + t.rect[3] < 400.0).for_each(|t| tile(l, s, pics, t, &small, 0.0));
     }
     // Swatches of the colours on offer, in two rows.
-    let spot = |i: usize, n: usize| [x + (i % n.div_ceil(2)) as f64 * 34.0, 104.0 + (i / n.div_ceil(2)) as f64 * 34.0, 28.0, 28.0];
+    let spot = |i: usize, n: usize| {
+        let step = (516.0 / n.div_ceil(2) as f64).min(34.0);
+        [x + (i % n.div_ceil(2)) as f64 * step, 104.0 + (i / n.div_ceil(2)) as f64 * 34.0, step - 6.0, 28.0]
+    };
     let around = |[x, y, w, h]: [f64; 4]| [x - 3.0, y - 3.0, w + 6.0, h + 6.0];
     if on == Item::Background {
         for (i, (name, c)) in THEMES.iter().enumerate() {
@@ -812,7 +822,7 @@ fn welcome(l: &mut Layer, s: &State, v: &List, g: &Group) {
         panel(l, s, g, r, i == v.sel, 0.38);
         let k = 128.0;
         let art = [x + (w - k) / 2.0, y + 20.0, k, k];
-        let steam = s.profile.as_ref();
+        let steam = s.steam_now.and_then(|id| s.account(id)).map(|a| &a.profile);
         let (name, what) = match c {
             Welcome::Steam => {
                 gamer(l, s, g, art, steam.and_then(|p| p.picture.as_ref()).map(|p| file(p)));
@@ -858,8 +868,7 @@ fn people(l: &mut Layer, s: &State, v: &List, pics: Pictures, g: &Group) {
         let current = p.id == s.people.current;
         let picture = if current { pics("gamer") } else { p.picture.as_ref().map(|p| file(p)) };
         gamer(l, s, g, art, picture);
-        // The first profile is the one of the Steam account, unless it was chosen otherwise.
-        if p.id.is_empty() && !p.plain && s.profile.is_some() {
+        if p.linked().is_some() {
             steam_mark(l, g, r);
         }
         l.raw(g, &s.person_name(i), 18.0, 600, WHITE, x + 8.0, y + h - 60.0, Align::Centre, w - 16.0, 1);
@@ -948,11 +957,11 @@ pub fn question(l: &mut Layer, s: &State, now: f64) {
     l.fill(g, [x, y, w, 5.0], accent(s));
     l.raw(g, &q.title, 27.0, 300, hex(0x222527), x + 28.0, y + 24.0, Align::Left, w - 56.0, 1);
     l.raw(g, &q.text, 17.0, 400, hex(0x454B4E), x + 28.0, y + 70.0, Align::Left, w - 56.0, 3);
-    for (i, (label, _)) in q.answers.iter().enumerate() {
+    for (i, a) in q.answers.iter().enumerate() {
         let on = i == q.sel;
         let r = [x + 28.0, rows + i as f64 * ASK_ROW, w - 56.0, ASK_ROW - 6.0];
         l.fill(g, r, if on { accent(s) } else { hex(0xD3DADD) });
-        l.text(g, label, 18.0, 600, if on { WHITE } else { hex(0x333638) }, r[0] + 16.0, r[1] + 7.0, Align::Left, r[2] - 32.0, 1);
+        l.raw(g, &s.answer_label(a), 18.0, 600, if on { WHITE } else { hex(0x333638) }, r[0] + 16.0, r[1] + 7.0, Align::Left, r[2] - 32.0, 1);
     }
 }
 

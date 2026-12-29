@@ -33,13 +33,19 @@ pub const ACCENTS: [(&str, Rgb); 24] = [
 ];
 
 /// Background colours from the top, a little below the middle, and the bottom.
-pub const THEMES: [(&str, [Rgb; 3]); 26] = [
+pub const THEMES: [(&str, [Rgb; 3]); 36] = [
     ("Silver", [[60, 65, 67], [102, 107, 109], [199, 201, 200]]),
     ("Slate", [[30, 38, 46], [66, 80, 92], [150, 166, 176]]),
     ("Storm", [[16, 20, 28], [50, 60, 78], [122, 134, 152]]),
     ("Midnight", [[10, 12, 16], [22, 26, 34], [48, 56, 70]]),
     ("Carbon", [[18, 18, 20], [38, 39, 42], [74, 76, 80]]),
     ("Black", [[0, 0, 0], [8, 8, 8], [22, 22, 22]]),
+    ("Aero", [[4, 32, 58], [8, 104, 132], [104, 184, 110]]),
+    ("Meadow", [[18, 92, 176], [116, 186, 224], [74, 150, 38]]),
+    ("Sky", [[14, 78, 160], [62, 146, 212], [134, 190, 226]]),
+    ("Aqua", [[0, 52, 100], [0, 128, 178], [78, 184, 196]]),
+    ("Dew", [[6, 56, 54], [20, 138, 112], [126, 196, 148]]),
+    ("Spring", [[34, 84, 10], [104, 158, 26], [158, 192, 78]]),
     ("Emerald", [[4, 20, 6], [14, 74, 16], [120, 190, 60]]),
     ("Forest", [[10, 34, 20], [24, 70, 42], [118, 160, 112]]),
     ("Moss", [[26, 30, 14], [72, 82, 34], [164, 170, 96]]),
@@ -53,10 +59,14 @@ pub const THEMES: [(&str, [Rgb; 3]); 26] = [
     ("Neon", [[10, 4, 30], [64, 12, 112], [222, 40, 168]]),
     ("Twilight", [[8, 10, 34], [44, 38, 92], [196, 120, 150]]),
     ("Dusk", [[24, 28, 52], [92, 60, 98], [226, 150, 120]]),
+    ("Lavender", [[48, 36, 92], [112, 96, 172], [176, 154, 212]]),
+    ("Peony", [[88, 20, 60], [194, 74, 122], [232, 158, 182]]),
     ("Sakura", [[66, 28, 50], [158, 74, 110], [244, 178, 196]]),
     ("Wine", [[32, 4, 16], [92, 14, 42], [184, 84, 102]]),
     ("Ember", [[42, 10, 12], [104, 28, 24], [206, 112, 62]]),
     ("Sunset", [[48, 16, 62], [178, 54, 76], [250, 164, 84]]),
+    ("Daybreak", [[36, 84, 150], [150, 152, 184], [234, 160, 94]]),
+    ("Sunflower", [[112, 58, 6], [204, 130, 18], [228, 176, 66]]),
     ("Copper", [[38, 20, 12], [122, 64, 34], [216, 146, 92]]),
     ("Coffee", [[26, 16, 10], [74, 48, 32], [176, 138, 100]]),
     ("Sand", [[70, 54, 34], [150, 118, 76], [226, 202, 158]]),
@@ -80,7 +90,7 @@ macro_rules! choices {
 }
 choices!(
     /// Drawn over the colours of the background by the graphics card.
-    Pattern { None = "None", Dots = "Dots", Stripes = "Stripes", Squares = "Squares", Rings = "Rings", Waves = "Waves", Hexagons = "Hexagons" }
+    Pattern { None = "None", Dots = "Dots", Stripes = "Stripes", Squares = "Squares", Rings = "Rings", Waves = "Waves", Hexagons = "Hexagons", Bubbles = "Bubbles", Bokeh = "Soft lights", Ribbons = "Light ribbons", Hills = "Hills and clouds", Flowers = "Flowers", Leaves = "Leaves" }
 );
 choices!(Corners { Square = "Square", Soft = "Soft", Round = "Round" });
 choices!(
@@ -102,6 +112,21 @@ choices!(
     /// Where websites open. One in a window of its own can be closed without touching other tabs.
     Sites { Window = "In their own window", Browser = "In a browser tab" }
 );
+
+impl Pattern {
+    /// How strongly it covers the background, at the top and at the bottom.
+    pub fn strength(self) -> (f32, f32) {
+        match self {
+            // These have light and shade of their own.
+            Pattern::Bubbles => (0.30, 0.46),
+            Pattern::Bokeh => (0.26, 0.40),
+            Pattern::Ribbons | Pattern::Hills => (0.50, 0.42),
+            Pattern::Flowers => (0.16, 0.42),
+            Pattern::Leaves => (0.14, 0.36),
+            _ => (0.05, 0.13),
+        }
+    }
+}
 
 impl Corners {
     pub fn radius(self) -> f64 {
@@ -166,6 +191,19 @@ pub fn built_in() -> Vec<Look> {
     vec![
         Look::default(),
         look("Metro", "Silver", "Green", Flat, Square, 3, P::None),
+        look("Metro Aero", "Sky", "Blue", Gloss, Square, 3, P::Ribbons),
+        look("Frutiger Aero", "Meadow", "Lime", Gloss, Round, 6, P::Hills),
+        look("Aero Glass", "Aero", "Teal", Glass, Round, 0, P::Ribbons),
+        look("Aqua", "Aqua", "Sky", Gloss, Round, 6, P::Bubbles),
+        look("Dewdrops", "Dew", "Mint", Glass, Round, 0, P::Bubbles),
+        look("City Lights", "Twilight", "Purple", Gloss, Soft, 3, P::Bokeh),
+        look("Daybreak", "Daybreak", "Orange", Glass, Round, 0, P::Bokeh),
+        look("Fresh Leaves", "Spring", "Green", Gloss, Round, 6, P::Leaves),
+        look("Wildflowers", "Meadow", "Violet", Gloss, Soft, 6, P::Flowers),
+        look("Peony Garden", "Peony", "Rose", Gloss, Round, 6, P::Flowers),
+        look("Lavender Fields", "Lavender", "Violet", Gradient, Soft, 3, P::Hills),
+        look("Sunflower", "Sunflower", "Amber", Gradient, Round, 6, P::Flowers),
+        look("Rainforest", "Forest", "Mint", Glass, Round, 0, P::Leaves),
         look("First Generation", "Emerald", "Lime", Gradient, Soft, 3, P::Rings),
         one_colour(look("Blackout", "Black", "Green", Flat, Square, 0, P::None)),
         look("Next Generation", "Carbon", "Green", Gradient, Soft, 6, P::None),
@@ -307,6 +345,22 @@ mod tests {
         for a in ACCENTS {
             assert_eq!(under_white(a.1, 2.8), a.1, "{} is dark enough for white letters", a.0);
         }
+    }
+
+    #[test]
+    fn every_pattern_and_tile_style_has_a_theme_that_shows_it() {
+        let all = built_in();
+        for p in Pattern::ALL {
+            assert!(all.iter().any(|l| l.pattern == *p), "{}", p.name());
+            let (top, bottom) = p.strength();
+            assert!(top > 0.0 && bottom > 0.0 && top.max(bottom) <= 0.5, "{} leaves the writing on it readable", p.name());
+        }
+        for t in [TileStyle::Gradient, TileStyle::Flat, TileStyle::Glass, TileStyle::Gloss] {
+            assert!(all.iter().any(|l| l.tile_style == t));
+        }
+        // The shader knows them by their number.
+        assert_eq!(Pattern::ALL.iter().position(|p| *p == Pattern::Bubbles), Some(7));
+        assert_eq!(Pattern::ALL.iter().position(|p| *p == Pattern::Leaves), Some(12));
     }
 
     #[test]

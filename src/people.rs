@@ -1,11 +1,13 @@
 //! Several people on one PC, each with pins, history and a look of their own. The first of them has
 //! what was there all along; the others get folders of their own beside it.
 use crate::{
+    accounts::Newcomer,
     anim::Tween,
     audio::Sound,
     library::{Book, Problem},
     lists::{Answer, EntryFor, List, Question},
     looks::ACCENTS,
+    note,
     shelf::Screen,
     state::{Action, Effect, Settings, State},
     t,
@@ -24,11 +26,20 @@ pub struct Person {
     pub name: String,
     /// Has no Steam picture standing in for one of their own.
     pub plain: bool,
-    /// Who they are in Xbox 360 games.
+    /// The number of their Steam account. Zero if they want none, and nothing if that was never decided.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub steam: Option<u64>,
+    /// Who they are in Xbox 360 games. It has no number until Xenia is there to have it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub xbox: Option<crate::xbox::work::Id>,
     #[serde(skip)]
     pub picture: Option<PathBuf>,
+}
+
+impl Person {
+    pub fn linked(&self) -> Option<u64> {
+        self.steam.filter(|id| *id != 0)
+    }
 }
 
 /// `profiles.json`
@@ -130,6 +141,26 @@ pub fn personal(s: &Settings) -> Settings {
     shared(&Settings::default(), s.clone())
 }
 
+/// What someone starts with who has chosen nothing yet: the look of the launcher, but in the language and
+/// with the size of letters that are in use now.
+fn fresh(now: &Settings) -> Settings {
+    Settings {
+        language: now.language.clone(),
+        text_size: now.text_size,
+        high_contrast: now.high_contrast,
+        motion: now.motion,
+        clock_24: now.clock_24,
+        buttons: now.buttons,
+        ..Default::default()
+    }
+}
+
+/// Save only what belongs to the PC, as nobody is signed in.
+pub fn save_shared(dir: &Path, s: &Settings) -> Result<(), String> {
+    let first: Settings = crate::library::read_kept(&dir.join("settings.json")).map_err(|p| p.words())?.unwrap_or_default();
+    crate::library::save(&dir.join("settings.json"), &shared(s, first))
+}
+
 /// Nothing if this is the first start.
 pub fn settings(dir: &Path, id: &str, problems: &mut Vec<Problem>) -> Option<Settings> {
     let first: Option<Settings> = read(&dir.join("settings.json"), problems);
@@ -143,8 +174,7 @@ pub fn save_settings(dir: &Path, id: &str, s: &Settings) -> Result<(), String> {
     if !id.is_empty() {
         crate::library::save(&home(dir, id).join("settings.json"), s)?;
         // The first one's own choices are in there too, so a damaged file is not simply replaced.
-        let first: Settings = crate::library::read_kept(&dir.join("settings.json")).map_err(|p| p.words())?.unwrap_or_default();
-        return crate::library::save(&dir.join("settings.json"), &shared(s, first));
+        return save_shared(dir, s);
     }
     crate::library::save(&dir.join("settings.json"), s)
 }
@@ -153,8 +183,7 @@ pub fn book(dir: &Path, id: &str) -> Result<Book, Problem> {
     crate::library::read_kept(&home(dir, id).join("library.json")).map(Option::unwrap_or_default)
 }
 
-/// Make a folder for someone new. They start with the look of the launcher, but in the language and
-/// with the size of letters that are in use now.
+/// Make a folder for someone new.
 pub fn add(dir: &Path, people: &mut People, name: &str, now: &Settings) -> Result<String, String> {
     let taken = |n: &usize| people.list.iter().any(|p| p.id == n.to_string()) || home(dir, &n.to_string()).exists();
     let n = (2..).find(|n| !taken(n)).unwrap_or(2);
@@ -164,13 +193,7 @@ pub fn add(dir: &Path, people: &mut People, name: &str, now: &Settings) -> Resul
         gamertag: name.into(),
         accent: ACCENTS[(n - 1) * 5 % ACCENTS.len()].1,
         background: "silver".into(),
-        language: now.language.clone(),
-        text_size: now.text_size,
-        high_contrast: now.high_contrast,
-        motion: now.motion,
-        clock_24: now.clock_24,
-        buttons: now.buttons,
-        ..Default::default()
+        ..fresh(now)
     };
     crate::library::save(&home(dir, &id).join("settings.json"), &s)?;
     people.list.push(Person { id: id.clone(), name: name.into(), ..Default::default() });
@@ -206,7 +229,7 @@ impl State {
     }
 
     pub fn welcome_choices(&self) -> Vec<Welcome> {
-        let steam = self.profile.is_some().then_some(Welcome::Steam);
+        let steam = self.steam_now.is_some().then_some(Welcome::Steam);
         steam.into_iter().chain([Welcome::Default, Welcome::Create]).collect()
     }
 
@@ -215,17 +238,23 @@ impl State {
         if self.welcome { self.welcome_choices().len() } else { (self.people.list.len() + 1).min(MOST) }
     }
 
-    /// Start with this name, or with Steam's if it is empty.
-    pub(crate) fn welcome_as(&mut self, name: String, now: f64) {
+    /// Start as this one. Without a name it is that of the Steam account.
+    pub(crate) fn welcome_as(&mut self, new: Newcomer, now: f64) {
         self.welcome = false;
-        let plain = !name.is_empty();
-        self.settings.gamertag = name;
         let id = self.people.current.clone();
         if let Some(p) = self.people.list.iter_mut().find(|p| p.id == id) {
-            p.plain = plain;
+            (p.plain, p.steam) = (!new.name.is_empty() && new.steam.is_none(), Some(new.steam.unwrap_or(0)));
         }
+        self.settings.gamertag = new.name;
+        self.start_afresh();
+        let mut xbox = new.xbox;
+        if xbox.gamertag.is_empty() {
+            xbox = self.default_xbox(&self.gamertag());
+        }
+        self.set_xbox_id(xbox);
+        self.make_pending();
         self.note_name();
-        self.pop_screen(now);
+        self.leave_screens(now);
         self.fx.extend([Effect::SaveSettings, Effect::SavePeople, Effect::SteamPicture]);
         self.signing_in(now);
     }
@@ -245,10 +274,24 @@ impl State {
         self.push_screen(Screen::People(List { sel, scroll: Tween::fixed(0.0), opened: now }), now);
     }
 
-    /// Nobody is playing until someone is chosen. What is open stays open.
+    /// Nobody is playing until someone is chosen, and nothing of whoever was is left to see. An Xbox 360
+    /// game is ended, as it would go on saving to their profile. Whatever else is open stays open.
     pub(crate) fn sign_out(&mut self, now: f64) {
+        self.note_name();
+        note!(Info, "profile", "signed out"; xbox_game = self.xbox.running.as_ref().map_or("none", |r| &r.0));
+        self.end_xbox();
         self.signed_out = true;
         self.leave_screens(now);
+        self.leaving = None;
+        (self.settings, self.book) = (shared(&self.settings, fresh(&self.settings)), Book::default());
+        self.kept.clear();
+        self.shows.clear();
+        self.start_afresh();
+        self.history_changed();
+        if let Some(i) = self.layout.tabs.iter().position(|t| t.key == "home") {
+            self.go_tab(i, now);
+        }
+        self.fx.extend([Effect::ShowLauncher, Effect::Style, Effect::Sounds, Effect::Pictures]);
         self.say("Signed out", now);
     }
 
@@ -261,7 +304,7 @@ impl State {
     pub fn person_name(&self, i: usize) -> String {
         let p = &self.people.list[i];
         match p {
-            _ if p.id == self.people.current => self.gamertag(),
+            _ if p.id == self.people.current && !self.signed_out => self.gamertag(),
             _ if !p.name.is_empty() => p.name.clone(),
             _ => crate::platform::user_name(),
         }
@@ -269,6 +312,9 @@ impl State {
 
     /// The name on the list follows the one in the settings.
     pub fn note_name(&mut self) {
+        if self.signed_out {
+            return;
+        }
         let name = self.gamertag();
         let id = self.people.current.clone();
         if let Some(p) = self.people.list.iter_mut().find(|p| p.id == id && p.name != name) {
@@ -284,8 +330,8 @@ impl State {
             let Some(&choice) = self.welcome_choices().get(sel).filter(|_| a == Action::Activate) else { return };
             self.play(Sound::Select);
             return match choice {
-                Welcome::Steam => self.welcome_as(String::new(), now),
-                Welcome::Default => self.welcome_as(crate::platform::user_name(), now),
+                Welcome::Steam => self.welcome_as(Newcomer { steam: self.steam_now, ..Default::default() }, now),
+                Welcome::Default => self.welcome_as(Newcomer { name: crate::platform::user_name(), ..Default::default() }, now),
                 Welcome::Create => self.open_entry(EntryFor::Person, String::new(), now),
             };
         }
@@ -296,10 +342,7 @@ impl State {
             }
             (Action::Activate, Some(p)) => {
                 self.play(Sound::Select);
-                if p.id == self.people.current {
-                    if std::mem::take(&mut self.signed_out) {
-                        self.signing_in(now);
-                    }
+                if p.id == self.people.current && !self.signed_out {
                     self.leave_screens(now);
                 } else {
                     self.fx.push(Effect::Switch(p.id));
@@ -336,8 +379,11 @@ impl State {
         (self.settings, self.book, self.people.current) = (settings, book, id);
         self.kept.clear();
         self.shows.clear();
+        self.start_afresh();
         self.history_changed();
         self.note_name();
+        self.make_pending();
+        self.first_friends(now);
         self.signing_in(now);
         let key = if self.settings.start_section.is_empty() { "home" } else { &self.settings.start_section };
         if let Some(i) = self.layout.tabs.iter().position(|t| t.key == key) {
@@ -404,9 +450,12 @@ mod tests {
     fn the_first_start_offers_steam_a_default_and_a_new_profile() {
         let mut s = state();
         assert_eq!(s.welcome_choices(), [Welcome::Default, Welcome::Create], "no Steam on this PC");
-        s.profile = Some(crate::state::Profile { name: "Ann".into(), picture: None });
+        s.welcome = true;
+        s.steam_found(vec![crate::accounts::tests::account(5, "Ann")], Some(5));
+        assert_eq!(s.steam_id(), None, "it is only offered");
         s.open_welcome(1.0);
         s.input(Action::Activate, 2.0);
+        assert_eq!((s.steam_id(), s.xbox_id().unwrap().gamertag.as_str()), (Some(5), "Ann"));
         assert!(s.screens.is_empty() && !s.people.list[0].plain && s.gamertag() == "Ann");
         assert!(s.take_effects().contains(&Effect::SavePeople), "so it is not asked again");
 
@@ -421,6 +470,9 @@ mod tests {
         s.input(Action::Activate, 20.0);
         "Bo".chars().for_each(|c| s.type_char(c));
         s.finish_entry(21.0);
+        let n = s.newcomer.as_mut().unwrap();
+        assert_eq!(n.steam.take(), Some(5), "nobody has it, so it is a good guess");
+        s.input(Action::Activate, 22.0);
         assert!(s.people.list.len() == 1 && s.people.list[0].plain && s.gamertag() == "Bo" && s.screens.is_empty());
     }
 

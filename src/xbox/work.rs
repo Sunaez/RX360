@@ -12,7 +12,7 @@ use super::{
 use crate::{library::Game, note};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     fs,
     io::{Read as _, Seek, SeekFrom},
     path::{Path, PathBuf},
@@ -67,15 +67,35 @@ pub enum Ask {
     Look,
     /// Get the newest Xenia, if there is a newer one. By hand, one the user went back from counts too.
     Update { by_hand: bool },
-    Make(Id),
+    /// Make a profile for this one of the people here.
+    Make { who: String, id: Id },
     Rename { xuid: String, gamertag: String },
     Start(Box<Start>),
-    /// End the Xenia that plays this, when there is no window to close.
+    /// End the Xenia that plays this, whatever it is doing.
     Stop(String),
 }
 
-/// The game that is to be ended.
-static STOP: Mutex<Option<String>> = Mutex::new(None);
+/// The games that are to be ended.
+static STOP: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+/// Take note of what has to be known in the order it was asked for. Call this before the work goes to a
+/// thread of its own: a game that is still being got ready must not miss that it is to be ended.
+pub fn heed(ask: &Ask) {
+    match ask {
+        // An order for the last time it was played says nothing about this time.
+        Ask::Start(s) => _ = stopped(&s.target),
+        Ask::Stop(target) => {
+            note!(Info, "xbox.play", "the game is to be ended"; game = target);
+            STOP.lock().unwrap().insert(target.clone());
+        }
+        _ => {}
+    }
+}
+
+/// Whether this is to be ended. The order is carried out only once.
+fn stopped(target: &str) -> bool {
+    STOP.lock().unwrap().remove(target)
+}
 
 #[derive(Debug, PartialEq)]
 pub enum Event {
@@ -91,8 +111,8 @@ pub enum Event {
     /// All games were looked for: how many there are.
     Found(usize),
     Pages(HashMap<String, Read>),
-    Made(Result<Id, String>),
-    Renamed(Result<String, String>),
+    Made { who: String, made: Result<Id, String> },
+    Renamed { xuid: String, renamed: Result<String, String> },
     /// The game could not even be started.
     NotStarted { target: String, why: String },
     Ended { target: String, code: Option<i32>, seconds: u64 },
@@ -121,12 +141,13 @@ pub fn run(sites: &Sites, dir: &Path, kept: &Kept, ask: Ask, send: impl Fn(Event
             });
             send(e);
         }
-        Ask::Make(id) => _ = send(Event::Made(make(dir, kept, id))),
-        Ask::Rename { xuid, gamertag } => _ = send(Event::Renamed(rename(dir, kept, &xuid, &gamertag))),
-        Ask::Stop(target) => {
-            note!(Info, "xbox.play", "the user ends the game"; game = target);
-            *STOP.lock().unwrap() = Some(target);
+        Ask::Make { who, id } => _ = send(Event::Made { who, made: make(dir, kept, id) }),
+        Ask::Rename { xuid, gamertag } => {
+            let renamed = rename(dir, kept, &xuid, &gamertag);
+            send(Event::Renamed { xuid, renamed });
         }
+        // That is noted already.
+        Ask::Stop(_) => {}
         Ask::Start(s) => {
             let target = s.target.clone();
             send(play(dir, kept, *s).unwrap_or_else(|why| {
@@ -231,7 +252,7 @@ fn wait(child: &mut Child, target: &str) -> std::io::Result<ExitStatus> {
         if let Some(s) = child.try_wait()? {
             return Ok(s);
         }
-        if STOP.lock().unwrap().take_if(|t| t == target).is_some() {
+        if stopped(target) {
             child.kill()?;
         }
         std::thread::sleep(Duration::from_millis(200));
@@ -256,9 +277,12 @@ fn play(dir: &Path, kept: &Kept, s: Start) -> Result<Event, String> {
     // What it wrote last time says nothing about this time.
     let log = if known.has("log_file") { log_file(dir) } else { x.exe.with_file_name("xenia.log") };
     let _ = fs::remove_file(&log);
+    // Someone may have signed out in the meantime.
+    if stopped(&s.target) {
+        note!(Info, "xbox.play", "ended before Xenia was started"; game = s.target);
+        return Ok(Event::Ended { target: s.target, code: None, seconds: 0 });
+    }
     note!(Info, "xbox.play", "starting Xenia"; game = s.target, program = x.exe.display(), arguments = config::line(&args));
-    // An order that came too late last time.
-    STOP.lock().unwrap().take_if(|t| *t == s.target);
     let since = Instant::now();
     let mut child = crate::platform::run(&x.exe, &args).map_err(|e| e.to_string())?;
     let pid = child.id();
@@ -296,8 +320,9 @@ fn errors_in(log: &Path) -> Vec<String> {
 }
 
 /// The games in these folders: at once what is known of them, then again whenever there is more to show.
-/// `send` gets the games and what is known of their settings.
-pub fn games(site: (&str, &str), dir: &Path, folders: &[PathBuf], online: bool, send: impl Fn(Vec<Game>, Option<HashMap<String, Read>>) -> bool) -> usize {
+/// `send` gets the games and what is known of their settings. Names and settings are looked for whatever the
+/// choice about artwork is, as games need them to run well.
+pub fn games(site: (&str, &str), dir: &Path, folders: &[PathBuf], send: impl Fn(Vec<Game>, Option<HashMap<String, Read>>) -> bool) -> usize {
     let cache = xenia::cache(dir);
     let mut before = library::before(&cache);
     if folders.is_empty() && before.is_empty() {
@@ -320,7 +345,7 @@ pub fn games(site: (&str, &str), dir: &Path, folders: &[PathBuf], online: bool, 
     if found != before {
         wanted = show(&found, &names, &pages).1;
     }
-    if !online || found.is_empty() {
+    if found.is_empty() {
         return wanted.len();
     }
     if old && let Some(n) = names::fetch(site.0, &cache) {
@@ -351,6 +376,7 @@ mod tests {
 
     fn ask(sites: &Sites, d: &Path, kept: &Kept, a: Ask) -> Vec<Event> {
         let all = RefCell::new(vec![]);
+        heed(&a);
         run(sites, d, kept, a, |e| {
             all.borrow_mut().push(e);
             true
@@ -374,10 +400,11 @@ mod tests {
         kept.switch("9f27f98");
         let got = ask(&sites, &d, &kept, Ask::Look);
         assert!(matches!(&got[..], [Event::Seen(s), Event::Known(k)] if s.xenia.is_some() && s.profiles.is_empty() && k.has("vsync")));
-        let got = ask(&sites, &d, &kept, Ask::Make(me()));
-        let [Event::Made(Ok(id))] = &got[..] else { panic!("{got:?}") };
+        let got = ask(&sites, &d, &kept, Ask::Make { who: "2".into(), id: me() });
+        let [Event::Made { who, made: Ok(id) }] = &got[..] else { panic!("{got:?}") };
+        assert_eq!(who, "2");
         assert_eq!((id.xuid.len(), id.gamertag.as_str()), (16, "Tester"));
-        assert_eq!(ask(&sites, &d, &kept, Ask::Rename { xuid: id.xuid.clone(), gamertag: "Other".into() }), [Event::Renamed(Ok("Other".into()))]);
+        assert_eq!(ask(&sites, &d, &kept, Ask::Rename { xuid: id.xuid.clone(), gamertag: "Other".into() }), [Event::Renamed { xuid: id.xuid.clone(), renamed: Ok("Other".into()) }]);
         let seen = Seen::of(&d, &kept);
         assert_eq!((seen.profiles[0].id.to_string(), seen.profiles[0].gamertag.as_str()), (id.xuid.clone(), "Other"));
         assert_eq!(ask(&sites, &d, &kept, Ask::Update { by_hand: true }), [Event::Newest("9f27f98".into())]);
@@ -470,6 +497,32 @@ mod tests {
         assert!(matches!(&ask(&nowhere(), &d, &Kept::default(), Ask::Start(Box::new(game(&d))))[0], Event::NotStarted { why, .. } if why.contains("Xenia")));
     }
 
+    /// Someone signs out while the game is still being got ready.
+    #[cfg(unix)]
+    #[test]
+    fn a_game_that_is_ended_before_it_starts_does_not_start() {
+        let d = dir("work-early");
+        let kept = pretend(&d, r#"touch "$(dirname "$0")/ran"; exec sleep 5"#);
+        let mut s = game(&d);
+        s.target = "xenia:4D5307E8".into();
+        let (start, stop) = (Ask::Start(Box::new(s.clone())), Ask::Stop(s.target.clone()));
+        // Both are given, in this order, before the first has got anywhere.
+        heed(&start);
+        heed(&stop);
+        let got = std::sync::Mutex::new(vec![]);
+        let send = |e| {
+            got.lock().unwrap().push(e);
+            true
+        };
+        run(&nowhere(), &d, &kept, stop, &send);
+        run(&nowhere(), &d, &kept, start.clone(), &send);
+        assert!(matches!(&got.lock().unwrap()[0], Event::Ended { code: None, seconds: 0, .. }));
+        assert!(!d.join("own/ran").exists());
+        // The next time it is wanted again.
+        heed(&start);
+        assert!(!stopped(&s.target));
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_xenia_that_hangs_can_be_ended() {
@@ -499,21 +552,21 @@ mod tests {
             "/Some-Game-3.md" => Some(wiki::tests::PAGE.as_bytes().to_vec()),
             _ => None,
         });
-        let see = |folders: &[PathBuf], online: bool| {
+        let see = |folders: &[PathBuf]| {
             let all = RefCell::new(vec![]);
-            let n = games((&site, &site), &d, folders, online, |g, p| {
+            let n = games((&site, &site), &d, folders, |g, p| {
                 all.borrow_mut().push((g.iter().map(|g| g.title.clone()).collect::<Vec<_>>(), p.map_or(0, |p| p.len())));
                 true
             });
             (n, all.into_inner())
         };
         let one = |t: &str| vec![t.to_string()];
-        assert_eq!(see(&[], true), (0, vec![(vec![], 0)]), "nobody is asked anything without a folder with games");
+        assert_eq!(see(&[]), (0, vec![(vec![], 0)]), "nobody is asked anything without a folder with games");
         assert!(asked.lock().unwrap().is_empty());
-        assert_eq!(see(std::slice::from_ref(&g), true), (1, vec![(vec![], 0), (one("sg3"), 0), (one("Some Game 3"), 0), (one("Some Game 3"), 1)]));
+        assert_eq!(see(std::slice::from_ref(&g)), (1, vec![(vec![], 0), (one("sg3"), 0), (one("Some Game 3"), 0), (one("Some Game 3"), 1)]));
         asked.lock().unwrap().clear();
-        assert_eq!(see(std::slice::from_ref(&g), true), (1, vec![(one("Some Game 3"), 1)]), "the next time it is all there");
+        assert_eq!(see(std::slice::from_ref(&g)), (1, vec![(one("Some Game 3"), 1)]), "the next time it is all there");
         assert!(asked.lock().unwrap().is_empty());
-        assert_eq!(see(&[], true), (0, vec![(vec![], 0), ]), "and gone with its folder");
+        assert_eq!(see(&[]), (0, vec![(vec![], 0), ]), "and gone with its folder");
     }
 }

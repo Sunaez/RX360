@@ -349,13 +349,15 @@ store and kept in `%APPDATA%\RX360\art`. No account or key is needed.
 
 **Themes** set everything in Personalise at once. Save as my theme writes yours to `%APPDATA%\RX360\themes` as a
 small file, and files from others work when you put them there.
+There are 35 to start from, from the look of the Xbox 360 and Windows Phone to the glossy skies, bubbles and light of
+Metro Aero and Frutiger Aero, and some with flowers and leaves.
 
 **Languages** are English, Spanish, French, German, Italian and Brazilian Portuguese. The translations have not been
 checked by native speakers yet, so corrections are welcome. Add a language opens a folder with a note on how to make
 one, or how to change a text.
 
-**Glass**, one of the three tile styles, bends and blurs what is behind the tiles, like a thick piece of
-glass with light on its edges.
+**Tiles** can be a gradient, flat, glossy or glass. Glossy ones have the curved shine of the late 2000s. Glass bends
+and blurs what is behind the tiles, like a thick piece of glass with light on its edges.
 
 **Sounds** come in twelve styles:
 

@@ -379,6 +379,12 @@ pub fn run(args: &[String]) -> Res<()> {
                 (s.clock, s.date) = (crate::lang::clock(at, s.settings.clock_24), crate::lang::date(at, s.settings.date, 1));
                 continue;
             }
+            // One of the themes: look:Frutiger_Aero
+            w if w.starts_with("look:") => {
+                let name = w[5..].replace('_', " ");
+                crate::looks::built_in().iter().find(|l| l.name == name).ok_or("no such theme")?.put_on(&mut s.settings);
+                continue;
+            }
             // The artwork picker, with pictures from the folder in the last argument.
             "key" => {
                 s.settings.steamgriddb_key = "0".repeat(32);

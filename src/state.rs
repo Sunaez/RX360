@@ -176,6 +176,7 @@ pub enum TileStyle {
     Gradient,
     Flat,
     Glass,
+    Gloss,
 }
 
 /// Where the window was, in the pixels of the whole desktop.

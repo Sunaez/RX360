@@ -166,7 +166,7 @@ pub struct Shown {
     pub icon: &'static str,
 }
 
-const STYLES: [(&str, TileStyle); 3] = [("Gradient", TileStyle::Gradient), ("Flat", TileStyle::Flat), ("Glass", TileStyle::Glass)];
+const STYLES: [(&str, TileStyle); 4] = [("Gradient", TileStyle::Gradient), ("Flat", TileStyle::Flat), ("Glossy", TileStyle::Gloss), ("Glass", TileStyle::Glass)];
 const VOLUMES: [u8; 5] = [20, 40, 60, 80, 100];
 const OPACITIES: [u8; 5] = [100, 85, 70, 55, 40];
 const GAPS: [(&str, u8); 4] = [("No gap", 0), ("Small", 3), ("Medium", 6), ("Large", 8)];

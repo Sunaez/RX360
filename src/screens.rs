@@ -775,7 +775,10 @@ fn preview(l: &mut Layer, s: &State, on: Item, pics: Pictures, g: &Group) {
         t.tiles.iter().filter(|t| t.rect[1] + t.rect[3] < 400.0).for_each(|t| tile(l, s, pics, t, &small, 0.0));
     }
     // Swatches of the colours on offer, in two rows.
-    let spot = |i: usize, n: usize| [x + (i % n.div_ceil(2)) as f64 * 34.0, 104.0 + (i / n.div_ceil(2)) as f64 * 34.0, 28.0, 28.0];
+    let spot = |i: usize, n: usize| {
+        let step = (516.0 / n.div_ceil(2) as f64).min(34.0);
+        [x + (i % n.div_ceil(2)) as f64 * step, 104.0 + (i / n.div_ceil(2)) as f64 * 34.0, step - 6.0, 28.0]
+    };
     let around = |[x, y, w, h]: [f64; 4]| [x - 3.0, y - 3.0, w + 6.0, h + 6.0];
     if on == Item::Background {
         for (i, (name, c)) in THEMES.iter().enumerate() {

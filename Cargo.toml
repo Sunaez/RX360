@@ -22,7 +22,7 @@ ureq = { version = "3", default-features = false, features = ["native-tls-no-def
 base64 = "0.22"
 sha2 = "0.10"
 resvg = { version = "0.45", default-features = false }
-sha1 = "0.10"
+sha1 = "0.11"
 crc32fast = "1"
 sevenz-rust2 = { version = "0.30", default-features = false }
 

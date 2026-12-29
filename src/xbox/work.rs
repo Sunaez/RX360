@@ -12,7 +12,7 @@ use super::{
 use crate::{library::Game, note};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     fs,
     io::{Read as _, Seek, SeekFrom},
     path::{Path, PathBuf},
@@ -75,8 +75,27 @@ pub enum Ask {
     Stop(String),
 }
 
-/// The game that is to be ended.
-static STOP: Mutex<Option<String>> = Mutex::new(None);
+/// The games that are to be ended.
+static STOP: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+/// Take note of what has to be known in the order it was asked for. Call this before the work goes to a
+/// thread of its own: a game that is still being got ready must not miss that it is to be ended.
+pub fn heed(ask: &Ask) {
+    match ask {
+        // An order for the last time it was played says nothing about this time.
+        Ask::Start(s) => _ = stopped(&s.target),
+        Ask::Stop(target) => {
+            note!(Info, "xbox.play", "the game is to be ended"; game = target);
+            STOP.lock().unwrap().insert(target.clone());
+        }
+        _ => {}
+    }
+}
+
+/// Whether this is to be ended. The order is carried out only once.
+fn stopped(target: &str) -> bool {
+    STOP.lock().unwrap().remove(target)
+}
 
 #[derive(Debug, PartialEq)]
 pub enum Event {
@@ -127,10 +146,8 @@ pub fn run(sites: &Sites, dir: &Path, kept: &Kept, ask: Ask, send: impl Fn(Event
             let renamed = rename(dir, kept, &xuid, &gamertag);
             send(Event::Renamed { xuid, renamed });
         }
-        Ask::Stop(target) => {
-            note!(Info, "xbox.play", "the game is ended"; game = target);
-            *STOP.lock().unwrap() = Some(target);
-        }
+        // That is noted already.
+        Ask::Stop(_) => {}
         Ask::Start(s) => {
             let target = s.target.clone();
             send(play(dir, kept, *s).unwrap_or_else(|why| {
@@ -235,7 +252,7 @@ fn wait(child: &mut Child, target: &str) -> std::io::Result<ExitStatus> {
         if let Some(s) = child.try_wait()? {
             return Ok(s);
         }
-        if STOP.lock().unwrap().take_if(|t| t == target).is_some() {
+        if stopped(target) {
             child.kill()?;
         }
         std::thread::sleep(Duration::from_millis(200));
@@ -260,9 +277,12 @@ fn play(dir: &Path, kept: &Kept, s: Start) -> Result<Event, String> {
     // What it wrote last time says nothing about this time.
     let log = if known.has("log_file") { log_file(dir) } else { x.exe.with_file_name("xenia.log") };
     let _ = fs::remove_file(&log);
+    // Someone may have signed out in the meantime.
+    if stopped(&s.target) {
+        note!(Info, "xbox.play", "ended before Xenia was started"; game = s.target);
+        return Ok(Event::Ended { target: s.target, code: None, seconds: 0 });
+    }
     note!(Info, "xbox.play", "starting Xenia"; game = s.target, program = x.exe.display(), arguments = config::line(&args));
-    // An order that came too late last time.
-    STOP.lock().unwrap().take_if(|t| *t == s.target);
     let since = Instant::now();
     let mut child = crate::platform::run(&x.exe, &args).map_err(|e| e.to_string())?;
     let pid = child.id();
@@ -356,6 +376,7 @@ mod tests {
 
     fn ask(sites: &Sites, d: &Path, kept: &Kept, a: Ask) -> Vec<Event> {
         let all = RefCell::new(vec![]);
+        heed(&a);
         run(sites, d, kept, a, |e| {
             all.borrow_mut().push(e);
             true
@@ -474,6 +495,32 @@ mod tests {
         s.file = d.join("gone.iso");
         assert!(matches!(&ask(&nowhere(), &d, &kept, Ask::Start(Box::new(s)))[0], Event::NotStarted { why, .. } if why.contains("not there")));
         assert!(matches!(&ask(&nowhere(), &d, &Kept::default(), Ask::Start(Box::new(game(&d))))[0], Event::NotStarted { why, .. } if why.contains("Xenia")));
+    }
+
+    /// Someone signs out while the game is still being got ready.
+    #[cfg(unix)]
+    #[test]
+    fn a_game_that_is_ended_before_it_starts_does_not_start() {
+        let d = dir("work-early");
+        let kept = pretend(&d, r#"touch "$(dirname "$0")/ran"; exec sleep 5"#);
+        let mut s = game(&d);
+        s.target = "xenia:4D5307E8".into();
+        let (start, stop) = (Ask::Start(Box::new(s.clone())), Ask::Stop(s.target.clone()));
+        // Both are given, in this order, before the first has got anywhere.
+        heed(&start);
+        heed(&stop);
+        let got = std::sync::Mutex::new(vec![]);
+        let send = |e| {
+            got.lock().unwrap().push(e);
+            true
+        };
+        run(&nowhere(), &d, &kept, stop, &send);
+        run(&nowhere(), &d, &kept, start.clone(), &send);
+        assert!(matches!(&got.lock().unwrap()[0], Event::Ended { code: None, seconds: 0, .. }));
+        assert!(!d.join("own/ran").exists());
+        // The next time it is wanted again.
+        heed(&start);
+        assert!(!stopped(&s.target));
     }
 
     #[cfg(unix)]

@@ -347,6 +347,7 @@ fn scan_games(dir: PathBuf, proxy: Proxy, folders: Vec<PathBuf>, download: bool,
 
 /// Do something for Xbox 360 games that takes a while.
 fn xbox_work(dir: PathBuf, kept: xbox::xenia::Kept, ask: xbox::work::Ask, proxy: Proxy) {
+    xbox::work::heed(&ask);
     std::thread::spawn(move || xbox::work::run(&Default::default(), &dir, &kept, ask, |e| proxy.send_event(Msg::Xbox(e)).is_ok()));
 }
 

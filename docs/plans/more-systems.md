@@ -1,8 +1,8 @@
-# Plan: more consoles, modded Minecraft and split screen
+# Plan: PS2 and PS3
 
-What someone sees and presses, for each system. How it is built is in [more-systems-build.md](more-systems-build.md).
+What someone sees and presses. Split screen has [a plan of its own](split-screen.md). How this is built is in [more-systems-build.md](more-systems-build.md).
 Written 31 December 2026. **None of this is built yet.** The pictures are mock-ups, drawn by RX360's own screens with the
-planned words, made-up games and a few real modpacks.
+planned words and made-up games.
 
 ## The idea
 
@@ -14,10 +14,6 @@ They press A on a game. If something is missing, RX360 asks for that one thing, 
 | Xbox 360, as it is now | 1 | Nothing | 1 |
 | PS2 | 1, or 2 if no BIOS is found | Give the BIOS of their own PS2 | 1 |
 | PS3 | 2 | Download one file from Sony | 1 |
-| Minecraft, already in the Modrinth App | 1 | Nothing | 1 |
-| Minecraft, from nothing | 2 | Install the app, sign in to Microsoft | 1 |
-| Switch | 1 | Have a working emulator already | 1 |
-| Split screen | 1 | Install Nucleus Co-op | X, Split Screen, then A for each player |
 
 ## Rules for every system
 
@@ -37,7 +33,7 @@ They press A on a game. If something is missing, RX360 asks for that one thing, 
 
 ### Adding games
 
-*Add a game* gets two rows: **Console games**, in the place of *Xbox 360 games*, and **Minecraft modpacks**.
+*Add a game* gets one new row, **Console games**, in the place of *Xbox 360 games*.
 
 ![Add a game](img/add-a-game.jpg)
 
@@ -147,105 +143,16 @@ finish", "Starts, but has problems", or "Does not work yet". Only the last one a
 **The honest limit:** the PS3 is hard on a PC. On a weak one, "Runs slowly on many PCs" belongs in the notes, not in a
 question.
 
-## Minecraft
-
-**If the Modrinth App is there**, there is no onboarding. Its modpacks are in My Games the next time RX360 starts, with name,
-picture and last played. A starts one. The first time, one question, as Minecraft for Java cannot be played with a controller:
-
-![Play with your controller?](img/mc-pad.jpg)
-
-It is only asked when a controller is in use, the modpack has no mod for it, and Controlify has a version that fits. The two
-mods that Controlify itself needs come with it, unless they are there. The answer counts for this modpack; after a second *Add it*, RX360 does it for
-all without asking.
-
-**From nothing**
-
-1. *Add a game*, *Minecraft modpacks*. The list opens at once, before anything has to be installed.
-
-   ![Minecraft modpacks](img/modpacks.jpg)
-
-2. A on a modpack shows what it is, with pictures and *Get It*.
-3. Without the app:
-
-   ![Get the Modrinth App?](img/mc-app.jpg)
-
-   RX360 notices when the app is installed and signed in, and goes on with the modpack that was chosen.
-4. The app gets the modpack. RX360 sees it arrive, says "Cobblemon is ready", and it is in My Games.
-
-**Kept simple:** the list shows only modpacks Controlify has a version for, so whatever is chosen can be played from the couch.
-That leaves plenty: by a rough count, 79 of the 100 most downloaded. *Show me* has *All modpacks* for the rest. No choice of
-loader, Java, memory or version; the app picks them.
-
-**The honest limits:** installing the app and signing in to Microsoft need a mouse and keyboard, once. Minecraft has to be
-bought. **To test:** how many presses the app asks for when RX360 hands it a
-modpack, and whether RX360 can tell that someone has signed in.
-
-## Switch
-
-**First time**
-
-![Choose your Switch program](img/sw-ask.jpg)
-
-Choose it once, and all Switch games start with A from then on. If the program has several users, one more question asks which
-one belongs to the person who is signed in.
-
-**Kept simple:** two rows in Settings: *Use my own program* and *User*. How games look stays in that program.
-
-**The honest limit:** this is less than the others get, and on purpose. RX360 does not download a Switch emulator, name one,
-link to one or say anything about keys. Nintendo has had many of them taken off GitHub, and RX360 lives there too. One notice
-could take away RX360 and its updates for everybody.
-
-## Split screen
-
-**Under X**, a game that can do it has one more row. Games that cannot, do not show it.
-
-![Split Screen under X](img/split-row.jpg)
-
-**First time**
-
-![Split screen needs Nucleus Co-op](img/split-get.jpg)
-
-RX360 opens the page instead of installing it, as virus scanners complain about Nucleus and that must be the user's own
-decision. It notices when Nucleus is there and goes on.
-
-**Every time**
-
-![Who is playing](img/split-join.jpg)
-
-1. Each player presses A on their own controller and gets a card with their name and picture.
-2. X changes the layout: *Side by side* or *One above the other* for two. With three or four there is only one.
-3. Y starts. Everyone is in their place, and the next time the same players are in already.
-4. *Close Game* in the Guide closes it for all, and puts the game back as it was.
-
-**Kept simple:** no handlers to look for, no controllers to drag, no screens to arrange. Games with anti-cheat never show the
-row, as it could get someone banned.
-
-**The honest limit: this cannot be built on today's Nucleus.** From outside it can only be told to *select* a game. A person
-then has to drag controllers and press Play with a mouse. It needs a small change in Nucleus itself, which its makers have to
-accept. So:
-
-- **Show nothing until that works.** The last version of this plan had a half step that opened Nucleus and left the user
-  there. It breaks rules 6 and 7, so it is gone.
-- **What works without Nucleus comes first:** PS2, PS3 and Xbox 360 games with split screen of their own. RX360 gives every
-  controller that is on to the console, and the players only press Start.
-
 ## Order
 
 | | What | Why here |
 |---|---|---|
 | 1 | Shared parts, tried out on Xenia: folders that are found, the line while waiting, the page *Console games* | Better for people today, and everything else stands on it |
-| 2 | Minecraft that is in the Modrinth App already | Least work, no onboarding but one question |
-| 3 | PS2 | Closest to Xenia |
-| 4 | PS3 | The same, with Sony's file and slow first starts |
-| 5 | Finding new modpacks | Needs the test of the app's own questions |
-| 6 | Switch | Small, once the shared parts are there |
-| 7 | Split screen | Waits for Nucleus. Ask its makers now, as the answer takes time |
+| 2 | PS2 | Closest to Xenia |
+| 3 | PS3 | The same, with Sony's file and slow first starts |
+
+PS2, PS3 and Xbox 360 games with split screen of their own need nothing else: RX360 gives every controller that is on to the
+console, and the players press Start.
 
 Each is ready when someone who has never used an emulator gets from *Add a game* to playing with nothing but the screen to
 help them, and when it has been tried on a real Windows PC with a controller only.
-
-## To decide
-
-1. **Switch:** as above, or leave it out? As above is my advice.
-2. **Split screen:** if Nucleus' makers say no, look after a changed copy of it, or drop it? I would drop it.
-3. **Minecraft:** this is for the Modrinth App. Is that where your modpacks are?

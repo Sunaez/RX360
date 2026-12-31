@@ -1,4 +1,4 @@
-# How it is built: PS2, PS3, Switch, modded Minecraft and split screen
+# How it is built: PS2 and PS3
 
 What the user sees is in [more-systems.md](more-systems.md), and that file decides. This one is about the code. Facts about other
 projects were read from their source code and live services on 31 December 2026. What could not be checked is marked **To
@@ -7,11 +7,8 @@ test**. Nothing here has been built or run yet.
 | | Difficulty | What decides it |
 |---|---|---|
 | Shared groundwork | Medium | Must not change how Xbox 360 games work |
-| Modrinth | Easy; medium for finding new packs | The app can be told to start an instance by its ID |
 | PS2 (PCSX2) | Medium | Good command line, names for 12,645 discs included |
 | PS3 (RPCS3) | Medium to hard | Firmware, several ways games are stored, long first starts |
-| Switch | Easy to start, hard to keep | Legal risk, and emulators that may vanish |
-| Split screen (Nucleus Co-op) | Hard | Cannot be started from outside today |
 
 ## What "as seamless as Xenia" means
 
@@ -39,12 +36,12 @@ Xbox at all.
 | `xenia.rs`: `latest`, `download`, `unpack`, `install`, `tidy`, `switch`, `go_back`, `wants` | `emu/get.rs`, given a repository, a file name and a check | all |
 | `xenia.rs`: `back_up` | `emu/backup.rs`, given the folders to copy | all |
 | `work.rs`: `wait`, `heed`, `stopped`, `play` | `emu/run.rs` | all |
-| `title.rs`: `scan`, and `library.rs`: `look`, `before` | `emu/scan.rs`, given a reader for one file | PS2, PS3, Switch |
+| `title.rs`: `scan`, and `library.rs`: `look`, `before` | `emu/scan.rs`, given a reader for one file | PS2, PS3 |
 | `menu.rs`: `Stage`, asking for the emulator, the waiting game (`next`) | `emu/menu.rs` | all |
 
 **Then make the places that name the Xbox general:**
 
-- `Source::Xbox` gets siblings `Ps2`, `Ps3`, `Switch` and `Modrinth` in `library.rs`, with a label and a filter each in
+- `Source::Xbox` gets siblings `Ps2` and `Ps3` in `library.rs`, with a label and a filter each in
   `shelf.rs`. Add `Source::emulated()`, and use it where `recall.rs`, `art.rs`, `play.rs` and `main.rs` compare with
   `Source::Xbox`.
 - `recall::running` recognises a window by the name `xenia`. Use the program stored in `Launch::browser` for every
@@ -79,49 +76,7 @@ and format. All present tests must pass without being changed; that is the proof
 **Also needed:** reading compressed ZIP files, as `pack.rs` only handles RX360's own. PCSX2 and RPCS3 come as 7z.
 **To test:** that `sevenz-rust2` unpacks their archives, which may use other filters than Xenia's.
 
-## 1. Modded Minecraft from Modrinth
-
-**Use the Modrinth App. Do not write a Minecraft launcher.** A launcher of our own would have to sign in to Microsoft, which
-needs Microsoft's approval for the app, and keep up with Java, Fabric, Forge, NeoForge and Quilt. The app does all that.
-
-What makes this easy: the app understands `modrinth://launch/instance/{id}`. RX360 already starts Epic's games in just this
-way. Desktop shortcuts for instances came with app version 0.15.0. **To test:** whether older versions know the link.
-
-**Step 1: instances that are there already**
-
-1. Find the app's folder. Its instances are in `profiles`, and its list is a SQLite file, `app.db`.
-2. Read ID, name, icon, game version, loader and last played from `app.db`, only ever reading. Windows has SQLite built in
-   (`winsqlite3.dll`), so no new dependency is needed. The app changes this file's layout between versions: if a column is
-   missing, show no instances and log why; never guess.
-3. List each as a game: target `modrinth://launch/instance/{id}`, `Source::Modrinth`, folder as its place.
-4. **Recognise the window.** It belongs to `javaw.exe`, which is not in the instance's folder. Match it by the launch, like
-   `recall::running` does for the first new program after a start, and by a window title that starts with "Minecraft".
-5. Pictures: the instance's icon, and the gallery of its pack from Modrinth for the wide picture.
-
-**Step 2: find and install packs from the couch**
-
-1. *Add a game > Minecraft modpacks*: most downloaded, search and filter by category. The API is public and needs no key:
-   `GET api.modrinth.com/v2/search` with `project_type:modpack`. It allows 300 requests a minute and asks for a User-Agent
-   that names the project.
-   Show packs with a version and loader that Controlify has: 1.19.4 and later for Fabric, 1.20.3 and later for NeoForge.
-   Of the 100 most downloaded, 79 do, with version and loader looked at separately, so a few fewer in truth. A pack counts by all its versions, so choose the version to install to match.
-2. A details page with description, pictures, game version and loader. **Get It** opens `modrinth://modpack/{id}`.
-3. RX360 looks at `app.db` until the new instance is there, then says so. **To test:** how many clicks the app asks for. If
-   it needs a mouse, this step falls short of the bar, and we ask Modrinth for a link that installs without questions.
-
-**Step 3: controllers.** Minecraft for Java has no controller support. Without a mod, a game opens that the controller in
-your hands cannot play. When an instance has no controller mod, offer once to add
-[Controlify](https://modrinth.com/mod/controlify) in the version that fits, checked against the SHA-512 from Modrinth's API.
-It is for Fabric and NeoForge only; for others, say that keyboard and mouse are needed. It needs YetAnotherConfigLib as well, and
-Fabric API on Fabric. Take the list from the version's `dependencies`, and skip what the pack has. **To test:** that the app shows
-files put into `mods` by others, and keeps them when the pack is updated.
-
-**First time:** installing the app and signing in to Microsoft happen in their own windows. That is unavoidable and once only.
-
-**Done when:** an instance made in the app is in My Games after a rescan, starts with A, is marked Running, can be closed
-from the Guide, and the dashboard comes back afterwards.
-
-## 2. PS2, with PCSX2
+## 1. PS2, with PCSX2
 
 The best fit after Xenia. Its command line has all that is needed: `-batch`, `-nogui`, `-fullscreen`, `-datapath`,
 `-logfile`, `-gamecfg` and the file.
@@ -149,7 +104,7 @@ Later: achievements from RetroAchievements, which PCSX2 supports and which need 
 
 **Done when:** all nine points of the bar hold for an ISO, with nothing asked but the emulator and the BIOS.
 
-## 3. PS3, with RPCS3
+## 2. PS3, with RPCS3
 
 More work than the PS2, mostly because of firmware, the ways games are stored, and long first starts.
 
@@ -181,82 +136,12 @@ Later: trophies, next to achievements.
 
 **Done when:** all nine points hold for a game in a folder, with nothing asked but the emulator and the firmware.
 
-## 4. Nintendo Switch
-
-Technically the smallest of the emulators. The risk is legal, and it would be yours as the publisher of RX360. This is not
-legal advice; ask someone who can give it before building more than what is below.
-
-- Nintendo's case against Yuzu ended in a settlement of 2.4 million dollars, on the argument that it is made to get around
-  protection. In 2026 Nintendo had many Switch emulators taken off GitHub, Eden among those named.
-- RX360 is published on GitHub, where one notice could take all of it down, with the updates for everybody.
-- Eden now publishes on a server of its own. Its newest stable release there was 0.2.1, of 1 June 2026.
-
-**So: work with one the user has set up already, and nothing more.** RX360 does not download it, link to it, name where to
-get it, or ask for, read or look for keys and firmware. That fails point 2 of the bar, and it should.
-
-1. *Use my own program*, asked at the first game or in Settings: choose the program. That is `Use my own Xenia` as it is now.
-2. Folders with NSP and XCI files. What is inside is encrypted, so go by the file name, and by the title ID if it is in
-   the name.
-3. Start with `-f -u <number> -g <file>`. The number is the person's place in the emulator's own list of users; let them
-   choose it once.
-4. Controllers, settings and updates stay the emulator's business.
-5. Describe an emulator by its program name and its arguments, in one table. If Eden disappears, another is one line.
-
-**Done when:** with an emulator that already plays a game by itself, that game is in My Games and points 1, 4, 5 and 8 hold.
-
-## 5. Split screen with Nucleus Co-op
-
-**What it does.** Nucleus starts a game several times, gives each copy one controller, connects them as if on a network, and
-arranges the windows. It does not add multiplayer: the game must have online or LAN play already. A script, a handler, says
-how for each game. The hub's feed returned 600 of them, and 542 work with controllers. The one for Minecraft has been
-downloaded 548,663 times and allows 16 players.
-
-**The blocker.** RX360 cannot start a session. Nucleus reads one argument, the ID of a game, and only *selects* that game. A
-person then has to place the controllers and press Play in its window, with a mouse. All else can be built, but as long as
-this is so it will not feel like Xenia.
-
-| Way round it | Judgement |
-|---|---|
-| **Ask for it upstream**: a pull request that adds "start this game with this saved profile" | **Best.** Small, useful to others, no copy to look after. Up to them |
-| Our own fork | Works without them, but it is a C# program under GPL-3 to maintain. It would have to stay a separate program with its source published; RX360 itself stays MIT |
-| Move the mouse for the user | No. Breaks with each version, and README promises RX360 makes up no key presses |
-| Write our own | No, not in general: 600 games depend on Nucleus' tricks |
-
-**Which games show the row.** Match handlers by title, and only certain matches. The feed is
-`hub.splitscreen.me/api/v1/allhandlers`, which is not documented: ask its makers whether we may use it, and keep a copy for a
-day.
-
-**Step 1: the upstream change.** Propose it before writing it. Nothing is shown to users until it is in a release.
-
-**Step 2: the screen.** Each player presses A to join, `input.rs` already telling controllers apart. Choose
-the layout, press Y. RX360 writes the profile and starts Nucleus hidden behind the launch screen. The names of the players
-come from RX360's profiles.
-
-**Step 3: windows.** `recall.rs` takes several windows of one game as one entry already. Closing has to go through Nucleus, so
-that it can undo what it changed. The Guide opens over all of them.
-
-**Before offering it to anybody, know that:**
-
-- Nucleus puts code into games and replaces Steam's library with an emulator. Antivirus programs flag it, and its release page
-  tells people to allow it in Defender. RX360 was itself blocked in version 0.6.1. So do not download it for the user at
-  first, never touch Defender's settings, and never tell anyone to turn it off.
-- With anti-cheat this can lead to a ban. Keep a list of games where it is never offered, and warn once for the others.
-- Each player is a whole copy of the game, so memory and graphics card must carry it that many times.
-- Windows gives XInput four controllers.
-
-**Minecraft in split screen.** Try Nucleus' own handler first. **To test:** whether it can use a Modrinth instance. If not,
-Prism Launcher can start instances by command with a name for each player (`--launch`, `--offline`), as long as one account
-that owns the game is signed in. RX360 would then only place the windows. Each player still needs a controller mod.
-
-**Consoles in split screen.** PS2, PS3 and Xbox 360 games with split screen of their own need nothing from Nucleus. Giving all
-controllers to the emulator is enough.
-
 ## What each step also needs
 
 - **Words** for all new menus in `assets/languages.tsv`.
 - **README**: what is downloaded, from whom, and that RX360 has no games, BIOS, firmware or keys. "Is it safe?" names Xenia as
   the only program it gets.
-- **THIRD-PARTY.md**: PCSX2, RPCS3 (GPL) and what comes from Modrinth.
+- **THIRD-PARTY.md**: PCSX2 and RPCS3 (GPL).
 - **Tests** like Xenia's: a pretend server, small made-up files for each format, damaged ones too, and one ignored test that
   gets the real thing.
 - **Trying it on a real Windows PC** with games, a graphics card and several controllers. Automatic tests cannot show that a
@@ -266,18 +151,5 @@ Each part should be a pull request of its own, as every push to `main` becomes a
 
 ## Sources
 
-Read as source code: [PCSX2](https://github.com/PCSX2/pcsx2/blob/master/pcsx2-qt/QtHost.cpp),
-[RPCS3](https://github.com/RPCS3/rpcs3/blob/master/rpcs3/rpcs3.cpp),
-[Modrinth App](https://github.com/modrinth/code/blob/main/packages/app-lib/src/api/handler.rs),
-[Prism Launcher](https://github.com/PrismLauncher/PrismLauncher/blob/develop/launcher/Application.cpp),
-[Nucleus Co-op](https://github.com/SplitScreen-Me/splitscreenme-nucleus/blob/master/Master/NucleusCoopTool/Forms/MainForm.cs),
-[Eden's command line](https://github.com/eden-emulator/mirror/blob/master/docs/user/CommandLine.md).
-
-Asked live: Modrinth's search and Controlify's versions, RPCS3's update and compatibility lists, the Nucleus hub, Eden's releases.
-
-Pages: [Modrinth App 0.15.0](https://modrinth.com/news/changelog/app/0.15.0),
-[Modrinth API](https://docs.modrinth.com/api/),
-[Microsoft sign-in for launchers](https://minecraft.wiki/w/Minecraft_Wiki:Projects/wiki.vg_merge/Microsoft_Authentication_Scheme),
-[Nucleus releases](https://github.com/SplitScreen-Me/splitscreenme-nucleus/releases),
-[the Yuzu settlement](https://www.engadget.com/makers-of-switch-emulator-yuzu-quickly-settle-with-nintendo-for-24-million-203204698.html),
-[notices against Switch emulators in 2026](https://www.dsogaming.com/news/nintendo-is-trying-to-shut-down-almost-all-switch-emulators-including-eden-citron-kenji-nx-and-melonx/).
+Read as source code: [PCSX2](https://github.com/PCSX2/pcsx2/blob/master/pcsx2-qt/QtHost.cpp) and
+[RPCS3](https://github.com/RPCS3/rpcs3/blob/master/rpcs3/rpcs3.cpp). Asked live: RPCS3's update and compatibility lists.

@@ -1,5 +1,5 @@
-//! Reads controllers on their own threads: Xbox 360 and compatible ones through XInput, others
-//! (PlayStation, Switch) through gilrs.
+//! Reads controllers on their own threads: Xbox 360 and compatible ones through XInput, and any other through
+//! gilrs, which is only for those who have no controller of the first kind.
 use crate::{
     pad::{Pad, Pads, Snap, bit},
     state::Action,
@@ -24,22 +24,25 @@ pub enum Event {
     Off(bool),
 }
 
+/// No controller has this number.
+const ANY: u8 = u8::MAX;
+
 #[derive(Clone, Default)]
 pub struct Shared {
     /// The launcher or its Guide should receive the controller.
     pub live: Arc<AtomicBool>,
     /// The controllers that XInput sees, a bit for each.
     xinput: Arc<AtomicU8>,
-    /// Turn off the controller that was used last.
-    off: Arc<AtomicBool>,
+    /// Turn off the controller with this number, or the one that was used last. Zero is none.
+    off: Arc<AtomicU8>,
 }
 
 impl Shared {
     /// Returns false if no controller is there that could be turned off. Otherwise an event tells how it went.
-    pub fn turn_off(&self) -> bool {
+    pub fn turn_off(&self, pad: Option<u8>) -> bool {
         let there = self.xinput.load(Ordering::Relaxed) != 0;
         if there {
-            self.off.store(true, Ordering::Relaxed);
+            self.off.store(pad.unwrap_or(ANY), Ordering::Relaxed);
         }
         there
     }
@@ -83,15 +86,7 @@ fn snapshot(p: &gilrs::Gamepad) -> Snap {
     }
 }
 
-/// Windows shows an Xbox controller to both threads. Leave it to XInput, or every press would count twice.
-fn is_ours(vendor: Option<u16>, xinput: bool) -> bool {
-    const SONY: u16 = 0x054c;
-    const NINTENDO: u16 = 0x057e;
-    !xinput || matches!(vendor, Some(SONY | NINTENDO))
-}
-
 /// The first number that is free, counting from 1. `taken` has a bit for each that is not.
-/// XInput's controllers keep the numbers Windows gives them, and the others get what is left.
 fn free_number(taken: u8) -> u8 {
     (taken.trailing_ones() as u8 + 1).min(8)
 }
@@ -109,17 +104,17 @@ fn others(shared: Shared, send: impl Fn(Event) -> bool) {
         gilrs.next_event_blocking(wait);
         while gilrs.next_event().is_some() {}
         let live = shared.live.load(Ordering::Relaxed);
-        let windows = shared.xinput.load(Ordering::Relaxed);
-        let xinput = windows != 0;
+        // Windows shows an Xbox controller to both threads, and a PlayStation one that a program makes into an
+        // Xbox one is there a second time. Every press would count twice, the second time as a guest's.
+        if shared.xinput.load(Ordering::Relaxed) != 0 {
+            pads.clear();
+            continue;
+        }
         pads.retain(|id, _| gilrs.connected_gamepad(*id).is_some());
         let mut open = true;
-        for (id, p) in gilrs.gamepads().filter(|(_, p)| is_ours(p.vendor_id(), xinput)) {
-            let taken = pads.iter().filter(|(other, _)| **other != id).fold(windows, |n, (_, p)| n | 1 << (p.1 - 1));
+        for (id, p) in gilrs.gamepads() {
+            let taken = pads.values().fold(0, |n, p| n | 1 << (p.1 - 1));
             let (pad, number) = pads.entry(id).or_insert_with(|| (Pad::default(), free_number(taken)));
-            // An Xbox controller that came later may have been given this one's number.
-            if windows & 1 << (*number - 1) != 0 {
-                *number = free_number(taken);
-            }
             pad.update(&snapshot(&p), t0.elapsed().as_secs_f64(), live, |a| open &= send(Event::Action(a, *number)));
         }
         if !open {
@@ -173,9 +168,10 @@ fn xinput(shared: Shared, send: impl Fn(Event) -> bool) {
             }
             last[i] = snap;
         }
-        if shared.off.swap(false, Ordering::Relaxed) {
+        let off = shared.off.swap(0, Ordering::Relaxed);
+        if off != 0 {
             // With nothing but a mouse used so far, it is the first one there is.
-            let i = used.filter(|&i| last[i].is_some()).or_else(|| last.iter().position(Option::is_some));
+            let i = (off <= 4).then(|| usize::from(off) - 1).or(used).filter(|&i| last[i].is_some()).or_else(|| last.iter().position(Option::is_some));
             match i.filter(|&i| batteries[i] != Some(Battery::Wired) && xi.turn_off(i as u32)) {
                 Some(i) => leaving = Some((i, now + 3.0)),
                 None => open &= send(Event::Off(false)),
@@ -218,14 +214,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn controllers_are_numbered_around_those_of_windows() {
+    fn controllers_get_the_first_free_number() {
         assert_eq!([0, 0b1, 0b101, 0b1111, 0b1111_1111].map(free_number), [1, 2, 2, 5, 8]);
-    }
-
-    #[test]
-    fn xbox_controllers_are_not_read_twice() {
-        assert!(is_ours(Some(0x045e), false) && is_ours(None, false));
-        assert!(!is_ours(Some(0x045e), true) && !is_ours(None, true));
-        assert!(is_ours(Some(0x054c), true), "a PlayStation controller beside an Xbox one still works");
     }
 }

@@ -374,6 +374,8 @@ pub enum Effect {
     SaveLook(Box<Look>),
     /// Someone else is going to use the dashboard.
     Switch(String),
+    /// Bring up the dashboard of whoever uses the controller, and start the game that is waiting.
+    PlayAsMe,
     AddPerson(Box<crate::accounts::Newcomer>),
     RemovePerson(String),
     SavePeople,
@@ -566,6 +568,8 @@ pub struct State {
     pub newcomer: Option<crate::accounts::Newcomer>,
     /// The number, from 1 to 8, of the controller that did something last.
     pub pad_used: Option<u8>,
+    /// Who has signed in on which controller.
+    pub seats: crate::seats::Seats,
     /// The screens of this PC: the name Windows has for each, and one for people.
     pub monitors: Vec<(String, String)>,
     /// The user's own languages, themes and folders of sounds.
@@ -645,6 +649,7 @@ impl State {
             turn: 0,
             newcomer: None,
             pad_used: None,
+            seats: Default::default(),
             monitors: vec![],
             languages: vec![],
             looks: vec![],
@@ -834,6 +839,7 @@ impl State {
                     _ => {}
                 }
             }
+            self.pads_changed(&old, &pads, now);
         }
     }
 

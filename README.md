@@ -104,8 +104,8 @@ In a list, LB, RB and the right stick jump a few along, and LT and RT jump to th
 On the on-screen keyboard X deletes, Y is space, pressing the left stick is capitals, LT or RT is
 symbols, and Start is done. A real keyboard types into the same box.
 
-Up to four Xbox 360 or other XInput controllers work at once, plugged in at any time. PlayStation and
-Switch controllers are also read. The Guide shows the battery of a wireless Xbox controller.
+Up to four Xbox 360 or other XInput controllers work at once, plugged in at any time. Use a PlayStation controller
+with a program that makes it an Xbox one for Windows. The Guide shows the battery of a wireless Xbox controller.
 
 ## Games, apps and pins
 
@@ -157,6 +157,10 @@ looks after for you. RX360 has no games and does not help to find any: use copie
   starts without achievements or gamerscore, like any new one. If you change your name, the gamertag follows, unless you
   chose another one under Settings > Xbox 360. RX360 only asks which profile to use if Xenia has some that nobody here
   has.
+- **Everyone on their own controller.** Whoever is signed in on a controller is signed in on it in the game too, with
+  their own saved games and achievements: controller 1 is the first player of the console, and so on up to 4. Sign in
+  before the game starts, as Xenia only looks then. A guest has to sign in to start one. An older Xenia of your
+  own may only take one profile, which is then that of whoever starts the game.
 - **Optimised settings.** For each game, RX360 uses what
   [A1eNaz's list](https://github.com/A1eNaz/Xenia-Game-Settings/wiki) says it needs to run well. They are on from the
   start. Turn them off under Settings > Xbox 360, or for one game under X > Xbox 360 Settings, where its page on the list
@@ -213,9 +217,18 @@ they will be gone if those servers ever stop. The one you choose is kept on your
 > Profile > Switch profile. The first time RX360 starts, it asks who is
 signing in: your Steam profile, a default one with your Windows name, or a new one. A new one asks for a name, the
 country and language that Xbox 360 games are told, and a Steam account, and makes the Xbox 360 profile as well. When there is more than one
-profile, it asks who is playing each time it is started or opened again. **Auto Sign-In**, in the Guide under
+profile, it asks who is playing each time it is started or opened again, and nobody is signed in until then. **Auto Sign-In**, in the Guide under
 Settings > Profile, signs one profile in without asking. Profiles have no passwords. Removing one moves
 its files to `%APPDATA%\RX360\profiles\removed`.
+
+**Everyone has a controller of their own.** You sign in on the controller you choose your profile with, and are on no
+other one while that is on. Its Guide button brings up your Guide and your dashboard. On a controller nobody has signed
+in on, it brings up those of a guest, with Sign In and Create Profile. While somebody's Guide is open, the other
+controllers do nothing in RX360. The keyboard and the mouse always work, on the dashboard that is there.
+
+- With one profile, or with Auto Sign-In, the first controller that is used is that of whoever is signed in.
+- Which controller is whose is forgotten when RX360 is closed. A controller that turns itself off keeps its profile, but if
+  more than one was off at a time you sign in again, because Windows does not say which of them is back.
 
 **To take a profile to another PC**, choose Settings > Profile > Save my profile to a file, and on the other PC Add a
 profile from a file. The file is in the folder `exports` in the data folder: a ZIP archive with your look, pins, history
@@ -226,12 +239,12 @@ from the file, and copies the ones that are there to `xenia\backups` first.
 RX360 has short animations of its own when it starts, when someone signs in and when it closes. **A** or **B**
 skips the first two, and Settings > Accessibility > Animations makes them faster or turns them off.
 
-In the Guide, **X** signs out, after asking. Signed out, the Guide offers to sign in or to make a new profile, and
+In the Guide, **X** signs out, after asking, and only on that controller. Signed out, the Guide offers to sign in or to make a new profile, and
 **X** signs in. Signed out, the dashboard has its first look again and shows nothing of whoever was there. An Xbox 360
-game that is running is ended when you sign out, as it would go on saving to that profile; RX360 says so first. Other
-games stay open. **Y** goes to Home. At the top of the Guide is the number of the
-controller you are using: Xbox controllers have the number Windows gives them, and others get the next free one,
-up to 8.
+game that is running is ended when you sign out, as it would go on saving to that profile; RX360 says so first. It stays open if
+somebody else who is signed in plays it too. Other games stay open. **Y** goes to Home. At the top of the Guide is the number of the
+controller you are using: Xbox controllers have the number Windows gives them, and others, which only work
+without an Xbox one, get the next free one.
 
 Steam is asked with your Steam number and the app numbers of your games. Microsoft
 only sees which pictures are fetched.
@@ -290,6 +303,7 @@ Profile, Home, Music and Settings, are always all in view. Left and right change
   volume. It works with players that tell Windows what they play, such as Spotify and most browsers.
 - Over a game, use Ctrl+Alt+G, or the Guide button or Back + Start on an Xbox controller. Other
   controllers can open it only while the launcher is in front.
+- RX360 cannot take the other controllers away from a game: one that listens while it is behind the Guide still gets them.
 - It cannot appear over games in exclusive full screen. Use borderless or windowed mode for those.
 - Windows Game Bar and Steam also react to the Guide button. Turn that off in their settings, or use
   Back + Start.
@@ -303,7 +317,7 @@ Guide's Settings.
 
 - **Exit Dashboard** takes the dashboard off the screen and the taskbar. RX360 goes on in the background, so the
   Guide button still opens the Guide. Choose Home there, or start RX360 again, to have the dashboard back.
-- **Turn Off Controller** turns off the wireless Xbox controller you used last. Windows has no official way to do
+- **Turn Off Controller** turns off the wireless Xbox controller you opened the menu with. Windows has no official way to do
   this, so some controllers, mostly those on Bluetooth, stay on. The menu then says so.
 - **Sleep**, **Restart**, **Shut Down** and **Sign Out** are for the PC. All but Sleep ask first. Programs with
   something unsaved can still hold it up, as they can from the Start menu.
@@ -460,6 +474,7 @@ Merging one of them releases a new version like any other change.
 | `guide.rs`, `recall.rs` | the Guide's sections, rows and player; which game was in front last |
 | `play.rs` | starting, resuming, closing and coming back |
 | `people.rs`, `looks.rs`, `lang.rs` | profiles; themes, colours and patterns; languages, clock and date |
+| `seats.rs` | which controller is whose |
 | `accounts.rs` | whose Steam account it is, and the form for a new profile |
 | `pack.rs` | a profile as one file, for another PC |
 | `friends.rs`, `tube.rs` | Steam friends; finding VacuumTube |

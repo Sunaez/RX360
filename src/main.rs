@@ -34,6 +34,7 @@ mod report;
 mod saver;
 mod scene;
 mod screens;
+mod seats;
 mod settings;
 mod shelf;
 mod shot;
@@ -616,6 +617,20 @@ impl App {
         self.load_pictures();
     }
 
+    /// Bring up the dashboard of a controller, or that of a guest, without any ceremony.
+    fn come(&mut self, who: Option<String>) {
+        let (now, before) = (self.now(), self.state.interlude);
+        match who {
+            Some(id) => self.become_person(id),
+            None => {
+                // Someone's own files may be read again soon.
+                self.saver.finish();
+                self.state.become_guest(now);
+            }
+        }
+        self.state.interlude = before;
+    }
+
     fn save_people(&mut self) {
         let (file, people) = (self.dir.join("profiles.json"), self.state.people.clone());
         self.saver.replace("That was not saved", "profiles", move || library::save(&file, &people));
@@ -657,7 +672,9 @@ impl App {
             }
             w.set_visible(true);
             self.state.entrance.start = now;
-            if self.state.people.should_ask() && self.state.screens.is_empty() {
+            // The controller that brings it back says who it is, if they have signed in on it.
+            let known = self.state.pad_of(&self.state.people.current).is_some_and(|p| self.state.seats.acting == Some(p)) && !self.state.signed_out;
+            if self.state.people.should_ask() && !known && self.state.screens.is_empty() {
                 self.state.open_people(now);
             }
             // Steam may have started, or someone else signed in, since this program did.
@@ -715,6 +732,10 @@ impl App {
             self.state.tick(now);
             self.effects(el);
             self.state.dark = platform::dark_apps();
+            // Everyone has a Guide and a dashboard of their own.
+            if let Some(who) = self.state.wanted_by(a, now) {
+                self.come(who);
+            }
             if a == Action::Guide { self.state.guide_press(!self.main_focus, now) } else { self.state.power_press(!self.main_focus, now) }
         } else {
             self.state.input(a, now);
@@ -729,6 +750,7 @@ impl App {
     }
 
     fn effects(&mut self, el: &ActiveEventLoop) {
+        let mut again = false;
         for e in self.state.take_effects() {
             let now = self.now();
             match e {
@@ -813,6 +835,13 @@ impl App {
                     self.become_person(id);
                     return self.effects(el);
                 }
+                Effect::PlayAsMe => {
+                    if let Some(who) = self.state.wanted() {
+                        self.come(who);
+                    }
+                    self.state.play_as_me(now);
+                    again = true;
+                }
                 Effect::AddPerson(new) => {
                     self.state.note_name();
                     let r = people::add(&self.dir, &mut self.state.people, &new.name, &self.state.settings);
@@ -832,8 +861,12 @@ impl App {
                     self.saver.finish();
                     let r = people::remove(&self.dir, &mut self.state.people, &id);
                     if self.check("Could not remove that", r) {
-                        if was && !self.state.signed_out {
-                            self.become_person(String::new());
+                        let was = was && !self.state.signed_out;
+                        self.state.person_removed(&id, was);
+                        if was {
+                            // The first profile is for whoever is left, unless it is in use.
+                            if self.state.pad_of("").is_some() { self.come(None) } else { self.become_person(String::new()) }
+                            self.save_people();
                         } else {
                             self.save_people();
                             self.state.people_changed();
@@ -1109,13 +1142,17 @@ impl App {
                     });
                 }
                 Effect::PadOff => {
-                    if !self.pads.turn_off() {
+                    let pad = self.state.guide.as_ref().and_then(|g| g.by).or(self.state.pad_used);
+                    if !self.pads.turn_off(pad) {
                         self.state.pad_off(false, now);
                     }
                 }
                 Effect::Media(k) => drop(self.media.send(media::Ask::Press(k))),
                 Effect::Exit => el.exit(),
             }
+        }
+        if again {
+            self.effects(el);
         }
     }
 
@@ -1562,14 +1599,18 @@ impl ApplicationHandler<Msg> for App {
         match m {
             Msg::Hotkey => self.act(Action::Guide, el),
             Msg::Pad(input::Event::Action(a, pad)) => {
-                self.state.pad_used = Some(pad);
-                self.show_pointer(false);
-                self.act(a, el);
+                // Nothing happens while the Guide of somebody else is open.
+                if self.state.pad_acts(pad) {
+                    self.show_pointer(false);
+                    self.act(a, el);
+                    self.state.seats.acting = None;
+                }
             }
             Msg::Pad(input::Event::Pads(p)) => {
                 let now = self.now();
                 self.state.set_pads(p, now);
-                self.redraw();
+                // The Guide may have lost its controller.
+                self.after(el);
             }
             Msg::Pad(input::Event::Off(off)) => {
                 let now = self.now();
@@ -2015,6 +2056,10 @@ fn main() {
     state.welcome = first && !background;
     let (accounts, steam_now) = local_accounts();
     state.steam_found(accounts, steam_now);
+    if !first && state.people.should_ask() {
+        // Nobody has signed in yet, whoever was here the last time.
+        state.become_guest(0.0);
+    }
     // This is not the copy that Windows was told to start, or it was told so in the old way.
     let s = &state.settings;
     let moved = std::env::current_exe().is_ok_and(|e| *e.to_string_lossy() != *s.startup_exe);

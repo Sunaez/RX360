@@ -56,7 +56,7 @@ use Kind::{Bool, Float, Int, Text};
 
 /// The settings of Xenia that RX360 knows what to do with, from its source.
 #[rustfmt::skip]
-const ALL: [(&str, Kind); 64] = [
+const ALL: [(&str, Kind); 68] = [
     ("allow_game_relative_writes", Bool), ("anisotropic_override", Int), ("apu", Text), ("async_shader_compilation", Bool),
     ("break_on_unimplemented_instructions", Bool), ("cl", Text), ("clear_memory_page_state", Bool), ("content_root", Text), ("controller_hotkeys", Bool),
     ("d3d12_allow_variable_refresh_rate_and_tearing", Bool), ("d3d12_submit_on_primary_buffer_end", Bool), ("delay_via_maybeyield", Bool),
@@ -65,7 +65,8 @@ const ALL: [(&str, Kind); 64] = [
     ("enable_host_guest_stack_synchronization", Bool), ("framerate_limit", Int), ("fullscreen", Bool), ("gamma_render_target_as_unorm16", Bool),
     ("gpu", Text), ("gpu_allow_invalid_fetch_constants", Bool), ("gpu_allow_invalid_upload_range", Bool), ("guide_button", Bool),
     ("ignore_offset_for_ranged_allocations", Bool), ("ignore_thread_affinities", Bool), ("launch_module", Text), ("license_mask", Int), ("log_file", Text),
-    ("logged_profile_slot_0_xuid", Text), ("mount_cache", Bool), ("mount_scratch", Bool), ("mulsc_round_toward_zero", Bool), ("occlusion_query", Text),
+    ("logged_profile_slot_0_xuid", Text), ("logged_profile_slot_1_xuid", Text), ("logged_profile_slot_2_xuid", Text), ("logged_profile_slot_3_xuid", Text),
+    ("hid", Text), ("mount_cache", Bool), ("mount_scratch", Bool), ("mulsc_round_toward_zero", Bool), ("occlusion_query", Text),
     ("occlusion_query_viz", Bool), ("postprocess_antialiasing", Text), ("postprocess_scaling_and_sharpening", Text), ("protect_zero", Bool),
     ("readback_memexport", Bool), ("readback_resolve", Text), ("render_target_path_d3d12", Text), ("render_target_path_vulkan", Text), ("scribble_heap", Bool),
     ("scribble_heap_value", Int), ("snorm16_render_target_full_range", Bool), ("storage_root", Text), ("texture_cache_memory_limit_soft_lifetime", Int),
@@ -87,8 +88,13 @@ pub enum Misfit {
 
 /// What stays between the user and RX360, whatever a page says: where things are kept, who is playing,
 /// which buttons do what, and whether something counts as bought.
-const PRIVATE: [&str; 11] =
-    ["content_root", "storage_root", "log_file", "flush_log", "portable", "logged_profile_slot_0_xuid", "fullscreen", "guide_button", "controller_hotkeys", "discord", "license_mask"];
+const PRIVATE: [&str; 15] = [
+    "content_root", "storage_root", "log_file", "flush_log", "portable", PLAYERS[0], PLAYERS[1], PLAYERS[2], PLAYERS[3], "hid", "fullscreen", "guide_button", "controller_hotkeys", "discord",
+    "license_mask",
+];
+
+/// Who is signed in, for each of the controllers.
+pub const PLAYERS: [&str; crate::seats::SLOTS] = ["logged_profile_slot_0_xuid", "logged_profile_slot_1_xuid", "logged_profile_slot_2_xuid", "logged_profile_slot_3_xuid"];
 
 impl fmt::Display for Misfit {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
@@ -99,6 +105,9 @@ impl fmt::Display for Misfit {
         })
     }
 }
+
+/// How many settings there are to look for, which changes when RX360 learns of another one.
+pub const KNOWN: usize = ALL.len();
 
 #[cfg(test)]
 pub fn names() -> impl Iterator<Item = &'static str> {

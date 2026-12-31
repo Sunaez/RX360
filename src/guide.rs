@@ -153,6 +153,8 @@ pub struct Row {
 pub struct Guide {
     /// Shown in its own window because something else is in front of the launcher.
     pub over_game: bool,
+    /// The controller that opened it, and has it to itself. Nothing if that was the keyboard.
+    pub by: Option<u8>,
     pub page: usize,
     pub sel: [usize; PAGES],
     /// Shown in place of the page's rows, and the row that is selected in there.
@@ -238,7 +240,8 @@ impl State {
     pub fn power_note(&self) -> String {
         match self.guide.as_ref().map(|g| (g.inner, &g.what)) {
             Some((Some(Inner::Close), Some(o))) => t!("Are you sure you would like to close {}? Any unsaved progress will be lost.", o.title),
-            Some((Some(Inner::SignOut), _)) => match &self.xbox.running {
+            Some((Some(Inner::SignOut), _)) => match self.xbox.running.as_ref().filter(|_| self.plays()) {
+                Some((_, title)) if self.others_play() => t!("Are you sure you want to sign out? {} stays open for the others, and goes on saving to your profile until it is closed.", title),
                 Some((_, title)) => t!("Are you sure you want to sign out? {} will be closed, and any unsaved progress will be lost.", title),
                 None => t!("Are you sure you want to sign out? Games that are open stay open."),
             },
@@ -397,6 +400,11 @@ impl State {
         }
     }
 
+    /// Whether the Guide button opens the Guide now.
+    pub(crate) fn can_open_guide(&self, now: f64) -> bool {
+        self.guide.is_none() && now - self.last_guide >= DEBOUNCE
+    }
+
     /// Open the Guide, or close it if it is open.
     pub fn guide_press(&mut self, over_game: bool, now: f64) {
         if now - self.last_guide < DEBOUNCE {
@@ -416,6 +424,7 @@ impl State {
     fn open_guide(&mut self, over_game: bool, now: f64) {
         self.guide = Some(Guide {
             over_game,
+            by: self.seats.acting,
             page: HOME,
             sel: [0; PAGES],
             inner: None,

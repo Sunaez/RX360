@@ -293,6 +293,12 @@ pub fn run(args: &[String]) -> Res<()> {
                 }
                 continue;
             }
+            "seats" => {
+                for (i, p) in s.people.list.clone().into_iter().take(2).enumerate() {
+                    s.sit(i as u8 + 1, p.id);
+                }
+                continue;
+            }
             "song" => {
                 use crate::guide::Song;
                 let song = Song { title: "Harbour Lights".into(), artist: "The Demo Tapes".into(), app: "Spotify".into(), cover: arg(6).map(|d| format!("{d}/song.png").into()), at: 83.0, length: 214.0, playing: true };

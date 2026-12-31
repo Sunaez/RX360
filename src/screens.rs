@@ -927,7 +927,9 @@ fn people(l: &mut Layer, s: &State, v: &List, pics: Pictures, g: &Group) {
             steam_mark(l, g, r);
         }
         l.raw(g, &s.person_name(i), 18.0, 600, WHITE, x + 8.0, y + h - 60.0, Align::Centre, w - 16.0, 1);
-        if current && !s.signed_out {
+        if let Some(n) = s.pad_of(&p.id) {
+            l.raw(g, &t!("Controller {}", n), 14.0, 400, grey(1.0, 0.85), x + 8.0, y + h - 33.0, Align::Centre, w - 16.0, 1);
+        } else if current && !s.signed_out {
             l.text(g, "Playing now", 14.0, 400, grey(1.0, 0.85), x + 8.0, y + h - 33.0, Align::Centre, w - 16.0, 1);
         }
     }

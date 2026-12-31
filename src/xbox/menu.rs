@@ -52,6 +52,8 @@ pub struct Xbox {
     pub stage: Stage,
     /// The game that is being played, by its target, and its title.
     pub running: Option<(String, String)>,
+    /// Which of the profiles here are signed in in it.
+    pub players: Vec<String>,
     /// To be started as soon as there is a Xenia, and a profile for it.
     pub next: Option<String>,
     /// The game whose settings are open.
@@ -159,11 +161,23 @@ impl State {
         if self.xbox.making.is_some() || self.xbox.seen.xenia.is_none() {
             return;
         }
-        if let Some(id) = self.xbox_id().filter(|i| i.xuid.is_empty()).cloned() {
-            let who = self.people.current.clone();
+        // Whoever has the dashboard comes first, then the others who are signed in.
+        let new = |who: &str| self.people.list.iter().find(|p| p.id == who)?.xbox.clone().filter(|i| i.xuid.is_empty());
+        let next = self.here().into_iter().chain(self.players().into_iter().flatten()).find_map(|w| Some((w.to_string(), new(w)?)));
+        if let Some((who, id)) = next {
             self.xbox.making = Some(who.clone());
             self.fx.push(Effect::Xbox(Ask::Make { who, id }));
         }
+    }
+
+    /// Whether the game that is running has the one with the dashboard signed in.
+    pub(crate) fn plays(&self) -> bool {
+        self.xbox.running.is_some() && (self.xbox.players.is_empty() || self.here().is_some_and(|me| self.xbox.players.iter().any(|p| p == me)))
+    }
+
+    /// Whether somebody else is signed in in it, and still is here.
+    pub(crate) fn others_play(&self) -> bool {
+        self.xbox.running.is_some() && self.xbox.players.iter().any(|p| self.here() != Some(p) && self.pad_of(p).is_some())
     }
 
     /// Let go of the game that is running, whatever it is doing.
@@ -200,8 +214,23 @@ impl State {
         }
     }
 
-    /// Start a game, or first see to what is missing for it.
+    /// Someone wants to play this. It is started as them, so a guest has to sign in first.
     pub(crate) fn start_xbox(&mut self, r: Ref, now: f64) {
+        let target = self.item(r).target.clone();
+        if self.xbox.running.is_some() || self.may_play(&target, now) {
+            self.go_xbox(r, now);
+        }
+    }
+
+    /// The dashboard is that of whoever wanted to play, so on with it.
+    pub fn play_as_me(&mut self, now: f64) {
+        if let Some(r) = self.xbox.next.take().and_then(|t| self.find(&t)) {
+            self.start_xbox(r, now);
+        }
+    }
+
+    /// Start a game, or first see to what is missing for it.
+    fn go_xbox(&mut self, r: Ref, now: f64) {
         let g = self.item(r).clone();
         if let Some((target, title)) = self.xbox.running.clone() {
             // Two at once would write to the same profile.
@@ -238,12 +267,28 @@ impl State {
             // The game starts once it is there.
             return self.make_pending();
         }
+        // The others who are signed in play as themselves too.
+        let players: Vec<String> = self.players().into_iter().flatten().map(String::from).collect();
+        for who in &players {
+            match self.people.list.iter().find(|p| p.id == *who).map(|p| &p.xbox) {
+                Some(None) => {
+                    let id = self.default_xbox(&self.name_of(who));
+                    self.set_xbox_of(who, id);
+                    return self.make_pending();
+                }
+                Some(Some(i)) if i.xuid.is_empty() => return self.make_pending(),
+                _ => {}
+            }
+        }
+        let slots = self.players().map(|who| self.people.list.iter().find(|p| Some(&*p.id) == who)?.xbox.clone());
         self.xbox.next = None;
         let Some(file) = g.place.clone() else { return self.say("Could not open that", now) };
         self.remember(&g.target);
         self.xbox.running = Some((g.target.clone(), g.title.clone()));
+        self.xbox.players = players;
+        let xinput = self.pads.is_some_and(|p| p.iter().any(Option::is_some));
         self.xbox.stopped = false;
-        self.fx.push(Effect::Xbox(Ask::Start(Box::new(Start { title: g.title.clone(), target: g.target.clone(), file, id }))));
+        self.fx.push(Effect::Xbox(Ask::Start(Box::new(Start { title: g.title.clone(), target: g.target.clone(), file, id, players: slots, xinput }))));
         self.begin(&g.title, &g.target, false, now);
     }
 
@@ -252,7 +297,7 @@ impl State {
         let quiet = !self.away && self.guide.is_none() && self.question.is_none() && self.live.starting.is_none();
         let Some(t) = self.xbox.next.take() else { return };
         match self.find(&t).filter(|_| quiet) {
-            Some(r) => self.start_xbox(r, now),
+            Some(r) => self.go_xbox(r, now),
             None => note!(Info, "xbox.play", "the game that was waiting is not started any more"; game = t, quiet = quiet),
         }
     }
@@ -313,14 +358,18 @@ impl State {
             Say::ChangeProfile => self.open_form(now),
             Say::PickProfile => self.open_chooser(Purpose::XboxProfile, now),
             Say::Again(t) => {
-                self.xbox.next = Some(t);
-                self.start_next(now);
+                if self.may_play(&t, now) {
+                    self.xbox.next = Some(t);
+                    self.start_next(now);
+                }
             }
             Say::Safer(t) => {
                 self.xbox.kept.games.entry(t.clone()).or_default().safer = true;
                 self.fx.push(Effect::Xbox(Ask::Save));
-                self.xbox.next = Some(t);
-                self.start_next(now);
+                if self.may_play(&t, now) {
+                    self.xbox.next = Some(t);
+                    self.start_next(now);
+                }
             }
             Say::Stop(t) => {
                 self.xbox.stopped = true;
@@ -433,6 +482,9 @@ impl State {
                     self.leave_form(now);
                     self.say("Your Xbox 360 profile is ready", now);
                     self.start_next(now);
+                } else if self.pad_of(&who).is_some() {
+                    // Theirs was all that was missing.
+                    self.start_next(now);
                 }
                 // Someone else may have come in the meantime.
                 self.make_pending();
@@ -473,6 +525,7 @@ impl State {
     /// It is not being played any more. Whether it ever had a window.
     fn over(&mut self, target: &str) -> bool {
         self.xbox.running = None;
+        self.xbox.players.clear();
         self.fx.extend(self.xbox.renames.drain().map(|(xuid, gamertag)| Effect::Xbox(Ask::Rename { xuid, gamertag })));
         let seen = self.was_seen(target);
         if !seen {

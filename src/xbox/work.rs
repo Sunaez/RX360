@@ -56,7 +56,12 @@ pub struct Start {
     pub title: String,
     pub target: String,
     pub file: PathBuf,
+    /// Who starts it. The console speaks their language.
     pub id: Id,
+    /// Everyone who is signed in, by the controllers of the console.
+    pub players: [Option<Id>; crate::seats::SLOTS],
+    /// There are controllers that Windows itself numbers.
+    pub xinput: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -233,7 +238,20 @@ fn arguments(dir: &Path, kept: &Kept, x: &Here, known: &Known, s: &Start, id: Xu
     plan.need(known, "fullscreen", Value::Bool(true));
     // That button belongs to the Guide of RX360, which works over games as well.
     plan.need(known, "guide_button", Value::Bool(false));
-    plan.need(known, "logged_profile_slot_0_xuid", Value::Text(id.to_string()));
+    // Left to itself, Xenia numbers the controllers in the order it finds them, which need not be that of Windows.
+    if s.xinput {
+        plan.need(known, "hid", Value::Text("xinput".into()));
+    }
+    // Every slot is given, as Xenia would sign in whoever was there the last time. No number is that of nobody.
+    if config::PLAYERS.iter().all(|k| known.has(k)) {
+        for (key, who) in config::PLAYERS.iter().zip(&s.players) {
+            let who = who.as_ref().and_then(|p| Xuid::parse(&p.xuid)).unwrap_or_default();
+            plan.need(known, key, Value::Text(who.to_string()));
+        }
+    } else {
+        note!(Warn, "xbox.play", "this Xenia only takes one profile"; game = s.target, signed_in = s.players.iter().flatten().count());
+        plan.need(known, config::PLAYERS[0], Value::Text(id.to_string()));
+    }
     for (key, value, from, why) in &plan.skipped {
         note!(Info, "xbox.play", "left out a setting"; game = s.target, setting = key, value = value, from = from, why = why);
     }
@@ -268,8 +286,11 @@ fn play(dir: &Path, kept: &Kept, s: Start) -> Result<Event, String> {
     let known = xenia::known(&xenia::cache(dir), &x.exe)?;
     let id = Xuid::parse(&s.id.xuid).ok_or("no profile")?;
     // The same person in every Xenia: also in one that was just chosen, or whose folder was emptied.
-    if !profile::exists(&x.content, id) {
-        profile::put(&x.content, id, &s.id.gamertag, s.id.country)?;
+    for p in s.players.iter().flatten().chain([&s.id]) {
+        let id = Xuid::parse(&p.xuid).ok_or("no profile")?;
+        if !profile::exists(&x.content, id) {
+            profile::put(&x.content, id, &p.gamertag, p.country)?;
+        }
     }
     fs::create_dir_all(&x.storage).map_err(|e| e.to_string())?;
     profile::console::set(&x.storage, s.id.language, s.id.country);
@@ -431,7 +452,8 @@ mod tests {
     fn game(d: &Path) -> Start {
         let file = d.join("Some Game.iso");
         fs::write(&file, title::tests::iso(0, "default.xex", &title::tests::xex(0x4D53_07E6, 1, 1))).unwrap();
-        Start { title: "Some Game 3".into(), target: "xenia:4D5307E6".into(), file, id: Id { xuid: "E0300000ABCDEF01".into(), ..me() } }
+        let id = Id { xuid: "E0300000ABCDEF01".into(), ..me() };
+        Start { title: "Some Game 3".into(), target: "xenia:4D5307E6".into(), file, players: [Some(id.clone()), None, None, None], id, xinput: true }
     }
 
     #[cfg(unix)]
@@ -452,7 +474,7 @@ mod tests {
         let args = fs::read_to_string(d.join("own/said.txt")).unwrap();
         let args: Vec<&str> = args.lines().collect();
         let log = format!("--log_file={}", log_file(&d).display());
-        for want in ["--protect_zero=false", "--occlusion_query=fast", "--fullscreen=true", "--guide_button=false", "--logged_profile_slot_0_xuid=E0300000ABCDEF01", &log] {
+        for want in ["--protect_zero=false", "--occlusion_query=fast", "--fullscreen=true", "--guide_button=false", "--hid=xinput", "--logged_profile_slot_0_xuid=E0300000ABCDEF01", "--logged_profile_slot_1_xuid=0000000000000000", &log] {
             assert!(args.contains(&want), "{want}: {args:#?}");
         }
         assert_eq!(args.last().copied(), s.file.to_str());
@@ -473,6 +495,36 @@ mod tests {
         let args = fs::read_to_string(d.join("xenia/builds/abc/said.txt")).unwrap();
         assert!(args.contains(&format!("--storage_root={}\n", d.join("xenia/data").display())) && !args.contains("protect_zero"));
         assert!(profile::exists(&d.join("xenia/data/content"), Xuid::parse("E0300000ABCDEF01").unwrap()), "the same profile as in the other one");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn everyone_is_signed_in_on_the_slot_of_their_controller() {
+        let d = dir("work-players");
+        let kept = pretend(&d, r#"printf '%s\n' "$@" > "$(dirname "$0")/said.txt""#);
+        let slots = |kept: &Kept, s: &Start| {
+            ask(&nowhere(), &d, kept, Ask::Start(Box::new(s.clone())));
+            let all = fs::read_to_string(d.join("own/said.txt")).unwrap();
+            let of = |start: &str| all.lines().filter(|l| l.starts_with(start)).map(|l| l["--".len()..].to_string()).collect::<Vec<_>>();
+            (of("--logged_profile_slot_"), of("--hid"))
+        };
+        // Ann starts it on controller 2, and Ben is on controller 4.
+        let ben = Id { xuid: "E0300000ABCDEF02".into(), gamertag: "Ben".into(), ..me() };
+        let mut s = game(&d);
+        s.players = [None, Some(s.id.clone()), None, Some(ben)];
+        let all = ["0000000000000000", "E0300000ABCDEF01", "0000000000000000", "E0300000ABCDEF02"];
+        let want: Vec<String> = all.iter().enumerate().map(|(i, x)| format!("logged_profile_slot_{i}_xuid={x}")).collect();
+        assert_eq!(slots(&kept, &s), (want, vec!["hid=xinput".to_string()]));
+        let there = profile::list(&d.join("own/content"));
+        assert_eq!(there.iter().map(|f| f.gamertag.as_str()).collect::<Vec<_>>(), ["Ben", "Tester"], "both have a profile in it");
+        // Without a controller that Windows knows, Xenia looks for others by itself.
+        s.xinput = false;
+        assert!(slots(&kept, &s).1.is_empty());
+        // One that is too old for that has whoever starts the game.
+        let exe = kept.own.clone().unwrap();
+        let old = fs::read_to_string(&exe).unwrap().replace("logged_profile_slot_3_xuid", "x");
+        fs::write(&exe, old).unwrap();
+        assert_eq!(slots(&kept, &s).0, ["logged_profile_slot_0_xuid=E0300000ABCDEF01"]);
     }
 
     #[cfg(unix)]

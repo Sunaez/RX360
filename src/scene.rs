@@ -1245,9 +1245,7 @@ fn guide(l: &mut Layer, s: &State, picture: Option<String>, now: f64) {
     // Which controller this is: the one used last, or the first there is.
     let number = s.pad_used.or_else(|| s.pads.and_then(|p| p.iter().position(Option::is_some)).map(|i| i as u8 + 1));
     if let Some(n) = number {
-        let r = [912.0, 164.0, 28.0, 28.0];
-        l.ring(top, r, rgb([0x6C, 0xC4, 0x17], 0), 14.0, 3.0);
-        l.raw(top, &n.to_string(), 17.0, 600, light, r[0], 167.0, Align::Centre, r[2], 1);
+        ring_of_light(l, top, (925.0, 179.0), 18.0, Some(n), "pad");
     }
 
     let battery = number.and_then(|n| s.pads?.get(n as usize - 1).copied().flatten());
@@ -1383,8 +1381,7 @@ fn notice(l: &mut Layer, s: &State, now: f64) {
     let player = match n.about {
         About::Answer => None,
         About::Pad(n) => Some(n),
-        // Xenia signs in only one, as the first player.
-        About::Achievement => Some(1),
+        About::Achievement(player) => player,
     };
     ring_of_light(l, g, (x + h / 2.0, NOTICE_Y), h / 2.0 - 5.0, player, n.icon());
     if look.words > 0.0 {

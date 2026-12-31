@@ -430,8 +430,10 @@ pub fn run(args: &[String]) -> Res<()> {
                 s.announce(crate::notice::Notice::pad(n, crate::t!("Controller {} connected", n)), t);
                 continue;
             }
-            "unlocked" => {
-                s.announce(crate::notice::Notice::achievement("The Long Way Home", Some(20)), t);
+            // Player 2 has a new achievement: unlocked:2
+            w if w.starts_with("unlocked") => {
+                let player = w.strip_prefix("unlocked:").map_or(Ok(1), str::parse)?;
+                s.announce(crate::notice::Notice::achievement(Some(player), "The Long Way Home", Some(20)), t);
                 continue;
             }
             "said" => {

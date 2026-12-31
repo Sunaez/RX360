@@ -233,6 +233,11 @@ pub fn exists(content: &Path, id: Xuid) -> bool {
     p.is_file() || p.join("Account").is_file()
 }
 
+/// The numbers of all profiles, without opening them.
+pub fn ids(content: &Path) -> Vec<Xuid> {
+    fs::read_dir(content).into_iter().flatten().flatten().filter_map(|e| Xuid::parse(e.file_name().to_str()?)).filter(|&id| exists(content, id)).collect()
+}
+
 /// Make a new profile.
 pub fn create(content: &Path, gamertag: &str, country: u8) -> Result<Xuid, String> {
     let id = std::iter::repeat_with(Xuid::new).find(|&i| !folder(content, i).exists()).unwrap();

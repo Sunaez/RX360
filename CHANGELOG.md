@@ -8,8 +8,11 @@ there instead.
 - **Notifications like on the console.** A bubble with a ring of light opens at the bottom, also over games, with a sound
   of its own in every sound style. The ring has eight arcs, for up to eight players. Settings > Display > Notifications
   turns them off.
-- **Achievements in Xbox 360 games are announced** while you play, a few seconds after you unlock them. Xenia's own
-  message is turned off for that.
+- **Achievements in Xbox 360 games are announced** while you play, a few seconds after they are unlocked, with the arc of
+  the player who did. Xenia's own message is turned off for that.
+- The Guide shows which controller you are using with the same ring, instead of a number.
+- Someone who was the second player in Xenia the last time, and is now signed in to RX360, is the first player again.
+  Before, there was no first player then.
 - Up to eight controllers are told of when they are connected, disconnected or low on battery. Before it was only the
   first four, and only Xbox controllers.
 

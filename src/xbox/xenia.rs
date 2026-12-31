@@ -129,10 +129,24 @@ fn documents() -> Option<PathBuf> {
     std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join("Documents"))
 }
 
+/// Where Xenia writes its own settings down.
+const CONFIG: &str = "xenia-canary.config.toml";
+
+impl Here {
+    /// Who was signed in as the second, third and fourth player when Xenia was closed. They are again the
+    /// next time.
+    pub fn others(&self) -> [Option<super::profile::Xuid>; 3] {
+        let file = fs::read_to_string(self.storage.join(CONFIG)).unwrap_or_default();
+        [1, 2, 3].map(|slot| match super::config::in_file(&file, &format!("logged_profile_slot_{slot}_xuid")) {
+            Some(super::config::Value::Text(t)) => super::profile::Xuid::parse(&t),
+            _ => None,
+        })
+    }
+}
+
 /// Where a Xenia that the user has set up keeps its things. That is beside it, unless its settings say
 /// otherwise; older ones used the documents folder.
 fn of_the_user(exe: &Path, documents: Option<&Path>) -> Here {
-    const CONFIG: &str = "xenia-canary.config.toml";
     let beside = exe.parent().unwrap_or(Path::new("")).to_path_buf();
     let used = |d: &Path| d.join(CONFIG).is_file() || d.join("content").is_dir() || d.join("portable.txt").is_file();
     let mut storage = documents.map(|d| d.join("Xenia")).filter(|d| used(d) && !used(&beside)).unwrap_or(beside);
@@ -476,9 +490,9 @@ pub(crate) mod tests {
         assert!(!kept.wants(&r));
         let here = find(&d, &kept).unwrap();
         assert_eq!((here.storage.clone(), here.content.clone(), here.ours), (d.join("xenia/data"), d.join("xenia/data/content"), true));
-        // This sample is from before Xenia could be told about achievements.
+        // This sample is from before RX360 knew of achievements and of other players.
         let k = known(&cache(&d), &here.exe).unwrap();
-        assert!(k.len() == super::super::config::COUNT - 1 && !k.has("show_achievement_notification"), "{k:?}");
+        assert!(k.len() == super::super::config::COUNT - 4 && !k.has("show_achievement_notification") && !k.has("logged_profile_slot_1_xuid"), "{k:?}");
         assert!(is_xenia(&here.exe) && here.exe.with_file_name("LICENSE").is_file());
         assert!(said().iter().any(|l| l.contains(r#""downloaded Xenia" version=9f27f98"#) && l.contains("compared=true")));
     }

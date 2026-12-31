@@ -457,10 +457,12 @@ impl State {
                 self.over(&target);
                 self.say(why, now);
             }
-            Event::Unlocked { game, new, progress } => {
-                self.achievements_reply(Reply::Progress(Of::Xbox(game), Some(progress)), now);
+            Event::Unlocked { game, player, new, progress } => {
+                if progress.is_some() {
+                    self.achievements_reply(Reply::Progress(Of::Xbox(game), progress), now);
+                }
                 for (name, score) in new {
-                    self.announce(Notice::achievement(&name, score), now);
+                    self.announce(Notice::achievement(player, &name, score), now);
                 }
             }
             Event::Ended { target, code, seconds } => self.xbox_ended(target, code, seconds, now),

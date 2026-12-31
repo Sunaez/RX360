@@ -26,7 +26,8 @@ pub enum About {
     Answer,
     /// The controller with this number, from 1.
     Pad(u8),
-    Achievement,
+    /// With the player who unlocked it, if that is known.
+    Achievement(Option<u8>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -61,9 +62,9 @@ impl Notice {
         Self::new(About::Pad(number as u8), title, String::new())
     }
 
-    pub fn achievement(name: &str, score: Option<u32>) -> Self {
+    pub fn achievement(player: Option<u8>, name: &str, score: Option<u32>) -> Self {
         let text = score.map_or_else(|| name.to_string(), |n| format!("{n}G - {name}"));
-        Self::new(About::Achievement, crate::lang::tr("Achievement unlocked").into_owned(), text)
+        Self::new(About::Achievement(player), crate::lang::tr("Achievement unlocked").into_owned(), text)
     }
 
     pub fn is_news(&self) -> bool {
@@ -74,7 +75,7 @@ impl Notice {
         match self.about {
             About::Answer => "info",
             About::Pad(_) => "pad",
-            About::Achievement => "trophy",
+            About::Achievement(_) => "trophy",
         }
     }
 
@@ -215,7 +216,7 @@ mod tests {
 
     #[test]
     fn it_opens_from_a_circle_and_closes_into_one() {
-        let n = Notice { at: 10.0, ..Notice::achievement("Landfall", Some(20)) };
+        let n = Notice { at: 10.0, ..Notice::achievement(Some(1), "Landfall", Some(20)) };
         assert_eq!((&*n.title, &*n.text), ("Achievement unlocked", "20G - Landfall"));
         assert_eq!(n.look(10.0), Look { circle: 0.0, open: 0.0, words: 0.0 });
         let full = Look { circle: 1.0, open: 1.0, words: 1.0 };
@@ -231,7 +232,7 @@ mod tests {
     #[test]
     fn another_window_does_not_start_it_again() {
         let mut s = state();
-        s.announce(Notice::achievement("Landfall", None), 10.0);
+        s.announce(Notice::achievement(Some(1), "Landfall", None), 10.0);
         s.restart_notice(10.3);
         assert_eq!(s.toast.as_ref().unwrap().at, 10.3);
         s.restart_notice(13.0);
@@ -256,8 +257,8 @@ mod tests {
     #[test]
     fn news_waits_for_its_turn_and_each_makes_a_sound() {
         let mut s = state();
-        s.announce(Notice::achievement("One", Some(5)), 1.0);
-        s.announce(Notice::achievement("Two", Some(10)), 1.1);
+        s.announce(Notice::achievement(Some(1), "One", Some(5)), 1.0);
+        s.announce(Notice::achievement(Some(1), "Two", Some(10)), 1.1);
         assert_eq!((s.toast.as_ref().unwrap().text.clone().as_str(), chimes(&mut s)), ("5G - One", 1));
         assert!(!s.notices_tick(6.0));
         assert!(s.notices_tick(7.0));

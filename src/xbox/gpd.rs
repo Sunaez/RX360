@@ -188,6 +188,11 @@ impl Watch {
         w
     }
 
+    /// For somebody who was not there when the game started. All they have is new.
+    pub fn from_nothing(folder: &Path, id: u32) -> Self {
+        Self { folder: folder.into(), id, known: Some(BTreeSet::new()), seen: None }
+    }
+
     /// What was unlocked since the last look, and how far along the game is now.
     pub fn look(&mut self) -> Option<(Vec<Achievement>, (u32, u32))> {
         let m = fs::metadata(file(&self.folder, self.id)).ok()?;

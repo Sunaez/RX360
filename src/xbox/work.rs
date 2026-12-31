@@ -9,12 +9,12 @@ use super::{
     wiki,
     xenia::{self, Here, Kept, Sites},
 };
-use crate::{library::Game, note};
+use crate::{achievements::Achievement, library::Game, note};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeSet, HashMap},
     fs,
-    io::{Read as _, Seek, SeekFrom},
+    io::{BufRead, BufReader, Read as _, Seek, SeekFrom},
     path::{Path, PathBuf},
     process::{Child, ExitStatus},
     sync::Mutex,
@@ -117,8 +117,9 @@ pub enum Event {
     Renamed { xuid: String, renamed: Result<String, String> },
     /// The game could not even be started.
     NotStarted { target: String, why: String },
-    /// These were unlocked just now, each with what it is worth, and so many of all are.
-    Unlocked { game: u32, new: Vec<(String, Option<u32>)>, progress: (u32, u32) },
+    /// A player unlocked these just now, each with what it is worth. If it is the one who is signed in to
+    /// RX360, then also how many of all they have.
+    Unlocked { game: u32, player: Option<u8>, new: Vec<(String, Option<u32>)>, progress: Option<(u32, u32)> },
     Ended { target: String, code: Option<i32>, seconds: u64 },
 }
 
@@ -238,6 +239,11 @@ fn arguments(dir: &Path, kept: &Kept, x: &Here, known: &Known, s: &Start, id: Xu
     // That button belongs to the Guide of RX360, which works over games as well.
     plan.need(known, "guide_button", Value::Bool(false));
     plan.need(known, "logged_profile_slot_0_xuid", Value::Text(id.to_string()));
+    // Xenia signs in the other players of last time as well. With the same person among them, it would move
+    // that person there, and the first player would be nobody.
+    for (key, _) in ["logged_profile_slot_1_xuid", "logged_profile_slot_2_xuid", "logged_profile_slot_3_xuid"].iter().zip(x.others()).filter(|o| o.1 == Some(id)) {
+        plan.need(known, key, Value::Text(Xuid(0).to_string()));
+    }
     if s.notices {
         plan.need(known, "show_achievement_notification", Value::Bool(false));
     }
@@ -251,6 +257,80 @@ fn arguments(dir: &Path, kept: &Kept, x: &Here, known: &Known, s: &Start, id: Xu
     let mut args = plan.args();
     args.push(s.file.to_string_lossy().into_owned());
     args
+}
+
+/// Which player everyone is, as Xenia says in its log. Players can sign in and out during a game.
+struct Players {
+    log: PathBuf,
+    /// How much of it was read.
+    read: u64,
+    of: HashMap<Xuid, u8>,
+}
+
+impl Players {
+    fn new(log: &Path, first: Xuid, others: [Option<Xuid>; 3]) -> Self {
+        // In case the log says nothing. The first player is that one, whatever was before.
+        let of = (2..).zip(others).filter_map(|(n, id)| Some((id?, n))).chain([(first, 1)]).collect();
+        Self { log: log.into(), read: 0, of }
+    }
+
+    /// Read what was added to the log.
+    fn look(&mut self) {
+        let Ok(mut f) = fs::File::open(&self.log) else { return };
+        if f.seek(SeekFrom::Start(self.read)).is_err() {
+            return;
+        }
+        let (mut f, mut line) = (BufReader::new(f), vec![]);
+        // The last line may not be all there yet.
+        while f.read_until(b'\n', &mut line).is_ok_and(|n| n > 0) && line.ends_with(b"\n") {
+            self.read += line.len() as u64;
+            if let Some((id, slot)) = signed_in(&String::from_utf8_lossy(&line)) {
+                self.of.insert(id, slot + 1);
+            }
+            line.clear();
+        }
+    }
+}
+
+/// "i> 0000A1B4 Loaded Some Name (GUID: E030000012345678) to slot 1"
+fn signed_in(line: &str) -> Option<(Xuid, u8)> {
+    let (who, slot) = line.trim_end().rsplit_once(") to slot ")?;
+    let (name, id) = who.rsplit_once(" (GUID: ")?;
+    let slot = slot.parse().ok().filter(|s| *s < 4)?;
+    name.contains("> ").then_some((Xuid::parse(id)?, slot))
+}
+
+/// The achievements of everyone in one game, whoever plays.
+struct Everyone {
+    game: u32,
+    content: PathBuf,
+    all: Vec<(Xuid, gpd::Watch)>,
+    players: Players,
+}
+
+impl Everyone {
+    /// Call this before the game starts.
+    fn new(game: u32, content: &Path, players: Players) -> Self {
+        let all = profile::ids(content).into_iter().map(|id| (id, gpd::Watch::new(&profile::package(content, id), game))).collect();
+        Self { game, content: content.into(), all, players }
+    }
+
+    /// What was unlocked since the last look: by whom, which player that is, what, and how far along they are.
+    #[allow(clippy::type_complexity)]
+    fn look(&mut self) -> Vec<(Xuid, Option<u8>, Vec<Achievement>, (u32, u32))> {
+        // Somebody may have made a profile in the meantime.
+        for id in profile::ids(&self.content) {
+            if self.all.iter().all(|a| a.0 != id) {
+                self.all.push((id, gpd::Watch::from_nothing(&profile::package(&self.content, id), self.game)));
+            }
+        }
+        let got: Vec<_> = self.all.iter_mut().filter_map(|(id, w)| w.look().map(|(new, progress)| (*id, new, progress))).collect();
+        // After that, so that whoever has something new is known.
+        self.players.look();
+        let mut got: Vec<_> = got.into_iter().map(|(id, new, progress)| (id, self.players.of.get(&id).copied(), new, progress)).collect();
+        got.sort_by_key(|g| g.1.unwrap_or(u8::MAX));
+        got
+    }
 }
 
 /// How often to look for new achievements while a game is played.
@@ -300,13 +380,12 @@ fn play(dir: &Path, kept: &Kept, s: Start, send: &impl Fn(Event) -> bool) -> Res
         return Ok(Event::Ended { target: s.target, code: None, seconds: 0 });
     }
     note!(Info, "xbox.play", "starting Xenia"; game = s.target, program = x.exe.display(), arguments = config::line(&args));
-    let mut watch = library::id_of(&s.target).map(|game| (game, gpd::Watch::new(&profile::package(&x.content, id), game)));
+    let mut everyone = library::id_of(&s.target).map(|game| Everyone::new(game, &x.content, Players::new(&log, id, x.others())));
     let look = || {
-        if let Some((game, w)) = &mut watch
-            && let Some((new, progress)) = w.look()
-        {
-            note!(Info, "xbox.achievements", "unlocked"; game = s.target, new = new.len(), unlocked = progress.0, all = progress.1);
-            send(Event::Unlocked { game: *game, new: new.into_iter().map(|a| (a.name, a.score)).collect(), progress });
+        let Some(e) = &mut everyone else { return };
+        for (who, player, new, progress) in e.look() {
+            note!(Info, "xbox.achievements", "unlocked"; game = s.target, player = player.unwrap_or(0), new = new.len(), unlocked = progress.0, all = progress.1);
+            send(Event::Unlocked { game: e.game, player, new: new.into_iter().map(|a| (a.name, a.score)).collect(), progress: (who == id).then_some(progress) });
         }
     };
     let since = Instant::now();
@@ -503,20 +582,66 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn what_is_unlocked_in_a_game_is_told() {
+    fn what_is_unlocked_in_a_game_is_told_with_the_player_it_was() {
         use crate::xbox::gpd::tests::{gpd, one};
         let d = dir("work-unlocked");
-        let kept = pretend(&d, r#"cd "$(dirname "$0")"; cp after.gpd "$(cat where.txt)" 2> /dev/null"#);
+        let log = log_file(&d);
+        // The game unlocks what is in `after` for each profile there. Bob signs in as the third player while it runs.
+        let script = format!(
+            r#"cd "$(dirname "$0")"; printf '%s\n' "$@" > said.txt; [ -d after ] || exit 0
+printf 'i> 00000001 Loaded Ann (GUID: E0300000ABCDEF01) to slot 0\ni> 00000001 Loaded Bob (GUID: E0300000ABCDEF02) to slot 1\ni> 00000001 Loaded Bob (GUID: E0300000ABCDEF02) to slot 2\n' > '{}'
+for f in after/*; do cp "$f" "content/${{f#after/}}/FFFE07D1/00010000/${{f#after/}}/4D5307E6.gpd"; done"#,
+            log.display()
+        );
+        let kept = pretend(&d, &script);
+        fs::create_dir_all(log.parent().unwrap()).unwrap();
         let s = game(&d);
-        // The first time makes the profile, in which the game then has something unlocked already.
-        ask(&nowhere(), &d, &kept, Ask::Start(Box::new(s.clone())));
-        let folder = profile::package(&place(&d, &kept).unwrap().content, Xuid::parse(&s.id.xuid).unwrap());
-        let file = |second: u32| gpd(&[one(1, 1, 5, 0x2_000B, None, ["Landfall", "", ""]), one(2, 2, 20, second, None, ["Marathon", "", ""])]);
-        fs::write(folder.join("4D5307E6.gpd"), file(0xB)).unwrap();
-        fs::write(d.join("own/after.gpd"), file(0x2_000B)).unwrap();
-        fs::write(d.join("own/where.txt"), folder.join("4D5307E6.gpd").to_str().unwrap()).unwrap();
+        let content = place(&d, &kept).unwrap().content;
+        let (ann, bob, eve) = (Xuid(0xE030_0000_ABCD_EF01), Xuid(0xE030_0000_ABCD_EF02), Xuid(0xE030_0000_ABCD_EF03));
+        let file = |marathon: u32| gpd(&[one(1, 1, 5, 0x2_000B, None, ["Landfall", "", ""]), one(2, 2, 20, marathon, None, ["Marathon", "", ""])]);
+        fs::create_dir_all(d.join("own/after")).unwrap();
+        for (id, name) in [(ann, "Ann"), (bob, "Bob"), (eve, "Eve")] {
+            profile::put(&content, id, name, 103).unwrap();
+            fs::write(profile::package(&content, id).join("4D5307E6.gpd"), file(0xB)).unwrap();
+            fs::write(d.join("own/after").join(id.to_string()), file(if id == eve { 0xB } else { 0x2_000B })).unwrap();
+        }
         let got = ask(&nowhere(), &d, &kept, Ask::Start(Box::new(s)));
-        assert!(matches!(&got[..2], [Event::Unlocked { game: 0x4D53_07E6, new, progress: (2, 2) }, Event::Ended { .. }] if new[..] == [("Marathon".into(), Some(20))]), "{got:?}");
+        let [Event::Unlocked { game: 0x4D53_07E6, player: Some(1), new: a, progress: Some((2, 2)) }, Event::Unlocked { player: Some(3), new: b, progress: None, .. }, Event::Ended { .. }, ..] = &got[..] else { panic!("{got:?}") };
+        assert!(a == b && a[..] == [("Marathon".into(), Some(20))], "each has it for themselves: {got:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn nobody_is_two_players_at_once() {
+        let d = dir("work-twice");
+        let kept = pretend(&d, r#"printf '%s\n' "$@" > "$(dirname "$0")/said.txt""#);
+        let config = "logged_profile_slot_0_xuid = \"\"\nlogged_profile_slot_1_xuid = \"E0300000ABCDEF01\" # who\nlogged_profile_slot_2_xuid = \"E0300000ABCDEF02\"\nlogged_profile_slot_3_xuid = \"0000000000000000\"\n";
+        fs::write(d.join("own/xenia-canary.config.toml"), config).unwrap();
+        let others = place(&d, &kept).unwrap().others();
+        assert_eq!((others[0], others[1]), (Some(Xuid(0xE030_0000_ABCD_EF01)), Some(Xuid(0xE030_0000_ABCD_EF02))));
+        ask(&nowhere(), &d, &kept, Ask::Start(Box::new(game(&d))));
+        let said = fs::read_to_string(d.join("own/said.txt")).unwrap();
+        let slots: Vec<_> = said.lines().filter(|l| l.contains("slot_")).collect();
+        assert_eq!(slots, ["--logged_profile_slot_0_xuid=E0300000ABCDEF01", "--logged_profile_slot_1_xuid=0000000000000000"], "the other players stay who they are");
+        let p = Players::new(Path::new("none"), Xuid(0xE030_0000_ABCD_EF01), others);
+        assert_eq!((p.of[&Xuid(0xE030_0000_ABCD_EF01)], p.of[&Xuid(0xE030_0000_ABCD_EF02)]), (1, 3));
+    }
+
+    #[test]
+    fn the_log_says_who_is_which_player() {
+        let at = |l: &str| signed_in(l).map(|(id, s)| (id.to_string(), s));
+        assert_eq!(at("i> 0000A1B4 Loaded Some (GUID: x) to slot 9 (GUID: E0300000ABCDEF02) to slot 3\r\n"), Some(("E0300000ABCDEF02".into(), 3)));
+        assert_eq!(at("i> 0000A1B4 Loaded Bob (GUID: E0300000ABCDEF02) to slot 7"), None);
+        assert_eq!(at("!> 0000A1B4 Cannot login account"), None);
+        // It is read bit by bit, and never half a line.
+        let f = dir("work-players").join("xenia.log");
+        let mut p = Players::new(&f, Xuid(0xE030_0000_ABCD_EF01), [None; 3]);
+        p.look();
+        for (add, player) in [("i> 1 Loaded B (GUID: E0300000ABCDEF02) to sl", None), ("ot 1\ni> 1 x\n", Some(2)), ("i> 1 Loaded B (GUID: E0300000ABCDEF02) to slot 3\n", Some(4))] {
+            fs::write(&f, fs::read_to_string(&f).unwrap_or_default() + add).unwrap();
+            p.look();
+            assert_eq!(p.of.get(&Xuid(0xE030_0000_ABCD_EF02)).copied(), player, "{add}");
+        }
     }
 
     #[cfg(unix)]

@@ -9,7 +9,7 @@ use crate::{
     looks::{self, Buttons, Corners, GuideColours, Names, Pattern, Selected},
     notice::About,
     osk::Osk,
-    pad::Battery,
+    pad::{Battery, Pads},
     picker::{Kind as Art, LIST, Stage},
     screens,
     shelf::Which,
@@ -43,6 +43,8 @@ pub enum Kind {
     Gloss,
     /// A ring in eight pieces. `dir` is how thick it is, and which piece has the first colour: 8 is all of them.
     Arcs,
+    /// The same in four pieces. 8 is all of them here, too.
+    Quarters,
 }
 
 /// `path` is a file, `icon:name` or `logo:name` for a built-in one, or `side:size:text` for text turned to read downwards. The size is in design units.
@@ -1245,7 +1247,7 @@ fn guide(l: &mut Layer, s: &State, picture: Option<String>, now: f64) {
     // Which controller this is: the one used last, or the first there is.
     let number = s.pad_used.or_else(|| s.pads.and_then(|p| p.iter().position(Option::is_some)).map(|i| i as u8 + 1));
     if let Some(n) = number {
-        ring_of_light(l, top, (925.0, 179.0), 18.0, Some(n), "pad");
+        ring_of_light(l, s, top, (925.0, 179.0), 18.0, Some(n), "pad");
     }
 
     let battery = number.and_then(|n| s.pads?.get(n as usize - 1).copied().flatten());
@@ -1383,7 +1385,7 @@ fn notice(l: &mut Layer, s: &State, now: f64) {
         About::Pad(n) => Some(n),
         About::Achievement(player) => player,
     };
-    ring_of_light(l, g, (x + h / 2.0, NOTICE_Y), h / 2.0 - 5.0, player, n.icon());
+    ring_of_light(l, s, g, (x + h / 2.0, NOTICE_Y), h / 2.0 - 5.0, player, n.icon());
     if look.words > 0.0 {
         // Words never reach past the end of what is there of it.
         let g = &Group { a: g.a * look.words, ..g.within([x + h, y, (wide_now - h - 12.0).max(0.0), h]) };
@@ -1398,17 +1400,31 @@ fn notice(l: &mut Layer, s: &State, now: f64) {
     }
 }
 
-/// The arc of each player, counted clockwise from the top. The first four are in the quarter that they
-/// had on the console, and the next four are beside them.
+/// The arc of each player, counted clockwise from the top, in a ring of four as on the console.
+const QUARTER_OF: [u8; 4] = [3, 0, 2, 1];
+/// The same in a ring of eight. The first four are in the quarter that they have in the other one, and the
+/// next four are beside them.
 const ARC_OF: [u8; crate::notice::PLAYERS] = [7, 0, 4, 3, 6, 1, 5, 2];
 
-/// A ring of eight arcs around a small picture. The arc of the player is lit, or all of them if it is for everyone.
-fn ring_of_light(l: &mut Layer, g: &Group, (x, y): (f64, f64), r: f64, player: Option<u8>, icon: &str) {
+/// The kind of ring, and which of its arcs is lit. It has four arcs, and eight once there are more
+/// controllers than that, or if it is about one with a higher number.
+fn arcs(pads: Option<Pads>, player: Option<u8>) -> (Kind, Option<u8>) {
+    let pads = pads.unwrap_or_default();
+    let place = player.and_then(|n| n.checked_sub(1)).map(usize::from);
+    let four = pads.iter().flatten().count() <= 4 && pads[4..].iter().all(Option::is_none) && place.is_none_or(|n| n < 4);
+    let (kind, all) = if four { (Kind::Quarters, &QUARTER_OF[..]) } else { (Kind::Arcs, &ARC_OF[..]) };
+    (kind, place.and_then(|n| all.get(n)).copied())
+}
+
+/// A ring of arcs around a small picture. The arc of the player is lit, or all of them if it is for everyone.
+fn ring_of_light(l: &mut Layer, s: &State, g: &Group, (x, y): (f64, f64), r: f64, player: Option<u8>, icon: &str) {
+    /// For the shader, this is every arc of either ring.
+    const ALL: f32 = 8.0;
     const LIT: Rgba = [0.56, 0.90, 0.16, 1.0];
-    let arc = player.and_then(|n| ARC_OF.get(n.checked_sub(1)? as usize)).copied();
+    let (kind, arc) = arcs(s.pads, player);
     let ball = r * 0.66;
     l.round(g, [x - r, y - r, 2.0 * r, 2.0 * r], grey(0.07, 1.0), r);
-    l.push(g, [x - r, y - r, 2.0 * r, 2.0 * r], LIT, grey(0.42, 1.0), [(r * 0.2 * g.s) as f32, arc.map_or(crate::notice::PLAYERS as f32, f32::from)], r, Kind::Arcs, None);
+    l.push(g, [x - r, y - r, 2.0 * r, 2.0 * r], LIT, grey(0.42, 1.0), [(r * 0.2 * g.s) as f32, arc.map_or(ALL, f32::from)], r, kind, None);
     l.push(g, [x - ball, y - ball, 2.0 * ball, 2.0 * ball], grey(1.0, 1.0), grey(0.70, 1.0), [0.0, 1.0], ball, Kind::Fill, None);
     let k = ball * 0.68;
     l.tinted(g, [x - k, y - k, 2.0 * k, 2.0 * k], format!("icon:{icon}"), [0.20, 0.42, 0.06, 1.0]);
@@ -1491,6 +1507,20 @@ mod tests {
         let mut s = State::new(Layout::built_in(), Settings::default(), 0.0);
         s.set_games(games(n));
         s
+    }
+
+    #[test]
+    fn the_ring_has_eight_arcs_only_if_four_are_not_enough() {
+        let pads = |all: &[usize]| Some(std::array::from_fn(|i| all.contains(&(i + 1)).then_some(Battery::Wired)));
+        // Nobody can press anything on a controller before it is known, but the keyboard is always there.
+        assert_eq!(arcs(None, None), (Kind::Quarters, None));
+        let four = pads(&[1, 2, 3, 4]);
+        assert_eq!([1, 2, 3, 4].map(|n| arcs(four, Some(n))), [3, 0, 2, 1].map(|a| (Kind::Quarters, Some(a))));
+        let five = pads(&[1, 2, 3, 4, 5]);
+        assert_eq!([1, 2, 5].map(|n| arcs(five, Some(n))), [7, 0, 6].map(|a| (Kind::Arcs, Some(a))));
+        assert_eq!(arcs(pads(&[1, 2, 3, 4, 5, 6, 7, 8]), None), (Kind::Arcs, None));
+        // A ring of four has no place for the fifth, even if it is the only one or has just gone.
+        assert_eq!((arcs(pads(&[6]), Some(6)), arcs(four, Some(5))), ((Kind::Arcs, Some(1)), (Kind::Arcs, Some(6))));
     }
 
     #[test]

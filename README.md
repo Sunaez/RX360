@@ -229,8 +229,8 @@ skips the first two, and Settings > Accessibility > Animations makes them faster
 In the Guide, **X** signs out, after asking. Signed out, the Guide offers to sign in or to make a new profile, and
 **X** signs in. Signed out, the dashboard has its first look again and shows nothing of whoever was there. An Xbox 360
 game that is running is ended when you sign out, as it would go on saving to that profile; RX360 says so first. Other
-games stay open. **Y** goes to Home. At the top of the Guide is a ring of eight arcs, as in the
-[notifications](#notifications), and the one of the controller you are using is lit: Xbox controllers have the number
+games stay open. **Y** goes to Home. At the top of the Guide is a ring of light, as in the
+[notifications](#notifications), and the arc of the controller you are using is lit: Xbox controllers have the number
 Windows gives them, and others get the next free one, up to 8.
 
 Steam is asked with your Steam number and the app numbers of your games. Microsoft
@@ -249,8 +249,9 @@ whose friends list is public. The key is sent only to Steam, and kept [encrypted
 When something happens, a small bubble opens at the bottom of the screen, plays a sound and closes again, like on the
 console:
 
-- a controller is connected, disconnected or low on battery. The ring around the picture has eight arcs, one for each
-  player, and the one of that controller is lit. Players 1 to 4 are in the quarters they had on the console.
+- a controller is connected, disconnected or low on battery. The ring around the picture has four arcs, as on the
+  console, and the one of that controller is lit. With more than four controllers it has eight, and players 1 to 4 stay in
+  the same quarters.
 - a player unlocks an **achievement in an Xbox 360 game**, with its name and gamerscore. The arc of that player is lit:
   Xenia can have four players signed in, each with a profile of their own. RX360 looks for new ones every five
   seconds while you play. Xenia's own message is turned off meanwhile, so that you do not get two. Steam shows those of

@@ -424,6 +424,12 @@ pub fn run(args: &[String]) -> Res<()> {
                 s.pads = Some(std::array::from_fn(|i| (i == 0).then_some(crate::pad::Battery::Level(2))));
                 continue;
             }
+            // So many controllers are connected: pads:5
+            w if w.starts_with("pads:") => {
+                let n: usize = w[5..].parse()?;
+                s.pads = Some(std::array::from_fn(|i| (i < n).then_some(crate::pad::Battery::Level(2))));
+                continue;
+            }
             // Controller 6 is there: pad:6
             w if w.starts_with("pad:") => {
                 let n: usize = w[4..].parse()?;

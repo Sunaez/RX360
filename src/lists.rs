@@ -77,6 +77,8 @@ pub enum EntryFor {
     /// Names for a theme and for a new profile.
     Theme,
     Person,
+    /// The same, in the middle of a game that asks who is playing.
+    Player,
     /// What to look for on a shelf.
     Find(Which),
     /// The gamertag in Xbox 360 games.
@@ -508,6 +510,7 @@ impl State {
                 self.fx.push(Effect::SaveLook(Box::new(look)));
             }
             EntryFor::Person => self.named_person(text, now),
+            EntryFor::Player => self.fx.push(Effect::AddPlayer(text)),
             EntryFor::Rename { app, target } => {
                 let list = if app { &mut self.apps } else { &mut self.games };
                 let mut old = String::new();

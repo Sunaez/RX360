@@ -380,6 +380,10 @@ pub enum Effect {
     /// The dashboard is again that of whoever had it before somebody else opened their Guide.
     SteppedBack,
     AddPerson(Box<crate::accounts::Newcomer>),
+    /// The same with only a name, for a game that asks who is playing. The dashboard stays whose it is.
+    AddPlayer(String),
+    /// The dashboard goes to this one, as their controller did.
+    Come(String),
     RemovePerson(String),
     SavePeople,
     /// Go to the screen that is set, and look which screens there are.
@@ -571,6 +575,12 @@ pub struct State {
     pub(crate) last_turn: u64,
     /// The dashboard of whoever had it, while somebody else has their Guide over it.
     pub behind: Option<Box<State>>,
+    /// A game that is running asks who is playing.
+    pub joining: Option<crate::joining::Joining>,
+    /// The same, until the game is in front: how many players, and the controller that was used last.
+    pub(crate) asked: Option<(usize, Option<u8>)>,
+    /// Until then, that is about a window of Xenia that the player answers in it.
+    pub(crate) left_to_xenia: f64,
     /// The profile that is being made.
     pub newcomer: Option<crate::accounts::Newcomer>,
     /// The number, from 1 to 8, of the controller that did something last.
@@ -656,6 +666,9 @@ impl State {
             turn: 0,
             last_turn: 0,
             behind: None,
+            joining: None,
+            asked: None,
+            left_to_xenia: 0.0,
             newcomer: None,
             pad_used: None,
             seats: Default::default(),
@@ -891,7 +904,7 @@ impl State {
 
     /// True while letters should go to a text box.
     pub fn typing(&self) -> bool {
-        self.guide.is_none() && self.osk.is_some()
+        (self.guide.is_none() || self.join_typing()) && self.osk.is_some()
     }
 
     pub fn focused_tile(&self) -> &Tile {

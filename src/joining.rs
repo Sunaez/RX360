@@ -1,0 +1,556 @@
+//! An Xbox 360 game wants to know who is playing. Xenia has a window for that, made for a mouse. This asks in
+//! its place, over the game and in the way of the Guide: who is it on this controller, or is it someone new?
+use crate::{
+    guide::{Cmd, Inner, Row},
+    lists::EntryFor,
+    note,
+    people::MOST,
+    seats::SLOTS,
+    state::{Action, Effect, State},
+    t,
+    xbox::{
+        signin::{Answers, Pick},
+        work::{Ask, Id},
+    },
+};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Stage {
+    Choosing,
+    /// Xenia is being told.
+    Busy,
+    /// Xenia did not do it. Its own window is still open.
+    Failed,
+}
+
+#[derive(Clone, Debug)]
+pub struct Joining {
+    /// How many players the game wants: one, two or four.
+    wanted: usize,
+    /// The controllers that are still to be asked about, the present one first. Nothing is the keyboard.
+    pads: Vec<Option<u8>>,
+    /// The controller Xenia asks about if it is only one, from 0.
+    slot: usize,
+    picks: Vec<Pick>,
+    /// The window of the game.
+    window: isize,
+    pub stage: Stage,
+}
+
+fn slot(pad: Option<u8>) -> usize {
+    pad.map_or(0, |p| usize::from(p) - 1)
+}
+
+impl State {
+    /// The game that is running asks for so many players. `pressed` is the controller that was used last,
+    /// which is the one Xenia goes by too.
+    pub fn game_asks(&mut self, wanted: usize, pressed: Option<u8>, now: f64) {
+        if self.xbox.running.is_some() && self.joining.is_none() && now >= self.left_to_xenia {
+            self.asked = Some((wanted, pressed));
+        }
+    }
+
+    /// Pass that on as soon as the game is what everybody looks at: it has to be in front, without a Guide.
+    pub fn ask_for_game(&mut self, front: Option<isize>, now: f64) {
+        let Some((target, _)) = self.xbox.running.clone().filter(|_| self.asked.is_some() && self.guide.is_none() && !self.xbox_ending()) else { return };
+        let Some(window) = front.filter(|w| self.open_as(&target).is_some_and(|o| o.windows.contains(w))) else { return };
+        let Some((wanted, pressed)) = self.asked.take() else { return };
+        let on = |p: u8| self.pads.is_none_or(|all| all.get(usize::from(p) - 1).is_some_and(Option::is_some));
+        let pressed = pressed.filter(|&p| usize::from(p) <= SLOTS);
+        let mut pads = vec![pressed];
+        if wanted > 1 {
+            // Everyone who has a controller and is not signed in yet, whoever asked first.
+            let new: Vec<Option<u8>> = (1..=SLOTS as u8).filter(|&p| self.pads.is_some() && on(p) && self.seat(p).is_none()).map(Some).collect();
+            let here = (1..=SLOTS as u8).filter(|&p| on(p) && self.seat(p).is_some()).count();
+            pads = pads.into_iter().filter(|p| new.contains(p)).chain(new.iter().copied().filter(|p| *p != pressed)).take(wanted.saturating_sub(here).max(1)).collect();
+            if pads.is_empty() {
+                pads = vec![pressed];
+            }
+        }
+        note!(Info, "xbox.signin", "asking who is playing"; game = target, wanted = wanted, controllers = pads.len());
+        self.joining = Some(Joining { wanted, slot: slot(pressed), pads, window, picks: vec![], stage: Stage::Choosing });
+        self.leave_starting(now);
+        self.ask_next(now);
+    }
+
+    /// Ask about the first of the controllers that are left.
+    fn ask_next(&mut self, now: f64) {
+        let Some(pad) = self.joining.as_ref().map(|j| j.pads.first().copied().flatten()) else { return };
+        self.open_joining(pad, now);
+        // Themselves, or the first one who is free.
+        let at = self.join_people().iter().position(|&(_, held)| held.is_none()).unwrap_or(0);
+        self.guide_inner(Inner::Join, at, now);
+    }
+
+    /// Everyone here, with the controller they are on if that is another one. Whoever is on this one comes first.
+    fn join_people(&self) -> Vec<(usize, Option<u8>)> {
+        let Some(j) = &self.joining else { return vec![] };
+        let pad = j.pads.first().copied().flatten();
+        let held = |id: &str| {
+            let picked = j.picks.iter().find(|p| p.who == id).map(|p| p.slot as u8 + 1);
+            let on = |p: &u8| self.pads.as_ref().is_none_or(|all| all.get(usize::from(*p) - 1).is_some_and(Option::is_some));
+            picked.or(self.pad_of(id).filter(|&p| Some(p) != pad).filter(on))
+        };
+        let mut all: Vec<(usize, Option<u8>)> = self.people.list.iter().enumerate().map(|(i, p)| (i, held(&p.id))).collect();
+        all.sort_by_key(|&(i, _)| !self.join_is_me(i));
+        all
+    }
+
+    /// Whether this one is signed in on the controller that is asked about.
+    fn join_is_me(&self, i: usize) -> bool {
+        let id = &self.people.list[i].id;
+        match self.joining.as_ref().and_then(|j| j.pads.first().copied().flatten()) {
+            Some(p) => self.seat(p) == Some(id),
+            // With the keyboard, whoever plays without a controller.
+            None => self.xbox.players.contains(id) && self.pad_of(id).is_none(),
+        }
+    }
+
+    /// Xenia's own window is all there is now. The game may go on asking for it once it goes on, but that is the
+    /// same question.
+    pub(crate) fn leave_to_xenia(&mut self, now: f64) {
+        (self.joining, self.osk, self.entry) = (None, None, None);
+        self.left_to_xenia = now + 2.0;
+    }
+
+    pub(crate) fn join_rows(&self) -> Vec<Row> {
+        let Some(j) = &self.joining else { return vec![] };
+        let row = |label: String, value: String, cmd| Row { label, value, icon: String::new(), cmd };
+        match j.stage {
+            Stage::Busy => return vec![],
+            Stage::Failed => return vec![row(t!("Go to it"), String::new(), Cmd::JoinNot)],
+            Stage::Choosing => {}
+        }
+        let person = |(i, held): (usize, Option<u8>)| {
+            let value = match held {
+                Some(p) => t!("Controller {}", p),
+                None if self.join_is_me(i) => t!("Signed in"),
+                None => String::new(),
+            };
+            row(self.person_name(i), value, Cmd::Join(i))
+        };
+        let mut v: Vec<Row> = self.join_people().into_iter().map(person).collect();
+        if self.people.list.len() < MOST {
+            v.push(row(t!("Create Profile"), String::new(), Cmd::JoinNew));
+        }
+        v.push(row(if j.wanted > 1 { t!("Nobody else") } else { t!("Cancel") }, String::new(), Cmd::JoinNot));
+        v
+    }
+
+    pub(crate) fn join_note(&self) -> String {
+        let Some(j) = &self.joining else { return String::new() };
+        let title = self.xbox.running.as_ref().map_or("", |r| &r.1);
+        match (j.stage, j.pads.first().copied().flatten()) {
+            (Stage::Busy, _) => t!("One moment"),
+            (Stage::Failed, _) => t!("Xenia did not take the answer. It has a window of its own open in the game: choose there who is playing."),
+            (_, Some(p)) if j.wanted > 1 => t!("{} asks for {} players. Who is playing on controller {}?", title, j.wanted, p),
+            (_, Some(p)) => t!("{} asks who is playing on controller {}.", title, p),
+            _ => t!("{} asks who is playing.", title),
+        }
+    }
+
+    /// Whether Xenia is being told now, and so must not stand still.
+    pub(crate) fn join_busy(&self) -> bool {
+        self.joining.as_ref().is_some_and(|j| j.stage == Stage::Busy)
+    }
+
+    /// Whether a name is being typed over the game.
+    pub(crate) fn join_typing(&self) -> bool {
+        self.joining.is_some() && self.osk.is_some()
+    }
+
+    /// A button while it asks.
+    pub(crate) fn join_input(&mut self, a: Action, now: f64) {
+        if self.osk.is_some() {
+            return self.osk_input(a, now);
+        }
+        let Some(row) = self.guide.as_ref().map(|g| g.row()) else { return };
+        match a {
+            Action::Up => self.guide_row(row.saturating_sub(1), now),
+            Action::Down => self.guide_row(row + 1, now),
+            Action::Activate => {
+                if let Some(r) = self.join_rows().into_iter().nth(row) {
+                    self.join_run(r.cmd, now);
+                }
+            }
+            Action::Back | Action::Options => self.join_run(Cmd::JoinNot, now),
+            _ => {}
+        }
+    }
+
+    pub(crate) fn join_run(&mut self, cmd: Cmd, now: f64) {
+        let Some(j) = &self.joining else { return };
+        let (pad, stage) = (j.pads.first().copied().flatten(), j.stage);
+        match (stage, cmd) {
+            (Stage::Failed, _) => {
+                self.leave_to_xenia(now);
+                self.close_guide(true, now);
+            }
+            (Stage::Choosing, Cmd::Join(i)) => {
+                let Some(p) = self.people.list.get(i).cloned() else { return };
+                if let Some((_, Some(held))) = self.join_people().into_iter().find(|x| x.0 == i) {
+                    return self.say(t!("{} is signed in on controller {}", self.person_name(i), held), now);
+                }
+                self.play(crate::audio::Sound::Select);
+                // Someone who has never played one of these games before.
+                let id = p.xbox.unwrap_or_else(|| self.default_xbox(&self.person_name(i)));
+                self.join_next(Some(Pick { slot: slot(pad), who: p.id, id }), now);
+            }
+            (Stage::Choosing, Cmd::JoinNew) => {
+                self.play(crate::audio::Sound::Select);
+                self.open_entry(EntryFor::Player, String::new(), now);
+            }
+            (Stage::Choosing, Cmd::JoinNot) => {
+                self.play(crate::audio::Sound::Back);
+                self.join_next(None, now);
+            }
+            _ => {}
+        }
+    }
+
+    /// A name was typed, and there is a profile with it now.
+    pub fn player_added(&mut self, id: &str, now: f64) {
+        if let Some(i) = self.people.list.iter().position(|p| p.id == id) {
+            self.join_run(Cmd::Join(i), now);
+        }
+    }
+
+    /// This controller is done. Go on with the next, or tell Xenia.
+    fn join_next(&mut self, pick: Option<Pick>, now: f64) {
+        let Some(j) = &mut self.joining else { return };
+        // With nobody else, the others are not asked any more.
+        if pick.is_none() { j.pads.clear() } else { _ = j.pads.remove(0) }
+        j.picks.extend(pick);
+        if !j.pads.is_empty() {
+            return self.ask_next(now);
+        }
+        j.stage = Stage::Busy;
+        let (wanted, slot, window, picks) = (j.wanted, j.slot, j.window, j.picks.clone());
+        if let Some((target, _)) = self.xbox.running.clone() {
+            self.fx.push(Effect::Xbox(Ask::Answer(Box::new(Answers { target, window, wanted, slot, picks }))));
+        }
+    }
+
+    /// The game is over, and does not need an answer any more.
+    pub(crate) fn stop_joining(&mut self, now: f64) {
+        self.asked = None;
+        if self.joining.take().is_some() {
+            (self.osk, self.entry) = (None, None);
+            if self.guide.as_ref().is_some_and(|g| g.inner == Some(Inner::Join)) {
+                self.close_guide(false, now);
+            }
+        }
+    }
+
+    /// Xenia was told, and this is who it has signed in.
+    pub(crate) fn joined(&mut self, target: String, r: Result<Vec<Pick>, String>, now: f64) {
+        let shown = self.guide.as_ref().is_some_and(|g| g.inner == Some(Inner::Join) && g.closing.is_none());
+        let same = self.xbox.running.as_ref().is_some_and(|x| x.0 == target);
+        let Ok(picks) = r else {
+            match &mut self.joining {
+                Some(j) if shown && same => {
+                    j.stage = Stage::Failed;
+                    self.guide_inner(Inner::Join, 0, now);
+                }
+                _ => self.leave_to_xenia(now),
+            }
+            return;
+        };
+        let me = self.here().map(String::from);
+        let had = me.as_ref().is_some_and(|me| self.pad_of(me).is_some());
+        for Pick { slot, who, id } in picks {
+            if self.people.list.iter().any(|p| p.id == who && p.xbox.as_ref() != Some(&id)) {
+                self.set_xbox_of(&who, id);
+            }
+            if !same {
+                continue;
+            }
+            // Whoever was there before does not play any more.
+            let pad = slot as u8 + 1;
+            // Someone who plays with the keyboard has no controller to give them.
+            if self.pads.is_some_and(|p| p.get(slot).is_some_and(Option::is_some)) {
+                if let Some(old) = self.seat(pad).map(String::from) {
+                    self.xbox.players.retain(|p| *p != old);
+                }
+                self.seats.free = false;
+                self.sit(pad, who.clone());
+            } else {
+                let mut players = std::mem::take(&mut self.xbox.players);
+                players.retain(|p| self.pad_of(p).is_some());
+                self.xbox.players = players;
+            }
+            self.xbox.players.retain(|p| *p != who);
+            self.xbox.players.push(who);
+        }
+        self.joining = None;
+        if shown {
+            self.close_guide(true, now);
+        }
+        // The dashboard was that of someone who gave up their controller: it goes with the controller.
+        if let Some(me) = me.filter(|me| had && self.pad_of(me).is_none())
+            && let Some(new) = self.xbox.players.iter().rev().find(|p| **p != me && self.pad_of(p).is_some()).cloned()
+        {
+            self.fx.push(Effect::Come(new));
+        }
+    }
+
+    /// Who everybody here is in Xenia, as far as they are anyone there yet.
+    pub(crate) fn known_to_xenia(&self) -> Vec<Id> {
+        self.people.list.iter().filter_map(|p| p.xbox.clone()).filter(|i| !i.xuid.is_empty()).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        play::Open,
+        seats::tests::{self, come, three, two},
+        state::tests::games,
+        xbox::work::Event,
+    };
+
+    const X: &str = "xenia:4D5307E6";
+    const GAME: isize = 8;
+    /// The first one here has no number.
+    const ANN: &str = "";
+
+    /// What it leads to stays there to be looked at.
+    fn press(s: &mut State, pad: u8, a: Action, now: f64) {
+        let fx = tests::press(s, pad, a, now);
+        s.fx.extend(fx);
+    }
+    /// The game is in front, started by whoever is there.
+    fn play(s: &mut State) {
+        s.set_games(games(1));
+        s.xbox.running = Some((X.into(), "Halo 3".into()));
+        s.xbox.players = s.players().into_iter().flatten().map(String::from).collect();
+        s.live.open = vec![Open { title: "Halo 3".into(), target: Some(X.into()), windows: vec![GAME], ..Default::default() }];
+        s.take_effects();
+    }
+    fn asks(s: &mut State, wanted: usize, pad: Option<u8>, now: f64) {
+        s.game_asks(wanted, pad, now);
+        s.ask_for_game(Some(GAME), now);
+        s.tick(now + 1.0);
+    }
+    fn rows(s: &State) -> Vec<(String, String)> {
+        s.guide_rows().into_iter().map(|r| (r.label, r.value)).collect()
+    }
+    fn row(a: &str, b: &str) -> (String, String) {
+        (a.into(), b.into())
+    }
+    fn told(s: &mut State) -> Option<Answers> {
+        s.take_effects().into_iter().find_map(|e| if let Effect::Xbox(Ask::Answer(a)) = e { Some(*a) } else { None })
+    }
+    fn who(a: &Answers) -> Vec<(usize, &str)> {
+        a.picks.iter().map(|p| (p.slot, &*p.id.gamertag)).collect()
+    }
+    /// Xenia did what it was told.
+    fn done(s: &mut State, a: Answers, now: f64) -> Vec<Effect> {
+        s.xbox_event(Event::Answered { target: X.into(), now: Ok(a.picks) }, now);
+        s.tick(now + 1.0);
+        s.take_effects()
+    }
+
+    #[test]
+    fn whoever_picks_up_another_controller_can_join_the_game() {
+        let mut s = three();
+        press(&mut s, 1, Action::Down, 1.0);
+        play(&mut s);
+        asks(&mut s, 1, Some(2), 10.0);
+        assert!(s.guide.as_ref().is_some_and(|g| g.over_game && g.by == Some(2) && g.is_window()));
+        assert_eq!(rows(&s), [row("Ann", "Controller 1"), row("Ben", ""), row("Cem", ""), row("Create Profile", ""), row("Cancel", "")]);
+        assert_eq!(s.guide.as_ref().unwrap().row(), 1, "the first who can");
+        assert!(s.join_note().contains("Halo 3") && s.join_note().contains('2'));
+        assert_eq!(s.to_hold(), [GAME], "the game does not hear the buttons");
+        // It is theirs alone.
+        press(&mut s, 1, Action::Down, 11.0);
+        assert_eq!(s.guide.as_ref().unwrap().row(), 1);
+        press(&mut s, 2, Action::Up, 11.0);
+        press(&mut s, 2, Action::Activate, 11.1);
+        assert!(told(&mut s).is_none() && s.toast.is_some(), "Ann plays already, on another controller");
+        press(&mut s, 2, Action::Down, 11.2);
+        press(&mut s, 2, Action::Activate, 11.3);
+        let a = told(&mut s).unwrap();
+        assert_eq!((a.window, a.wanted, a.slot, who(&a)), (GAME, 1, 1, vec![(1, "Ben")]));
+        assert!(s.to_hold().is_empty() && s.guide_rows().is_empty(), "Xenia has to go on to hear it");
+        let fx = done(&mut s, a, 12.0);
+        assert!(s.guide.is_none() && s.joining.is_none() && fx.contains(&Effect::GuideGone { back_to_game: true }));
+        assert_eq!((s.seat(1), s.seat(2), s.here()), (Some(ANN), Some("2"), Some(ANN)));
+        assert_eq!(s.xbox.players, [ANN, "2"]);
+        assert!(!fx.iter().any(|e| matches!(e, Effect::Come(_))), "the dashboard is still Ann's");
+    }
+
+    #[test]
+    fn the_guide_button_and_back_leave_the_game_without_anyone_new() {
+        for a in [Action::Back, Action::Guide, Action::Power] {
+            let mut s = three();
+            press(&mut s, 1, Action::Down, 1.0);
+            play(&mut s);
+            asks(&mut s, 1, Some(2), 10.0);
+            if a == Action::Power {
+                s.power_press(true, 11.0);
+                assert!(told(&mut s).is_none() && s.join_rows().len() == 5, "there is nothing to turn off here");
+                continue;
+            }
+            if a == Action::Guide { s.guide_press(true, 11.0) } else { press(&mut s, 2, a, 11.0) }
+            let t = told(&mut s).unwrap();
+            assert!(t.picks.is_empty());
+            done(&mut s, t, 12.0);
+            assert!(s.guide.is_none() && s.joining.is_none() && s.seat(2).is_none());
+        }
+    }
+
+    #[test]
+    fn a_game_for_more_asks_everyone_with_a_controller_in_turn() {
+        let mut s = three();
+        press(&mut s, 1, Action::Down, 1.0);
+        play(&mut s);
+        asks(&mut s, 4, Some(1), 10.0);
+        assert_eq!(s.guide.as_ref().unwrap().by, Some(2), "Ann is in already");
+        press(&mut s, 2, Action::Activate, 11.0);
+        assert!(told(&mut s).is_none());
+        assert_eq!(s.guide.as_ref().unwrap().by, Some(3));
+        assert_eq!(rows(&s), [row("Ann", "Controller 1"), row("Ben", "Controller 2"), row("Cem", ""), row("Create Profile", ""), row("Nobody else", "")]);
+        press(&mut s, 2, Action::Activate, 11.5);
+        assert!(told(&mut s).is_none(), "it is controller 3's turn");
+        press(&mut s, 3, Action::Activate, 12.0);
+        let a = told(&mut s).unwrap();
+        assert_eq!((a.wanted, who(&a)), (4, vec![(1, "Ben"), (2, "Cem")]));
+        done(&mut s, a, 13.0);
+        assert_eq!(s.players(), [Some(ANN), Some("2"), Some("3"), None]);
+
+        // For two, one is missing. And with nobody else it goes on with those who are there.
+        let mut s = three();
+        press(&mut s, 1, Action::Down, 1.0);
+        play(&mut s);
+        asks(&mut s, 2, Some(3), 10.0);
+        assert_eq!(s.guide.as_ref().unwrap().by, Some(3), "whoever pressed something comes first");
+        press(&mut s, 3, Action::Activate, 11.0);
+        assert_eq!(who(&told(&mut s).unwrap()), [(2, "Ben")]);
+    }
+
+    #[test]
+    fn someone_new_can_join_a_game() {
+        let mut s = three();
+        press(&mut s, 1, Action::Down, 1.0);
+        play(&mut s);
+        asks(&mut s, 1, Some(2), 10.0);
+        for i in 0..2 {
+            press(&mut s, 2, Action::Down, 11.0 + f64::from(i) / 10.0);
+        }
+        press(&mut s, 2, Action::Activate, 12.0);
+        assert!(s.join_typing() && s.typing() && s.joining.is_some());
+        // Back only leaves the keyboard.
+        press(&mut s, 2, Action::Back, 12.5);
+        assert!(!s.join_typing() && s.joining.is_some() && told(&mut s).is_none());
+        press(&mut s, 2, Action::Activate, 13.0);
+        "Dora".chars().for_each(|c| s.type_char(c));
+        s.submit_text(14.0);
+        assert!(s.take_effects().contains(&Effect::AddPlayer("Dora".into())));
+        let xbox = s.default_xbox("Dora");
+        s.people.list.push(crate::people::Person { id: "9".into(), name: "Dora".into(), xbox: Some(xbox), ..Default::default() });
+        s.player_added("9", 14.1);
+        let mut a = told(&mut s).unwrap();
+        assert_eq!((who(&a), &*a.picks[0].id.xuid), (vec![(1, "Dora")], ""), "Xenia makes the profile");
+        a.picks[0].id.xuid = "E030000000000009".into();
+        assert!(done(&mut s, a, 15.0).contains(&Effect::SavePeople));
+        assert_eq!(s.people.list[3].xbox.as_ref().unwrap().xuid, "E030000000000009");
+        assert_eq!((s.seat(2), s.here()), (Some("9"), Some(ANN)));
+        assert!(s.osk.is_none());
+    }
+
+    #[test]
+    fn someone_else_can_take_over_a_controller() {
+        let mut s = three();
+        press(&mut s, 1, Action::Down, 1.0);
+        play(&mut s);
+        asks(&mut s, 1, Some(1), 10.0);
+        assert_eq!(rows(&s)[0], row("Ann", "Signed in"));
+        press(&mut s, 1, Action::Down, 11.0);
+        press(&mut s, 1, Action::Activate, 11.1);
+        let a = told(&mut s).unwrap();
+        let fx = done(&mut s, a, 12.0);
+        assert!(fx.contains(&Effect::Come("2".into())), "the dashboard is that of whoever has the controller");
+        come(&mut s, Some("2".into()), 12.0);
+        assert_eq!((s.seat(1), s.here(), &s.xbox.players[..]), (Some("2"), Some("2"), &["2".to_string()][..]));
+    }
+
+    #[test]
+    fn when_xenia_does_not_listen_its_own_window_is_left_to_the_player() {
+        let mut s = two();
+        play(&mut s);
+        asks(&mut s, 1, Some(3), 10.0);
+        press(&mut s, 3, Action::Activate, 11.0);
+        assert!(told(&mut s).is_some());
+        s.xbox_event(Event::Answered { target: X.into(), now: Err("no".into()) }, 12.0);
+        assert_eq!((s.guide_rows().len(), s.seat(3)), (1, None));
+        assert!(s.join_note().contains("Xenia") && s.to_hold() == [GAME]);
+        press(&mut s, 3, Action::Activate, 13.0);
+        assert!(s.joining.is_none() && s.to_hold().is_empty() || s.guide.as_ref().is_some_and(|g| g.closing.is_some()));
+        s.tick(14.0);
+        assert!(s.guide.is_none() && told(&mut s).is_none());
+    }
+
+    #[test]
+    fn it_waits_until_the_game_is_in_front() {
+        let mut s = two();
+        play(&mut s);
+        s.game_asks(1, Some(3), 9.0);
+        s.ask_for_game(Some(5), 10.0);
+        assert!(s.guide.is_none(), "another program is");
+        s.guide_press(true, 10.0);
+        s.ask_for_game(Some(GAME), 11.0);
+        assert!(s.joining.is_none(), "someone looks at their Guide");
+        s.close_guide(true, 12.0);
+        s.tick(13.0);
+        s.ask_for_game(Some(GAME), 13.0);
+        assert!(s.joining.is_some() && s.asked.is_none());
+        // Something else comes to the front: Xenia's window is still there.
+        s.put_guide_away(false, 14.0);
+        s.tick(15.0);
+        assert!(s.joining.is_none() && told(&mut s).is_none());
+        asks(&mut s, 1, Some(3), 15.1);
+        assert!(s.joining.is_none() && s.asked.is_none(), "it goes on asking for that window");
+        // The game ends while it is asked.
+        asks(&mut s, 1, Some(3), 20.0);
+        s.xbox_event(Event::Ended { target: X.into(), code: Some(0), seconds: 500 }, 21.0);
+        s.tick(22.0);
+        assert!(s.joining.is_none() && s.guide.is_none());
+        asks(&mut s, 1, Some(3), 23.0);
+        assert!(s.joining.is_none() && s.asked.is_none(), "there is no game");
+    }
+
+    #[test]
+    fn whoever_plays_with_the_keyboard_is_known() {
+        let mut s = three();
+        s.set_pads([None; 4], 0.5);
+        play(&mut s);
+        s.xbox.players = vec!["2".into()];
+        asks(&mut s, 1, None, 10.0);
+        assert_eq!(rows(&s)[..2], [row("Ben", "Signed in"), row("Ann", "")]);
+        assert_eq!(s.join_note(), "Halo 3 asks who is playing.");
+        s.input(Action::Down, 11.0);
+        s.input(Action::Activate, 11.1);
+        let a = told(&mut s).unwrap();
+        assert_eq!(who(&a), [(0, "Ann")]);
+        done(&mut s, a, 12.0);
+        assert_eq!(s.xbox.players, [ANN], "there is one keyboard");
+    }
+
+    #[test]
+    fn many_people_can_be_scrolled_through() {
+        let mut s = two();
+        for i in 4..=MOST {
+            s.people.list.push(crate::people::Person { id: i.to_string(), name: format!("P{i}"), ..Default::default() });
+        }
+        play(&mut s);
+        asks(&mut s, 1, Some(3), 10.0);
+        assert!(!rows(&s).iter().any(|r| r.0 == "Create Profile"), "there is no place for more");
+        for i in 0..20 {
+            press(&mut s, 3, Action::Down, 11.0 + f64::from(i));
+        }
+        let g = s.guide.as_ref().unwrap();
+        assert_eq!((g.row(), g.top), (MOST, MOST + 1 - crate::guide::ROWS));
+    }
+}

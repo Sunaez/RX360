@@ -24,6 +24,19 @@ pub enum Event {
     Off(bool),
 }
 
+/// The controller on which something was pressed last, wherever that went. Zero is none so far.
+static LAST: AtomicU8 = AtomicU8::new(0);
+/// A button is down on one of them.
+static TOUCHED: AtomicBool = AtomicBool::new(false);
+
+/// The number of the controller on which something was pressed last, also if that was in a game.
+pub fn last() -> Option<u8> {
+    Some(LAST.load(Ordering::Relaxed)).filter(|n| *n != 0)
+}
+pub fn touched() -> bool {
+    TOUCHED.load(Ordering::Relaxed)
+}
+
 /// No controller has this number.
 const ANY: u8 = u8::MAX;
 
@@ -155,6 +168,9 @@ fn xinput(shared: Shared, send: impl Fn(Event) -> bool) {
                     if last[i].as_ref() != Some(s) {
                         active = now;
                     }
+                    if s.buttons != 0 {
+                        LAST.store(i as u8 + 1, Ordering::Relaxed);
+                    }
                     pads[i].update(s, now, live, |a| {
                         used = Some(i);
                         open &= send(Event::Action(a, i as u8 + 1));
@@ -168,6 +184,7 @@ fn xinput(shared: Shared, send: impl Fn(Event) -> bool) {
             }
             last[i] = snap;
         }
+        TOUCHED.store(last.iter().flatten().any(Snap::pressed), Ordering::Relaxed);
         let off = shared.off.swap(0, Ordering::Relaxed);
         if off != 0 {
             // With nothing but a mouse used so far, it is the first one there is.

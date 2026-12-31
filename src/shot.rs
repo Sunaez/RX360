@@ -458,6 +458,20 @@ pub fn run(args: &[String]) -> Res<()> {
                 s.open_welcome(t);
                 continue;
             }
+            // A game asks who is playing, on a controller nobody is signed in on. The number is how many it wants.
+            "ask1" | "ask4" => {
+                const X: &str = "xenia:4D5307E6";
+                s.xbox.running = Some((X.into(), "Halo 3".into()));
+                s.live.open = vec![crate::play::Open { title: "Halo 3".into(), target: Some(X.into()), windows: vec![8], ..Default::default() }];
+                for name in ["Marlowe", "Ann", "Ben"] {
+                    s.people.list.push(crate::people::Person { id: name.into(), name: name.into(), ..Default::default() });
+                }
+                s.set_pads([Some(crate::pad::Battery::Unknown), Some(crate::pad::Battery::Unknown), None, None], t);
+                s.sit(1, "Marlowe".into());
+                s.game_asks(if word == "ask1" { 1 } else { 4 }, Some(2), t);
+                s.ask_for_game(Some(8), t);
+                continue;
+            }
             "guide" | "over" => {
                 s.guide_press(word == "over", t);
                 continue;

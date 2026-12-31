@@ -950,6 +950,11 @@ fn lights(l: &mut Layer, s: &State, g: &Group, c: Rgba) {
 pub fn build_overlay(s: &State, pics: Pictures, now: f64) -> Layers {
     let mut out = layers(s);
     guide(&mut out[0], s, guide_picture(s, pics), now);
+    // The name of someone new who joins a game.
+    if let Some(o) = s.osk.as_ref().filter(|_| s.join_typing()) {
+        screens::entry(&mut out[2], s, now);
+        keyboard(&mut out[2], s, o, now);
+    }
     toast(&mut out[3], s, now);
     out
 }
@@ -1177,7 +1182,8 @@ fn window(l: &mut Layer, s: &State, gd: &Guide, now: f64) {
     let (t, gone) = (now - gd.opened, gd.closing.map_or(0.0, |c| now - c));
     let full = Group { x: 0.0, y: 0.0, s: 1.0, a: Ease::CubicOut.at(t / 0.110) * (1.0 - Ease::SineIn.at(gone / 0.165)), clip: HUGE };
     // What is behind it stays in view, as it did there.
-    l.fill(&full, HUGE, [0.0, 0.0, 0.0, 0.40]);
+    // Except for the window that Xenia has open there, asking the same.
+    l.fill(&full, HUGE, [0.0, 0.0, 0.0, if gd.inner == Some(Inner::Join) { 0.85 } else { 0.40 }]);
     let g = &full.zoomed(0.92 + 0.08 * Ease::CubicOut.at(t / OPENING), 640.0, 306.0);
     let strong = s.settings.high_contrast;
     // It was always light, whatever the colours of the Guide are.
@@ -1201,13 +1207,21 @@ fn window(l: &mut Layer, s: &State, gd: &Guide, now: f64) {
     l.text(g, s.guide_heading(), 23.0, 400, WHITE, x + 52.0, y + 9.0, Align::Left, w - 70.0, 1);
     let all = s.guide_rows();
     l.raw(g, &s.power_note(), 21.0, 400, soft, x + 26.0, y + POWER_HEAD + 22.0, Align::Left, w - 52.0, 5);
-    for (i, r) in all.iter().enumerate() {
-        let (y, on) = (power_top(all.len()) + i as f64 * POWER_ROW, i == gd.row());
+    let shown = all.len().min(GUIDE_ROWS);
+    for (i, r) in all.iter().enumerate().skip(gd.top).take(GUIDE_ROWS) {
+        let (y, on) = (power_top(shown) + (i - gd.top) as f64 * POWER_ROW, i == gd.row());
         l.fill(g, [x, y, w, 1.0], line);
         if on {
             l.fill(g, [x, y, w, POWER_ROW], rgb(accent(s), 0));
         }
-        l.raw(g, &r.label, 20.0, 400, if on { WHITE } else { ink }, x + 26.0, y + 4.0, Align::Left, w - 52.0, 1);
+        let side = if r.value.is_empty() { 0.0 } else { 170.0 };
+        l.raw(g, &r.label, 20.0, 400, if on { WHITE } else { ink }, x + 26.0, y + 4.0, Align::Left, w - 52.0 - side, 1);
+        l.raw(g, &r.value, 16.0, 400, if on { WHITE } else { soft }, x + w - 26.0 - side, y + 7.0, Align::Right, side, 1);
+    }
+    if all.len() > GUIDE_ROWS {
+        // There are more than fit.
+        let (h, n) = (GUIDE_ROWS as f64 * POWER_ROW, all.len() as f64);
+        l.fill(g, [x + w - 6.0, power_top(GUIDE_ROWS) + h * gd.top as f64 / n, 4.0, h * GUIDE_ROWS as f64 / n], soft);
     }
     if strong {
         l.ring(g, POWER, WHITE, 0.0, 2.0);
@@ -1215,8 +1229,17 @@ fn window(l: &mut Layer, s: &State, gd: &Guide, now: f64) {
     let foot = &g.moved(0.0, y + h + 10.0 - 675.0);
     // They are written on whatever is behind, which may be a bright game.
     l.round(g, [x, y + h + 5.0, w, 28.0], [0.0, 0.0, 0.0, 0.5], if strong { 0.0 } else { 14.0 });
+    if all.is_empty() {
+        // It is busy.
+        return;
+    }
     let next = button(l, foot, x + 8.0, "A", A, "Select");
-    button(l, foot, next, "B", B, if matches!(gd.inner, Some(Inner::Sure(_) | Inner::SignOut | Inner::Close)) { "Back" } else { "Close" });
+    let back = match gd.inner {
+        Some(Inner::Sure(_) | Inner::SignOut | Inner::Close) => "Back",
+        Some(Inner::Join) => "Cancel",
+        _ => "Close",
+    };
+    button(l, foot, next, "B", B, back);
 }
 
 /// How far through the part from `a` to `b` this is, easing out.
@@ -1357,13 +1380,22 @@ fn toast(over: &mut Layer, s: &State, now: f64) {
     }
 }
 
+/// The key of the on-screen keyboard at this point.
+fn key_hit(x: f64, y: f64) -> Option<Hit> {
+    let (c, r) = ((x - KEYS_X) / KEY.0, (y - KEYS_Y) / KEY.1);
+    (c >= 0.0 && r >= 0.0 && c < crate::osk::COLS as f64 && r < 5.0).then_some(Hit::Key(r as usize, c as usize))
+}
+
 /// What is under a point given in design coordinates.
 pub fn hit(s: &State, x: f64, y: f64, now: f64) -> Option<Hit> {
+    if s.join_typing() {
+        return key_hit(x, y);
+    }
     if let Some(g) = &s.guide {
         if g.is_window() {
-            let n = s.guide_rows().len();
+            let n = s.guide_rows().len().min(GUIDE_ROWS);
             let i = (y - power_top(n)) / POWER_ROW;
-            return (x >= POWER[0] && x < POWER[0] + POWER[2] && i >= 0.0 && i < n as f64).then_some(Hit::GuideRow(i as usize));
+            return (x >= POWER[0] && x < POWER[0] + POWER[2] && i >= 0.0 && i < n as f64).then_some(Hit::GuideRow(i as usize + g.top));
         }
         if !(GUIDE_Y..GUIDE_Y + GUIDE_H).contains(&y) {
             return None;
@@ -1392,8 +1424,7 @@ pub fn hit(s: &State, x: f64, y: f64, now: f64) -> Option<Hit> {
         return screens::question_hit(s, x, y);
     }
     if s.osk.is_some() {
-        let (c, r) = ((x - KEYS_X) / KEY.0, (y - KEYS_Y) / KEY.1);
-        return (c >= 0.0 && r >= 0.0 && c < crate::osk::COLS as f64 && r < 5.0).then_some(Hit::Key(r as usize, c as usize));
+        return key_hit(x, y);
     }
     if let Some(p) = &s.picker {
         let (x, y, up) = (x - PICK_X, y - PICK_Y, p.scroll.at(now));

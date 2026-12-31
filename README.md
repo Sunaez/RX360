@@ -159,8 +159,14 @@ looks after for you. RX360 has no games and does not help to find any: use copie
   has.
 - **Everyone on their own controller.** Whoever is signed in on a controller is signed in on it in the game too, with
   their own saved games and achievements: controller 1 is the first player of the console, and so on up to 4. Sign in
-  before the game starts, as Xenia only looks then. A guest has to sign in to start one. An older Xenia of your
+  before the game starts, or when the game asks. A guest has to sign in to start one. An older Xenia of your
   own may only take one profile, which is then that of whoever starts the game.
+- **Signing in during a game.** When a game asks someone to sign in, RX360 stops it and asks who it is, in a window like
+  those of the Guide: one of the profiles here, or a new one. A game for more players asks about each controller that nobody
+  is signed in on. RX360 then fills in Xenia's own window, which is behind it, and the game goes on. B or the Guide button
+  cancels, and if it does not work, Xenia's window is still there to use with a mouse or keyboard. To hear a game ask,
+  Xenia has to report much more than usual. If a game runs slower because of that, turn off Settings > Xbox 360 > Ask who
+  is playing like the Guide.
 - **Optimised settings.** For each game, RX360 uses what
   [A1eNaz's list](https://github.com/A1eNaz/Xenia-Game-Settings/wiki) says it needs to run well. They are on from the
   start. Turn them off under Settings > Xbox 360, or for one game under X > Xbox 360 Settings, where its page on the list
@@ -479,6 +485,7 @@ Merging one of them releases a new version like any other change.
 | `play.rs` | starting, resuming, closing and coming back |
 | `people.rs`, `looks.rs`, `lang.rs` | profiles; themes, colours and patterns; languages, clock and date |
 | `seats.rs` | which controller is whose |
+| `joining.rs` | asking who is playing when an Xbox 360 game wants to know |
 | `accounts.rs` | whose Steam account it is, and the form for a new profile |
 | `pack.rs` | a profile as one file, for another PC |
 | `friends.rs`, `tube.rs` | Steam friends; finding VacuumTube |
@@ -496,6 +503,7 @@ Merging one of them releases a new version like any other change.
 | `xbox/title.rs`, `xbox/library.rs`, `xbox/names.rs` | what a file with an Xbox 360 game says about itself; the list of games; their names |
 | `xbox/config.rs`, `xbox/wiki.rs`, `xbox/pages.rs` | which settings a game is started with; reading A1eNaz's list |
 | `xbox/profile.rs`, `xbox/xenia.rs` | making Xbox 360 profiles; getting, updating and finding Xenia |
+| `xbox/signin.rs` | hearing a game ask who is playing, and filling in Xenia's window for that |
 | `xbox/gpd.rs` | the achievements that Xbox 360 games write down |
 | `xbox/menu.rs`, `xbox/work.rs` | the questions and menus for these games; the slow parts, on other threads |
 | `audio.rs`, `platform.rs`, `main.rs` | sounds, Windows calls, window |

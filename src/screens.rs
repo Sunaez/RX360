@@ -1041,7 +1041,7 @@ pub fn entry(l: &mut Layer, s: &State, now: f64) {
         EntryFor::Accent => "tile colour, such as #1080FF",
         EntryFor::Background => "background colour, such as #1080FF",
         EntryFor::Theme => "name of the theme",
-        EntryFor::Person => "name of the new profile",
+        EntryFor::Person | EntryFor::Player => "name of the new profile",
         EntryFor::Find(_) => "search",
         EntryFor::XboxName => "gamertag in xbox 360 games",
     };

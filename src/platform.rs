@@ -96,10 +96,14 @@ pub fn open(target: &str, args: &str) -> io::Result<()> {
     Ok(())
 }
 
-/// Start a program with these arguments, and keep hold of it to know when it ends.
-pub fn run(program: &std::path::Path, args: &[String]) -> io::Result<std::process::Child> {
+/// Start a program with these arguments, and keep hold of it to know when it ends. What it says can be read, if
+/// that is wanted, and then has to be.
+pub fn run(program: &std::path::Path, args: &[String], listen: bool) -> io::Result<std::process::Child> {
     let mut c = std::process::Command::new(program);
     c.args(args).current_dir(program.parent().unwrap_or(std::path::Path::new(".")));
+    if listen {
+        c.stdout(std::process::Stdio::piped());
+    }
     #[cfg(windows)]
     // SAFETY: takes a number and nothing else.
     unsafe {
@@ -607,6 +611,57 @@ pub fn close(windows: &[isize]) -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::{IsWindow, PostMessageW, WM_CLOSE};
     // SAFETY: Windows checks the handles.
     windows.iter().fold(true, |ok, &w| unsafe { IsWindow(w as _) == 0 || PostMessageW(w as _, WM_CLOSE, 0, 0) != 0 } && ok)
+}
+
+/// Presses keys in the window of a Xenia, wherever the keyboard is.
+pub struct Keys(pub isize);
+
+impl crate::xbox::signin::Window for Keys {
+    fn press(&mut self, k: crate::xbox::signin::Key) -> bool {
+        press(self.0, k)
+    }
+
+    #[cfg(windows)]
+    fn picture(&mut self) {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SMTO_NORMAL, SendMessageTimeoutW, WM_NULL};
+        // Longer than there is between two pictures on most screens. If it draws one now, it answers after that.
+        std::thread::sleep(std::time::Duration::from_millis(18));
+        // SAFETY: Windows checks the handle, and nothing is asked for.
+        unsafe { SendMessageTimeoutW(self.0 as _, WM_NULL, 0, 0, SMTO_NORMAL, 1000, std::ptr::null_mut()) };
+    }
+
+    #[cfg(not(windows))]
+    fn picture(&mut self) {}
+}
+
+/// Press a key in a window. Returns false if it is gone.
+#[cfg(windows)]
+fn press(window: isize, key: crate::xbox::signin::Key) -> bool {
+    use crate::xbox::signin::Key;
+    use windows_sys::Win32::UI::{
+        Input::KeyboardAndMouse::{MAPVK_VK_TO_VSC, MapVirtualKeyW, VK_DOWN, VK_HOME, VK_LEFT, VK_RETURN, VK_TAB},
+        WindowsAndMessaging::{IsWindow, PostMessageW, WM_CHAR, WM_KEYDOWN, WM_KEYUP},
+    };
+    let (vk, far) = match key {
+        Key::Home => (VK_HOME, true),
+        Key::Left => (VK_LEFT, true),
+        Key::Down => (VK_DOWN, true),
+        Key::Tab => (VK_TAB, false),
+        Key::Enter => (VK_RETURN, false),
+        // SAFETY: Windows checks the handle.
+        Key::Char(c) => return c.encode_utf16(&mut [0; 2]).iter().all(|&u| unsafe { IsWindow(window as _) != 0 && PostMessageW(window as _, WM_CHAR, u as usize, 1) != 0 }),
+    };
+    // SAFETY: as above.
+    unsafe {
+        // Pressed once, its place on the keyboard, and whether it is one of those beside the numbers.
+        let is = 1 | (MapVirtualKeyW(vk.into(), MAPVK_VK_TO_VSC) as isize) << 16 | isize::from(far) << 24;
+        IsWindow(window as _) != 0 && PostMessageW(window as _, WM_KEYDOWN, vk.into(), is) != 0 && PostMessageW(window as _, WM_KEYUP, vk.into(), is | 0b11 << 30) != 0
+    }
+}
+
+#[cfg(not(windows))]
+fn press(_: isize, _: crate::xbox::signin::Key) -> bool {
+    false
 }
 
 /// A program that stands still: its number, a handle of it, and its windows.

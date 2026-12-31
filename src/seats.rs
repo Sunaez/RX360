@@ -172,7 +172,7 @@ impl State {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::{
         library::Book,
@@ -188,7 +188,7 @@ mod tests {
     const ON: Option<Battery> = Some(Battery::Wired);
 
     /// What the window code does with a button of a controller.
-    fn press(s: &mut State, pad: u8, a: Action, now: f64) -> Vec<Effect> {
+    pub(crate) fn press(s: &mut State, pad: u8, a: Action, now: f64) -> Vec<Effect> {
         if !s.pad_acts(pad, a, now) {
             return vec![];
         }
@@ -211,7 +211,7 @@ mod tests {
         s.seats.acting = None;
         fx
     }
-    fn come(s: &mut State, who: Option<String>, now: f64) {
+    pub(crate) fn come(s: &mut State, who: Option<String>, now: f64) {
         match who {
             Some(id) => {
                 let own = Settings { gamertag: s.name_of(&id), ..Default::default() };
@@ -225,7 +225,7 @@ mod tests {
         Some(Id { xuid: format!("E03000000000000{n}"), gamertag: name.into(), country: 103, language: 1 })
     }
     /// Ann has the PC to herself so far. Ben and Cem have a profile as well.
-    fn three() -> State {
+    pub(crate) fn three() -> State {
         let mut s = ready();
         (s.people.list[0].name, s.people.list[0].xbox, s.settings.gamertag) = ("Ann".into(), id(1, "Ann"), "Ann".into());
         for (n, name) in [(2, "Ben"), (3, "Cem")] {
@@ -236,7 +236,7 @@ mod tests {
         s
     }
     /// Ann on controller 1 and Ben on controller 2, with Ben's dashboard up.
-    fn two() -> State {
+    pub(crate) fn two() -> State {
         let mut s = three();
         press(&mut s, 1, Action::Down, 1.0);
         sign_in(&mut s, 2, 1, 2.0);

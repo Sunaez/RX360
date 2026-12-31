@@ -58,6 +58,8 @@ pub struct Kept {
     /// The user went back from this one, so it is not put in again.
     pub skip: Option<String>,
     pub auto_update: bool,
+    /// Ask in the way of the Guide who is playing when a game wants to know, and not in Xenia's window.
+    pub ask: bool,
     /// When a newer one was last looked for, in Unix seconds.
     pub checked: u64,
     pub every: super::config::Every,
@@ -67,7 +69,7 @@ pub struct Kept {
 
 impl Default for Kept {
     fn default() -> Self {
-        Self { folders: vec![], own: None, build: None, before: None, skip: None, auto_update: true, checked: 0, every: Default::default(), games: BTreeMap::new() }
+        Self { folders: vec![], own: None, build: None, before: None, skip: None, auto_update: true, ask: true, checked: 0, every: Default::default(), games: BTreeMap::new() }
     }
 }
 

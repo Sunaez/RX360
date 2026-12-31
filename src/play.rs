@@ -99,8 +99,10 @@ impl State {
     /// The windows of the games that are to stand still while the Guide or the dashboard has the controllers.
     /// Not while one is starting or closing: it could never get done.
     pub fn to_hold(&self) -> Vec<isize> {
+        // Xenia's own window would take every button that is pressed over it.
+        let asks = self.joining.is_some();
         let which = self.settings.pause;
-        if which == Pause::Off || self.live.closing.is_some() || self.live.starting.as_ref().is_some_and(|s| s.leaving.is_none()) {
+        if which == Pause::Off && !asks || self.join_busy() || self.live.closing.is_some() || self.live.starting.as_ref().is_some_and(|s| s.leaving.is_none()) {
             return vec![];
         }
         let xbox = |o: &Open| self.xbox.running.as_ref().is_some_and(|r| o.target.as_deref() == Some(&r.0));

@@ -13,8 +13,11 @@ there instead.
 - **Xbox 360 games stand still behind the Guide and the dashboard**, as they went on listening to the controllers. Settings
   > Launching > Pause behind the Guide does that for all games, or for none.
 - **Xbox 360 games know everyone who is signed in**, each on their own controller, with their own saved games and
-  achievements. Before, only one profile was signed in, always as the first player. Who comes later is known from the next
-  start of a game.
+  achievements. Before, only one profile was signed in, always as the first player.
+- **When an Xbox 360 game asks someone to sign in, RX360 asks who it is** in a window like the Guide's, over the game:
+  choose yourself or make a new profile with your controller, and the game goes on. A game for more players asks about
+  each controller in turn. Before, Xenia opened a window of its own, made for a mouse. Settings > Xbox 360 > Ask who is
+  playing like the Guide turns it off.
 - An Xbox 360 game cannot be started by a guest.
 - Signing out ends an Xbox 360 game that you play, also if others play it too.
 - With more than one profile, nobody is signed in until someone is chosen. Going back from that question used to open the

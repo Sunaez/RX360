@@ -56,7 +56,7 @@ use Kind::{Bool, Float, Int, Text};
 
 /// The settings of Xenia that RX360 knows what to do with, from its source.
 #[rustfmt::skip]
-const ALL: [(&str, Kind); 68] = [
+const ALL: [(&str, Kind); 71] = [
     ("allow_game_relative_writes", Bool), ("anisotropic_override", Int), ("apu", Text), ("async_shader_compilation", Bool),
     ("break_on_unimplemented_instructions", Bool), ("cl", Text), ("clear_memory_page_state", Bool), ("content_root", Text), ("controller_hotkeys", Bool),
     ("d3d12_allow_variable_refresh_rate_and_tearing", Bool), ("d3d12_submit_on_primary_buffer_end", Bool), ("delay_via_maybeyield", Bool),
@@ -73,6 +73,7 @@ const ALL: [(&str, Kind); 68] = [
     ("texture_point_snap", Bool), ("time_scalar", Float), ("use_dedicated_xma_thread", Bool), ("use_fuzzy_alpha_epsilon", Bool), ("vsync", Bool),
     ("vulkan_allow_present_mode_fifo_relaxed", Bool), ("vulkan_allow_present_mode_immediate", Bool), ("window_offset_in_edram", Bool),
     ("xenos_sample_positions", Bool), ("xma_decoder", Text), ("discord", Bool), ("portable", Bool), ("flush_log", Bool),
+    ("log_level", Int), ("log_mask", Int), ("log_to_stdout", Bool),
 ];
 
 /// Why a setting cannot be used.
@@ -88,9 +89,9 @@ pub enum Misfit {
 
 /// What stays between the user and RX360, whatever a page says: where things are kept, who is playing,
 /// which buttons do what, and whether something counts as bought.
-const PRIVATE: [&str; 15] = [
+const PRIVATE: [&str; 18] = [
     "content_root", "storage_root", "log_file", "flush_log", "portable", PLAYERS[0], PLAYERS[1], PLAYERS[2], PLAYERS[3], "hid", "fullscreen", "guide_button", "controller_hotkeys", "discord",
-    "license_mask",
+    "license_mask", "log_level", "log_mask", "log_to_stdout",
 ];
 
 /// Who is signed in, for each of the controllers.

@@ -31,6 +31,15 @@ pub struct Snap {
     pub right: (f32, f32),
 }
 
+impl Snap {
+    /// Whether anyone does anything with it that a program could take for a button.
+    #[cfg(any(windows, test))]
+    pub fn pressed(&self) -> bool {
+        let far = |s: (f32, f32)| s.0.abs().max(s.1.abs()) > 0.4;
+        self.buttons != 0 || self.lt.max(self.rt) > 0.4 || far(self.left) || far(self.right)
+    }
+}
+
 const PRESS: [(u16, Action); 8] = [
     (A, Action::Activate),
     (B, Action::Back),
@@ -215,6 +224,14 @@ mod tests {
     }
     fn btn(b: u16) -> Snap {
         Snap { buttons: b, ..Default::default() }
+    }
+
+    #[test]
+    fn a_controller_that_is_only_held_is_not_pressed() {
+        assert!(!Snap { left: (0.2, -0.1), lt: 0.1, ..Default::default() }.pressed());
+        for s in [btn(A), Snap { left: (0.0, -0.9), ..Default::default() }, Snap { rt: 1.0, ..Default::default() }] {
+            assert!(s.pressed());
+        }
     }
 
     #[test]

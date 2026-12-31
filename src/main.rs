@@ -13,6 +13,7 @@ mod guide;
 mod images;
 mod input;
 mod interlude;
+mod joining;
 mod keys;
 mod lang;
 mod library;
@@ -763,6 +764,15 @@ impl App {
         self.after(el);
     }
 
+    /// A game asks who is playing. Pass it on once the game is in front.
+    fn ask_for_game(&mut self, el: &ActiveEventLoop) {
+        let now = self.now();
+        if self.state.asked.is_some() && !self.main_focus && !self.overlay_focus {
+            self.state.ask_for_game(platform::front().map(|f| f.window), now);
+        }
+        self.after(el);
+    }
+
     fn after(&mut self, el: &ActiveEventLoop) {
         self.effects(el);
         self.busy.store(self.state.busy(), Ordering::Relaxed);
@@ -876,6 +886,25 @@ impl App {
                         }
                         Err(e) => drop(self.check("That was not saved", Err(e))),
                     }
+                    return self.effects(el);
+                }
+                Effect::AddPlayer(name) => {
+                    let r = people::add(&self.dir, &mut self.state.people, &name, &self.state.settings);
+                    match r {
+                        Ok(id) => {
+                            let xbox = self.state.default_xbox(&name);
+                            if let Some(p) = self.state.people.list.iter_mut().find(|p| p.id == id) {
+                                (p.steam, p.xbox) = (Some(0), Some(xbox));
+                            }
+                            self.save_people();
+                            self.state.player_added(&id, now);
+                        }
+                        Err(e) => drop(self.check("That was not saved", Err(e))),
+                    }
+                    return self.effects(el);
+                }
+                Effect::Come(id) => {
+                    self.come(Some(id));
                     return self.effects(el);
                 }
                 Effect::RemovePerson(id) => {
@@ -1094,8 +1123,11 @@ impl App {
                     }
                 }
                 Effect::Xbox(ask) => {
-                    if matches!(ask, xbox::work::Ask::Stop(_)) {
-                        self.let_go();
+                    match &ask {
+                        xbox::work::Ask::Stop(_) => self.let_go(),
+                        // It goes on once nobody presses anything any more.
+                        xbox::work::Ask::Answer(_) => self.hold = None,
+                        _ => {}
                     }
                     self.xbox(ask);
                 }
@@ -1734,7 +1766,19 @@ impl ApplicationHandler<Msg> for App {
                     self.launches.retain(|l| l.target != *target);
                 }
                 let now = self.now();
+                if let xbox::work::Event::Asks(wanted) = e {
+                    // It may have opened its window only just now.
+                    self.look(recall::now());
+                    self.state.game_asks(wanted, input::last(), now);
+                    self.ask_for_game(el);
+                    return;
+                }
+                let told = matches!(e, xbox::work::Event::Answered { .. });
                 self.state.xbox_event(e, now);
+                // It went on to hear the answer. The dashboard is in front by now, or it did not work.
+                if told && (self.main_focus || self.state.joining.is_some()) {
+                    self.hold_games(true);
+                }
                 self.after(el);
             }
             Msg::Tube(e) => {
@@ -1963,6 +2007,9 @@ impl ApplicationHandler<Msg> for App {
             self.hold = None;
             if on { platform::hold(&self.state.to_hold()) } else { platform::let_go() }
         }
+        if self.state.asked.is_some() {
+            self.ask_for_game(el);
+        }
         // Not while it is still being moved.
         if self.placed.is_some_and(|t| now > t + 1.0) {
             self.check_save();
@@ -1987,6 +2034,9 @@ impl ApplicationHandler<Msg> for App {
         }
         if let Some((t, _)) = self.hold {
             next = next.min(t);
+        }
+        if self.state.asked.is_some() {
+            next = next.min(now + 0.25);
         }
         if let Some(t) = self.placed {
             next = next.min(t + 1.01);

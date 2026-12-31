@@ -194,7 +194,7 @@ impl Pad {
     }
 }
 
-/// What the launcher knows about each of the four controllers.
+/// What the launcher knows about each of the controllers.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Battery {
     Wired,
@@ -202,7 +202,7 @@ pub enum Battery {
     Level(u8),
     Unknown,
 }
-pub type Pads = [Option<Battery>; 4];
+pub type Pads = [Option<Battery>; crate::notice::PLAYERS];
 
 #[cfg(test)]
 mod tests {

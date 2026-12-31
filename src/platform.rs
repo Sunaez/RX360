@@ -288,6 +288,22 @@ pub fn animate(w: &winit::window::Window, on: bool) {
 #[cfg(not(windows))]
 pub fn animate(_: &winit::window::Window, _: bool) {}
 
+/// The window never gets the focus, and clicks go to whatever is behind it.
+#[cfg(windows)]
+pub fn let_through(w: &winit::window::Window) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    let w = handle(w) as _;
+    // SAFETY: the window is ours. One with these styles is only shown once it has been told how opaque it is.
+    unsafe {
+        let styles = GetWindowLongPtrW(w, GWL_EXSTYLE);
+        SetWindowLongPtrW(w, GWL_EXSTYLE, styles | (WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE) as isize);
+        SetLayeredWindowAttributes(w, 0, 255, LWA_ALPHA);
+    }
+}
+
+#[cfg(not(windows))]
+pub fn let_through(_: &winit::window::Window) {}
+
 /// Go a little ahead of the other programs that start when the user signs in, or back in line.
 #[cfg(windows)]
 pub fn hurry(on: bool) {

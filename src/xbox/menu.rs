@@ -10,10 +10,12 @@ use super::{
     xenia::{DAY, Kept},
 };
 use crate::{
+    achievements::{Of, Reply},
     audio::Sound,
     library::unix_now,
     lists::{Answer, EntryFor, File, Pick, Purpose, Question},
     note,
+    notice::Notice,
     settings::{Item, Page, Shown},
     shelf::Screen,
     state::{Effect, Ref, State, What},
@@ -243,7 +245,7 @@ impl State {
         self.remember(&g.target);
         self.xbox.running = Some((g.target.clone(), g.title.clone()));
         self.xbox.stopped = false;
-        self.fx.push(Effect::Xbox(Ask::Start(Box::new(Start { title: g.title.clone(), target: g.target.clone(), file, id }))));
+        self.fx.push(Effect::Xbox(Ask::Start(Box::new(Start { title: g.title.clone(), target: g.target.clone(), file, id, notices: self.settings.notices }))));
         self.begin(&g.title, &g.target, false, now);
     }
 
@@ -454,6 +456,12 @@ impl State {
             Event::NotStarted { target, why } => {
                 self.over(&target);
                 self.say(why, now);
+            }
+            Event::Unlocked { game, new, progress } => {
+                self.achievements_reply(Reply::Progress(Of::Xbox(game), Some(progress)), now);
+                for (name, score) in new {
+                    self.announce(Notice::achievement(&name, score), now);
+                }
             }
             Event::Ended { target, code, seconds } => self.xbox_ended(target, code, seconds, now),
         }
@@ -915,7 +923,7 @@ pub(crate) mod tests {
         s.input(Action::Activate, now);
     }
     fn toast(s: &State) -> &str {
-        s.toast.as_ref().map_or("", |t| &t.0)
+        s.toast.as_ref().map_or("", |t| &t.title)
     }
     fn window(s: &mut State, title: &str, target: &str, windows: &[isize], now: f64) {
         s.set_open(vec![Open { title: title.into(), target: Some(target.into()), app: false, shared: false, windows: windows.to_vec() }], None, true, now);

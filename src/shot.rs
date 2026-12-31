@@ -421,7 +421,21 @@ pub fn run(args: &[String]) -> Res<()> {
                 continue;
             }
             "battery" => {
-                s.pads = Some([Some(crate::pad::Battery::Level(2)), None, None, None]);
+                s.pads = Some(std::array::from_fn(|i| (i == 0).then_some(crate::pad::Battery::Level(2))));
+                continue;
+            }
+            // Controller 6 is there: pad:6
+            w if w.starts_with("pad:") => {
+                let n: usize = w[4..].parse()?;
+                s.announce(crate::notice::Notice::pad(n, crate::t!("Controller {} connected", n)), t);
+                continue;
+            }
+            "unlocked" => {
+                s.announce(crate::notice::Notice::achievement("The Long Way Home", Some(20)), t);
+                continue;
+            }
+            "said" => {
+                s.say("Xenia is up to date", t);
                 continue;
             }
             "opening" => {

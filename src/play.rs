@@ -95,6 +95,11 @@ impl State {
         self.live.open.iter().find(|o| !o.app && !o.windows.is_empty())
     }
 
+    /// A game is being played, or has only just ended.
+    pub fn playing_game(&self) -> bool {
+        self.xbox.running.is_some() || self.open_game().is_some() || self.live.playing.as_ref().is_some_and(|p| !p.app)
+    }
+
     /// The app the Guide is over, or the last one that was opened from here.
     pub fn open_app(&self) -> Option<&Open> {
         let mine = |o: &&Open| self.live.playing.as_ref().is_some_and(|p| o.is(&p.title, p.target.as_deref()));
@@ -553,7 +558,7 @@ mod tests {
         s.input(Action::Activate, 51.0);
         assert_eq!(did(&mut s), [Effect::End(vec![7])]);
         s.set_open(vec![], None, false, 52.0);
-        assert_eq!(s.toast.as_ref().unwrap().0, "G002 is closed");
+        assert_eq!(s.toast.as_ref().unwrap().title, "G002 is closed");
         assert!(did(&mut s).is_empty() && !s.busy());
 
         // It closes while the question about it is on the screen.

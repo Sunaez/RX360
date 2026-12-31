@@ -9,6 +9,7 @@ use crate::{
     lists::{Answer, Entry, Keys, Question},
     looks::{ACCENTS, Buttons, Corners, DateStyle, GuideColours, Look, Motion, Names, Pattern, Selected, Sites},
     osk::Osk,
+    notice::Notice,
     pad::{Battery, Pads},
     people::People,
     picker::{Ask, Picker},
@@ -24,8 +25,6 @@ use std::{collections::HashMap, path::PathBuf};
 pub const SLIDE: f64 = 0.420;
 /// A slide that starts before the last one has finished has no slow start.
 const HURRIED: f64 = 0.260;
-pub const TOAST: f64 = 2.8;
-pub const FADE: f64 = 0.28;
 pub const TEXT_MAX: usize = 120;
 /// The target of the YouTube app, which this launcher installs and starts itself.
 pub const YOUTUBE: &str = "rx360:youtube";
@@ -267,6 +266,8 @@ pub struct Settings {
     pub text_size: u8,
     pub high_contrast: bool,
     pub motion: Motion,
+    /// Tell of controllers and achievements, also over a game.
+    pub notices: bool,
     /// The name of the screen to be on. Empty: the main one.
     pub screen: String,
     pub place: Option<Place>,
@@ -324,6 +325,7 @@ impl Default for Settings {
             text_size: 100,
             high_contrast: false,
             motion: Motion::Full,
+            notices: true,
             screen: String::new(),
             place: None,
         }
@@ -528,7 +530,13 @@ pub struct State {
     pub finds: HashMap<Which, String>,
     /// The selected game or app on each shelf, to find it again when the lists change.
     pub(crate) kept: HashMap<Which, String>,
-    pub toast: Option<(String, f64)>,
+    pub toast: Option<Notice>,
+    /// To be shown after that.
+    pub waiting: std::collections::VecDeque<Notice>,
+    /// Whether anyone could see news. The window code knows.
+    pub noticed: bool,
+    /// News has a window of its own over a game, so the dashboard does not show it as well.
+    pub apart: bool,
     pub entrance: Tween,
     pub guide: Option<Guide>,
     pub osk: Option<Osk>,
@@ -618,6 +626,9 @@ impl State {
             finds: HashMap::new(),
             kept: HashMap::new(),
             toast: None,
+            waiting: Default::default(),
+            noticed: true,
+            apart: false,
             entrance: Tween::new(0.0, 1.0, now, 0.470, Ease::CubicOut),
             guide: None,
             osk: None,
@@ -683,10 +694,6 @@ impl State {
             Some(p) if !p.name.is_empty() => p.name.clone(),
             _ => crate::platform::user_name(),
         }
-    }
-
-    pub fn say(&mut self, msg: impl Into<String>, now: f64) {
-        self.toast = Some((crate::lang::maybe(&msg.into()), now));
     }
 
     pub fn item(&self, r: Ref) -> &Game {
@@ -826,10 +833,10 @@ impl State {
         if let Some(old) = self.pads.replace(pads) {
             for (i, (a, b)) in old.into_iter().zip(pads).enumerate() {
                 match (a, b) {
-                    (None, Some(_)) => self.say(t!("Controller {} connected", i + 1), now),
-                    (Some(_), None) => self.say(t!("Controller {} disconnected", i + 1), now),
+                    (None, Some(_)) => self.announce(Notice::pad(i + 1, t!("Controller {} connected", i + 1)), now),
+                    (Some(_), None) => self.announce(Notice::pad(i + 1, t!("Controller {} disconnected", i + 1)), now),
                     (Some(a), Some(b)) if a != b && matches!(b, Battery::Level(0 | 1)) => {
-                        self.say(t!("Controller {} battery is low", i + 1), now)
+                        self.announce(Notice::pad(i + 1, t!("Controller {} battery is low", i + 1)), now)
                     }
                     _ => {}
                 }
@@ -1334,9 +1341,7 @@ impl State {
         if self.screens_anim.done(now) && self.leaving.is_some() {
             self.leaving = None;
         }
-        if self.toast.as_ref().is_some_and(|t| now >= t.1 + TOAST) {
-            self.toast = None;
-        }
+        self.notices_tick(now);
     }
 
     pub fn wake(&self, now: f64) -> Wake {
@@ -1355,10 +1360,10 @@ impl State {
         if moving {
             return Wake::Now;
         }
-        let toast = match &self.toast {
-            Some((_, t)) if now >= t + FADE && now < t + TOAST - FADE => Some(t + TOAST - FADE),
-            Some(_) => return Wake::Now,
-            None => None,
+        let toast = match self.notice_wake(now) {
+            Wake::At(t) => Some(t),
+            Wake::Now => return Wake::Now,
+            Wake::Never => None,
         };
         let next = [toast, self.friends_due(), self.player_due(now), self.starting_wake(now)].into_iter().flatten().fold(f64::MAX, f64::min);
         if next == f64::MAX { Wake::Never } else { Wake::At(next) }
@@ -1416,6 +1421,7 @@ fn default_focus(tab: &Tab) -> usize {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::notice::About;
 
     pub(crate) fn state() -> State {
         let mut s = State::new(Layout::built_in(), Settings::default(), 0.0);
@@ -1596,9 +1602,9 @@ pub(crate) mod tests {
         s.tick(1.0);
         assert_eq!(s.wake(1.0), Wake::Never);
         s.say("hi", 1.0);
-        assert_eq!(s.wake(2.0), Wake::At(1.0 + TOAST - FADE));
-        s.tick(1.0 + TOAST);
-        assert_eq!(s.wake(1.0 + TOAST), Wake::Never);
+        assert!(matches!(s.wake(2.0), Wake::At(t) if t > 3.0 && t < 4.5));
+        s.tick(5.0);
+        assert_eq!(s.wake(5.0), Wake::Never);
     }
 
     #[test]
@@ -1656,14 +1662,22 @@ pub(crate) mod tests {
     #[test]
     fn announces_controllers_that_come_and_go() {
         let mut s = state();
-        s.set_pads([Some(Battery::Wired), None, None, None], 1.0);
+        let pads = |all: &[(usize, Battery)]| {
+            let mut p: Pads = Default::default();
+            all.iter().for_each(|(n, b)| p[n - 1] = Some(*b));
+            p
+        };
+        let said = |s: &State| s.toast.as_ref().map(|t| (t.title.clone(), t.about));
+        s.set_pads(pads(&[(1, Battery::Wired)]), 1.0);
         assert!(s.toast.is_none(), "it was there from the start");
-        s.set_pads([Some(Battery::Wired), Some(Battery::Level(3)), None, None], 2.0);
-        assert_eq!(s.toast.as_ref().unwrap().0, "Controller 2 connected");
-        s.set_pads([None, Some(Battery::Level(3)), None, None], 3.0);
-        assert_eq!(s.toast.as_ref().unwrap().0, "Controller 1 disconnected");
-        s.set_pads([None, Some(Battery::Level(1)), None, None], 4.0);
-        assert_eq!(s.toast.as_ref().unwrap().0, "Controller 2 battery is low");
+        s.set_pads(pads(&[(1, Battery::Wired), (2, Battery::Level(3))]), 10.0);
+        assert_eq!(said(&s), Some(("Controller 2 connected".into(), About::Pad(2))));
+        s.set_pads(pads(&[(2, Battery::Level(3))]), 20.0);
+        assert_eq!(said(&s), Some(("Controller 1 disconnected".into(), About::Pad(1))));
+        s.set_pads(pads(&[(2, Battery::Level(1))]), 30.0);
+        assert_eq!(said(&s), Some(("Controller 2 battery is low".into(), About::Pad(2))));
+        s.set_pads(pads(&[(2, Battery::Level(1)), (8, Battery::Unknown)]), 40.0);
+        assert_eq!(said(&s), Some(("Controller 8 connected".into(), About::Pad(8))), "there can be eight");
     }
 
     #[test]

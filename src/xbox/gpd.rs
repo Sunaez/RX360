@@ -6,8 +6,10 @@ use crate::{
     note,
 };
 use std::{
+    collections::BTreeSet,
     fs, io,
     path::{Path, PathBuf},
+    time::SystemTime,
 };
 
 /// The start of the file, an entry in its list, and one in the list of gaps after that.
@@ -164,6 +166,50 @@ pub fn achievements(folder: &Path, id: u32, pictures: &Path) -> Reply {
     Reply::List { of, list }
 }
 
+/// Follows the file of a game while it is played, to find what is unlocked in the meantime. Xenia writes
+/// it at that moment, and lets others read it whenever they want.
+pub struct Watch {
+    folder: PathBuf,
+    id: u32,
+    /// What is unlocked already. Nothing if that could not be read yet.
+    known: Option<BTreeSet<String>>,
+    /// When the file was written that was read last, and how long it was.
+    seen: Option<(SystemTime, u64)>,
+}
+
+impl Watch {
+    /// Call this before the game starts. What is unlocked by then is not new.
+    pub fn new(folder: &Path, id: u32) -> Self {
+        let mut w = Self { folder: folder.into(), id, known: None, seen: None };
+        if matches!(load(folder, id), Ok(None)) {
+            w.known = Some(BTreeSet::new());
+        }
+        w.look();
+        w
+    }
+
+    /// What was unlocked since the last look, and how far along the game is now.
+    pub fn look(&mut self) -> Option<(Vec<Achievement>, (u32, u32))> {
+        let m = fs::metadata(file(&self.folder, self.id)).ok()?;
+        let seen = Some((m.modified().ok()?, m.len()));
+        if seen == self.seen {
+            return None;
+        }
+        // It may be only half written. Then it is looked at again the next time.
+        let all = read(&load(&self.folder, self.id).ok()??)?;
+        self.seen = seen;
+        let total = all.len() as u32;
+        let got: Vec<Achievement> = all.into_iter().map(|a| a.0).filter(|a| a.unlocked.is_some()).collect();
+        let progress = (got.len() as u32, total);
+        let Some(known) = &mut self.known else {
+            self.known = Some(got.into_iter().map(|a| a.id).collect());
+            return None;
+        };
+        let new: Vec<Achievement> = got.into_iter().filter(|a| known.insert(a.id.clone())).collect();
+        (!new.is_empty()).then_some((new, progress))
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -240,6 +286,39 @@ pub(crate) mod tests {
         assert!(log.contains("read the achievements") && log.contains("all=4") && log.contains("unlocked=2") && log.contains("pictures=2"), "{log}");
         assert_eq!(progress(&d, &[0x4D53_07E6, 1]), [(0x4D53_07E6, Some((2, 4))), (1, None)]);
         assert!(said().iter().all(|l| !l.contains("WARN")), "a game that was not played is no mistake");
+    }
+
+    #[test]
+    fn what_is_unlocked_while_playing_is_told_once() {
+        let d = dir("gpd-watch");
+        let write = |got: &[u32], len: usize| {
+            let all: Vec<_> = (1..=3).map(|i| one(i, i, 10 * i, if got.contains(&i) { 0x2_000B } else { 0xB }, None, [["A", "B", "C"][i as usize - 1], "", ""])).collect();
+            let mut b = gpd(&all);
+            b.truncate(b.len().min(len));
+            fs::write(file(&d, 7), b).unwrap();
+        };
+        let look = |w: &mut Watch| w.look().map(|(a, p)| (a.iter().map(|a| format!("{} {}", a.name, a.score.unwrap())).collect::<Vec<_>>(), p));
+        // A game that was never played has no file, so all there is later is new.
+        let mut first = Watch::new(&d, 7);
+        assert_eq!(look(&mut first), None);
+        write(&[1], usize::MAX);
+        assert_eq!(look(&mut first), Some((vec!["A 10".into()], (1, 3))));
+        // One that was played before starts from what there is.
+        let mut w = Watch::new(&d, 7);
+        assert_eq!((look(&mut w), look(&mut w)), (None, None));
+        write(&[1, 2], 40);
+        assert_eq!(look(&mut w), None, "only half of it is there yet");
+        write(&[1, 2, 3], usize::MAX);
+        assert_eq!(look(&mut w), Some((vec!["B 20".into(), "C 30".into()], (3, 3))));
+        assert_eq!(look(&mut w), None);
+        // If it could not be read at first, nobody knows what is new.
+        write(&[1], 40);
+        let mut late = Watch::new(&d, 7);
+        write(&[1, 2], usize::MAX);
+        assert_eq!(look(&mut late), None);
+        write(&[1, 2, 3], usize::MAX - 1);
+        fs::File::options().append(true).open(file(&d, 7)).unwrap().set_len(fs::metadata(file(&d, 7)).unwrap().len() + 1).unwrap();
+        assert_eq!(look(&mut late), Some((vec!["C 30".into()], (3, 3))));
     }
 
     #[test]

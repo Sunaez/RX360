@@ -24,10 +24,12 @@ pub enum Sound {
     Start,
     GuideOpen,
     GuideClose,
+    /// Something happened, such as an achievement.
+    Notice,
 }
 
 impl Sound {
-    const ALL: [Sound; 7] = [Sound::Start, Sound::Focus, Sound::Tab, Sound::Select, Sound::Back, Sound::GuideOpen, Sound::GuideClose];
+    const ALL: [Sound; 8] = [Sound::Start, Sound::Focus, Sound::Tab, Sound::Select, Sound::Back, Sound::GuideOpen, Sound::GuideClose, Sound::Notice];
 
     /// What the user's own file for it is called.
     fn file(self) -> &'static str {
@@ -39,6 +41,7 @@ impl Sound {
             Sound::Start => "start",
             Sound::GuideOpen => "guide-open",
             Sound::GuideClose => "guide-close",
+            Sound::Notice => "notification",
         }
     }
 }
@@ -129,6 +132,7 @@ fn elsewhere(set: SoundSet, s: Sound) -> Option<&'static str> {
         (SoundSet::SteamDeck, Sound::Start) => "steam_os_startup.wav",
         (SoundSet::SteamDeck, Sound::GuideOpen) => "deck_ui_side_menu_fly_in.wav",
         (SoundSet::SteamDeck, Sound::GuideClose) => "deck_ui_side_menu_fly_out.wav",
+        (SoundSet::SteamDeck, Sound::Notice) => "deck_ui_toast.wav",
         (SoundSet::Windows, Sound::Focus) => "Focus0_48000Hz.raw",
         (SoundSet::Windows, Sound::Tab) => "MoveNext_48000Hz.raw",
         (SoundSet::Windows, Sound::Select) => "Invoke_48000Hz.raw",
@@ -292,6 +296,16 @@ fn make(set: SoundSet, s: Sound) -> Mix {
             new(0.60).slide(Sine, 0.0, 185.0, 92.0, 0.14, 0.008, 11.0, 0.28).air(0.0, 2400.0, 380.0, 0.16, 2.0, 0.02, 15.0, 0.16).note(Sine, 0.0, 988.0, 14.0, 0.05).room(0.4)
         }
 
+        // A bubble comes up, and two soft bells follow it.
+        (SoundSet::Xbox360, Notice) => new(1.5)
+            .slide(Sine, 0.0, 220.0, 520.0, 0.09, 0.012, 20.0, 0.24)
+            .air(0.0, 700.0, 2600.0, 0.12, 2.0, 0.05, 15.0, 0.12)
+            .note(Sine, 0.13, 830.6, 5.5, 0.13)
+            .note(Sine, 0.13, 1661.2, 9.0, 0.04)
+            .note(Sine, 0.27, 1244.5, 4.5, 0.13)
+            .note(Sine, 0.27, 2489.0, 9.0, 0.03)
+            .room(0.6),
+
         (SoundSet::Wii, Focus) => new(0.12).note(Mallet, 0.0, 1318.5, 58.0, 0.17).room(0.3),
         (SoundSet::Wii, Tab) => run(new(0.35), Mallet, &[1046.5, 1318.5], 0.055, 30.0, 0.16).room(0.4),
         (SoundSet::Wii, Select) => run(new(0.55), Mallet, &[1318.5, 1760.0], 0.06, 17.0, 0.17).note(Sine, 0.06, 880.0, 12.0, 0.06).room(0.6),
@@ -299,6 +313,8 @@ fn make(set: SoundSet, s: Sound) -> Mix {
         (SoundSet::Wii, Start) => run(new(2.2), Mallet, &[349.2, 523.3, 659.3, 880.0, 1174.7], 0.11, 3.6, 0.13).note(Sine, 0.0, 174.6, 2.4, 0.10).room(0.9),
         (SoundSet::Wii, GuideOpen) => run(new(0.8), Mallet, &[784.0, 987.8, 1174.7, 1568.0], 0.045, 10.0, 0.13).room(0.7),
         (SoundSet::Wii, GuideClose) => run(new(0.7), Mallet, &[1174.7, 987.8, 784.0], 0.05, 12.0, 0.13).room(0.6),
+
+        (SoundSet::Wii, Notice) => run(new(1.1), Mallet, &[880.0, 1318.5, 1174.7, 1760.0], 0.085, 8.0, 0.14).room(0.7),
 
         (SoundSet::Playstation, Focus) => new(0.06).slide(Sine, 0.0, 2700.0, 2000.0, 0.01, 0.0005, 190.0, 0.15).air(0.0, 4200.0, 3600.0, 0.01, 2.0, 0.0005, 380.0, 0.12),
         (SoundSet::Playstation, Tab) => new(0.12)
@@ -317,6 +333,8 @@ fn make(set: SoundSet, s: Sound) -> Mix {
             .room(0.9),
         (SoundSet::Playstation, GuideOpen) => run(new(0.8), Sine, &[880.0, 1318.5], 0.09, 8.0, 0.11).note(Sine, 0.0, 1760.0, 26.0, 0.05).room(0.7),
         (SoundSet::Playstation, GuideClose) => run(new(0.7), Sine, &[1318.5, 880.0], 0.08, 10.0, 0.10).room(0.6),
+
+        (SoundSet::Playstation, Notice) => run(new(1.4), Sine, &[1174.7, 1174.7, 1760.0], 0.12, 6.0, 0.11).note(Sine, 0.24, 880.0, 5.0, 0.06).room(0.8),
 
         (SoundSet::Switch, Focus) => new(0.06).air(0.0, 3300.0, 2600.0, 0.01, 3.0, 0.0005, 260.0, 0.50).slide(Triangle, 0.0, 1700.0, 1300.0, 0.01, 0.0005, 180.0, 0.13),
         (SoundSet::Switch, Tab) => new(0.12).air(0.0, 2300.0, 2300.0, 1.0, 3.0, 0.0005, 230.0, 0.45).air(0.045, 3500.0, 3500.0, 1.0, 3.0, 0.0005, 230.0, 0.45),
@@ -339,6 +357,8 @@ fn make(set: SoundSet, s: Sound) -> Mix {
             run(new(0.45), Triangle, &[1174.7, 880.0, 587.3], 0.035, 20.0, 0.13).air(0.07, 2600.0, 2200.0, 0.02, 3.0, 0.0005, 200.0, 0.30).room(0.3)
         }
 
+        (SoundSet::Switch, Notice) => run(new(0.8), Triangle, &[1174.7, 1568.0, 1174.7], 0.07, 13.0, 0.14).air(0.0, 3400.0, 3000.0, 0.01, 3.0, 0.0005, 300.0, 0.30).room(0.4),
+
         (SoundSet::Gamecube, Focus) => new(0.10).slide(Triangle, 0.0, 932.0, 988.0, 0.03, 0.002, 48.0, 0.18),
         (SoundSet::Gamecube, Tab) => run(new(0.25), Triangle, &[784.0, 1046.5], 0.05, 32.0, 0.17),
         (SoundSet::Gamecube, Select) => run(new(0.42), Triangle, &[1046.5, 1396.9, 1760.0], 0.035, 20.0, 0.16).room(0.35),
@@ -349,6 +369,8 @@ fn make(set: SoundSet, s: Sound) -> Mix {
         (SoundSet::Gamecube, GuideOpen) => run(new(0.6), Mallet, &[587.3, 880.0, 698.5, 1174.7], 0.05, 14.0, 0.16).room(0.4),
         (SoundSet::Gamecube, GuideClose) => run(new(0.55), Mallet, &[1174.7, 698.5, 880.0, 587.3], 0.045, 16.0, 0.16).room(0.4),
 
+        (SoundSet::Gamecube, Notice) => run(new(0.9), Mallet, &[698.5, 1174.7, 932.3, 1396.9], 0.07, 11.0, 0.16).room(0.5),
+
         (SoundSet::EightBit, Focus) => new(0.07).note(Square, 0.0, 880.0, 38.0, 0.15),
         (SoundSet::EightBit, Tab) => new(0.14).slide(Square, 0.0, 440.0, 880.0, 0.09, 0.001, 14.0, 0.13),
         (SoundSet::EightBit, Select) => new(0.24).slide(Square, 0.0, 1046.5, 1046.5, 1.0, 0.001, 30.0, 0.13).note(Square, 0.05, 1568.0, 16.0, 0.13),
@@ -357,12 +379,15 @@ fn make(set: SoundSet, s: Sound) -> Mix {
         (SoundSet::EightBit, GuideOpen) => run(new(0.4), Square, &[523.3, 659.3, 784.0, 1046.5], 0.045, 24.0, 0.13),
         (SoundSet::EightBit, GuideClose) => run(new(0.4), Square, &[1046.5, 784.0, 659.3, 523.3], 0.045, 24.0, 0.13),
 
+        (SoundSet::EightBit, Notice) => run(new(0.7), Square, &[987.8, 1318.5], 0.08, 10.0, 0.13),
+
         (_, Focus) => new(0.05).note(Sine, 0.0, 1500.0, 90.0, 0.10),
         (_, Tab) => new(0.22).slide(Sine, 0.0, 380.0, 780.0, 0.22, 0.09, 16.0, 0.12).slide(Sine, 0.0, 1130.0, 1130.0, 1.0, 0.09, 18.0, 0.05),
         (_, Select) => new(0.18).note(Sine, 0.0, 784.0, 30.0, 0.16).note(Sine, 0.045, 1175.0, 26.0, 0.16),
         (_, Back) => new(0.18).note(Sine, 0.0, 740.0, 30.0, 0.16).note(Sine, 0.045, 494.0, 26.0, 0.16),
         (_, Start) => new(1.2).note(Sine, 0.0, 392.0, 4.0, 0.11).note(Sine, 0.09, 587.0, 4.0, 0.11).note(Sine, 0.18, 784.0, 3.5, 0.11),
         (_, GuideOpen) => new(0.3).slide(Sine, 0.0, 160.0, 430.0, 0.3, 0.12, 14.0, 0.09).note(Sine, 0.02, 523.0, 16.0, 0.12).note(Sine, 0.09, 784.0, 13.0, 0.12),
+        (_, Notice) => new(1.1).note(Sine, 0.0, 587.0, 12.0, 0.12).note(Sine, 0.10, 880.0, 6.0, 0.13).note(Sine, 0.20, 1175.0, 5.0, 0.12),
         (_, GuideClose) => new(0.3).slide(Sine, 0.0, 340.0, 150.0, 0.3, 0.08, 14.0, 0.09).note(Sine, 0.02, 784.0, 16.0, 0.12).note(Sine, 0.09, 523.0, 13.0, 0.12),
     }
 }
@@ -439,6 +464,7 @@ pub fn explain(dir: &Path) -> std::io::Result<()> {
         (Sound::Start, "the dashboard opening"),
         (Sound::GuideOpen, "the Guide opening"),
         (Sound::GuideClose, "the Guide closing"),
+        (Sound::Notice, "a notification"),
     ]
     .iter()
     .map(|(s, what)| format!("  {:12} {what}\r\n", s.file()))
@@ -495,13 +521,13 @@ mod tests {
     fn official_sounds_play_and_are_about_as_loud_as_the_rest() {
         for (set, start) in [(SoundSet::Android, false), (SoundSet::Ubuntu, true), (SoundSet::Kde, true)] {
             for s in Sound::ALL {
-                assert_eq!(bundled(set, s).is_some(), start || s != Sound::Start, "{set:?} {s:?}");
+                assert_eq!(bundled(set, s).is_some(), s != Sound::Notice && (start || s != Sound::Start), "{set:?} {s:?}");
             }
             let v = all(set, 1.0, Path::new("none"));
             let peak = |d: &StaticSoundData| d.frames.iter().fold(0.0f32, |p, f| p.max(f.left.abs()).max(f.right.abs()));
             for (s, d) in Sound::ALL.iter().zip(&v) {
                 assert!(peak(d) > 0.004 && peak(d) <= LOUDEST + 0.45, "{set:?} {s:?} {}", peak(d));
-                assert!(*s == Sound::Start || d.duration() < Duration::from_millis(1000), "{set:?} {s:?} takes {:?}", d.duration());
+                assert!(matches!(s, Sound::Start | Sound::Notice) || d.duration() < Duration::from_millis(1000), "{set:?} {s:?} takes {:?}", d.duration());
             }
             assert!(v.iter().any(|d| (peak(d) - LOUDEST).abs() < 0.001) || !start);
         }
@@ -520,7 +546,7 @@ mod tests {
         }
         assert!(is_there(SoundSet::Windows, &dir) && !is_there(SoundSet::SteamDeck, &dir));
         let v = all(SoundSet::Windows, 1.0, &dir);
-        assert_eq!((v.len(), v[1].duration()), (7, Duration::from_millis(100)));
+        assert_eq!((v.len(), v[1].duration()), (8, Duration::from_millis(100)));
         // The same with both channels alike is as long, not twice as long.
         let both: Vec<u8> = samples.chunks(2).flat_map(|c| [c, c].concat()).collect();
         assert_eq!(raw(&both).unwrap().frames.len(), 4800);

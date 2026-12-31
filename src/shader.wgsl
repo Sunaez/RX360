@@ -12,7 +12,18 @@ fn box_distance(p: vec2f, r: vec4f, radius: f32) -> f32 {
     let d = o.params.xy;
     var c = mix(o.c0, o.c1, dot(uv, d) / (d.x + d.y));
     var cover = 0.0;
-    if (o.params.w > 7.5) {
+    if (o.params.w > 8.5) {
+        // Eight arcs, counted clockwise from the top, with straight gaps between them.
+        let v = o.p - o.rect.xy - o.rect.zw * 0.5;
+        let far = length(v);
+        let eighth = 0.78539816;
+        let turn = fract(atan2(v.x, -v.y) / 6.2831853 + 1.0) * 8.0;
+        let part = floor(turn);
+        let side = far * sin((0.5 - abs(turn - part - 0.5)) * eighth);
+        let band = min(o.params.z - far, far - o.params.z + d.x);
+        c = select(o.c1, o.c0, d.y > 7.5 || abs(part - d.y) < 0.5);
+        cover = clamp(0.5 + band, 0.0, 1.0) * clamp(0.5 + side - d.x * 0.2, 0.0, 1.0);
+    } else if (o.params.w > 7.5) {
         // Shine: light on the upper half that ends in a gentle curve, a glow from below, and a bright rim.
         let inside = -box_distance(o.p, o.rect, o.params.z);
         let bow = 0.50 - 0.09 * (uv.x - 0.5) * (uv.x - 0.5) * 4.0;

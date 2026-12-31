@@ -7,6 +7,7 @@ use crate::{
     lang::tr,
     library::Game,
     looks::{self, Buttons, Corners, GuideColours, Names, Pattern, Selected},
+    notice::About,
     osk::Osk,
     pad::Battery,
     picker::{Kind as Art, LIST, Stage},
@@ -40,6 +41,8 @@ pub enum Kind {
     Pattern,
     /// Light on a glossy surface, with the thickness of its rim in `dir`.
     Gloss,
+    /// A ring in eight pieces. `dir` is how thick it is, and which piece has the first colour: 8 is all of them.
+    Arcs,
 }
 
 /// `path` is a file, `icon:name` or `logo:name` for a built-in one, or `side:size:text` for text turned to read downwards. The size is in design units.
@@ -1210,7 +1213,7 @@ fn stage(u: f64, a: f64, b: f64) -> f64 {
 }
 
 /// From 0 to 1, going a little past 1 on the way.
-fn settle(t: f64) -> f64 {
+pub(crate) fn settle(t: f64) -> f64 {
     let t = t.clamp(0.0, 1.0) - 1.0;
     1.0 + 2.4 * t.powi(3) + 1.4 * t.powi(2)
 }
@@ -1327,18 +1330,91 @@ fn guide(l: &mut Layer, s: &State, picture: Option<String>, now: f64) {
     }
 }
 
-fn toast(over: &mut Layer, s: &State, now: f64) {
-    let full = Group { x: 0.0, y: 0.0, s: 1.0, a: 1.0, clip: HUGE };
-    if let Some((msg, t)) = &s.toast {
-        let a = ((now - t) / FADE).min((t + TOAST - now) / FADE).clamp(0.0, 1.0);
-        let g = &Group { a, ..full };
-        // As wide as what it says.
-        let w = (msg.chars().map(wide).sum::<f64>() * 18.0 * over.style.larger + 60.0).clamp(420.0, 1000.0);
-        let x = 640.0 - w / 2.0;
-        over.shadow(g, [x, 592.0, w, 46.0], 16.0, 0.4);
-        over.round(g, [x, 590.0, w, 46.0], [0.10, 0.11, 0.11, 0.96], 23.0);
-        over.raw(g, msg, 18.0, 400, WHITE, x + 16.0, 601.0, Align::Centre, w - 32.0, 1);
+/// The part of the screen that a message can take up, with its shadow.
+pub const NOTICE_AREA: [f64; 4] = [60.0, 550.0, 1160.0, 124.0];
+/// The middle of it, from the top.
+const NOTICE_Y: f64 = 610.0;
+const NOTICE_H: f64 = 62.0;
+
+/// News alone, for its own small window over a game.
+pub fn build_notice(s: &State, now: f64) -> Layers {
+    let mut out = layers(s);
+    if s.shows_news() {
+        notice(&mut out[0], s, now);
     }
+    out
+}
+
+fn toast(over: &mut Layer, s: &State, now: f64) {
+    if !(s.apart && s.shows_news()) {
+        notice(over, s, now);
+    }
+}
+
+fn notice(l: &mut Layer, s: &State, now: f64) {
+    let Some(n) = &s.toast else { return };
+    let look = n.look(now);
+    if look.circle <= 0.0 {
+        return;
+    }
+    let larger = l.style.larger;
+    let two = !n.text.is_empty();
+    let (big, small) = (if two { 19.0 } else { 18.0 }, 17.0);
+    // Larger letters need more room, above all two lines of them.
+    let h = NOTICE_H * if two { 0.4 + 0.6 * larger } else { 1.0 };
+    let long = |t: &str, size: f64| t.chars().map(wide).sum::<f64>() * size * 1.04 * larger;
+    let full = |title: &str, text: &str| (h + 14.0 + long(title, big).max(long(text, small)) + 34.0).clamp(300.0, 1000.0);
+    let mut w = full(&n.title, &n.text);
+    if let Some((was, _)) = &n.was {
+        let before = full(was, "");
+        w = before + (w - before) * n.resized(now);
+    }
+    let wide_now = h + (w - h) * look.open;
+    let g = &Group { x: 0.0, y: 0.0, s: 1.0, a: look.circle.min(1.0), clip: HUGE }.zoomed(look.circle, 640.0, NOTICE_Y);
+    let (x, y) = (640.0 - wide_now / 2.0, NOTICE_Y - h / 2.0);
+    let pill = [x, y, wide_now, h];
+    l.shadow(g, [x, y + 3.0, wide_now, h], 14.0, 0.45);
+    if s.settings.high_contrast {
+        l.round(g, pill, [0.0, 0.0, 0.0, 1.0], h / 2.0);
+    } else {
+        l.push(g, pill, grey(0.30, 1.0), grey(0.13, 1.0), [0.0, 1.0], h / 2.0, Kind::Fill, None);
+    }
+    l.ring(g, pill, grey(0.92, 1.0), h / 2.0, 2.0);
+    let player = match n.about {
+        About::Answer => None,
+        About::Pad(n) => Some(n),
+        // Xenia signs in only one, as the first player.
+        About::Achievement => Some(1),
+    };
+    ring_of_light(l, g, (x + h / 2.0, NOTICE_Y), h / 2.0 - 5.0, player, n.icon());
+    if look.words > 0.0 {
+        // Words never reach past the end of what is there of it.
+        let g = &Group { a: g.a * look.words, ..g.within([x + h, y, (wide_now - h - 12.0).max(0.0), h]) };
+        let (left, room) = (640.0 - w / 2.0 + h + 14.0, w - h - 40.0);
+        if two {
+            let gap = 25.0 * larger;
+            l.raw(g, &n.title, big, 600, WHITE, left, NOTICE_Y - gap, Align::Left, room, 1);
+            l.raw(g, &n.text, small, 400, grey(0.90, 1.0), left, NOTICE_Y + 1.0, Align::Left, room, 1);
+        } else {
+            l.raw(g, &n.title, big, 400, WHITE, left, NOTICE_Y - big * 0.665 * larger, Align::Left, room, 1);
+        }
+    }
+}
+
+/// The arc of each player, counted clockwise from the top. The first four are in the quarter that they
+/// had on the console, and the next four are beside them.
+const ARC_OF: [u8; crate::notice::PLAYERS] = [7, 0, 4, 3, 6, 1, 5, 2];
+
+/// A ring of eight arcs around a small picture. The arc of the player is lit, or all of them if it is for everyone.
+fn ring_of_light(l: &mut Layer, g: &Group, (x, y): (f64, f64), r: f64, player: Option<u8>, icon: &str) {
+    const LIT: Rgba = [0.56, 0.90, 0.16, 1.0];
+    let arc = player.and_then(|n| ARC_OF.get(n.checked_sub(1)? as usize)).copied();
+    let ball = r * 0.66;
+    l.round(g, [x - r, y - r, 2.0 * r, 2.0 * r], grey(0.07, 1.0), r);
+    l.push(g, [x - r, y - r, 2.0 * r, 2.0 * r], LIT, grey(0.42, 1.0), [(r * 0.2 * g.s) as f32, arc.map_or(crate::notice::PLAYERS as f32, f32::from)], r, Kind::Arcs, None);
+    l.push(g, [x - ball, y - ball, 2.0 * ball, 2.0 * ball], grey(1.0, 1.0), grey(0.70, 1.0), [0.0, 1.0], ball, Kind::Fill, None);
+    let k = ball * 0.68;
+    l.tinted(g, [x - k, y - k, 2.0 * k, 2.0 * k], format!("icon:{icon}"), [0.20, 0.42, 0.06, 1.0]);
 }
 
 /// What is under a point given in design coordinates.

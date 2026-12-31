@@ -1,14 +1,14 @@
 //! Reads controllers on their own threads: Xbox 360 and compatible ones through XInput, others
 //! (PlayStation, Switch) through gilrs.
 use crate::{
-    pad::{Pad, Pads, Snap, bit},
+    pad::{Battery, Pad, Pads, Snap, bit},
     state::Action,
 };
-use gilrs::{Axis, Button, Gilrs};
+use gilrs::{Axis, Button, Gilrs, PowerInfo};
 use std::{
     collections::HashMap,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, AtomicU8, Ordering},
     },
     time::{Duration, Instant},
@@ -32,6 +32,33 @@ pub struct Shared {
     xinput: Arc<AtomicU8>,
     /// Turn off the controller that was used last.
     off: Arc<AtomicBool>,
+    found: Arc<Mutex<Found>>,
+}
+
+/// Which of the two threads knows of a controller.
+#[derive(Clone, Copy)]
+enum By {
+    #[cfg_attr(not(windows), allow(dead_code))]
+    XInput,
+    Others,
+}
+
+/// What each thread has found, once it has looked, and what was told of that.
+#[derive(Default)]
+struct Found {
+    by: [Option<Pads>; 2],
+    told: Option<Pads>,
+}
+
+impl Found {
+    /// All controllers together, if that is news. Nothing before both threads have looked: those that are
+    /// there from the start are to be known all at once.
+    fn put(&mut self, by: By, pads: Pads) -> Option<Pads> {
+        self.by[by as usize] = Some(pads);
+        let [Some(xinput), Some(others)] = self.by else { return None };
+        let all: Pads = std::array::from_fn(|i| xinput[i].or(others[i]));
+        (self.told.replace(all) != Some(all)).then_some(all)
+    }
 }
 
 impl Shared {
@@ -43,6 +70,13 @@ impl Shared {
         }
         there
     }
+
+    /// Returns false once the app has closed.
+    fn tell(&self, by: By, pads: Pads, send: &impl Fn(Event) -> bool) -> bool {
+        // Kept locked while sending, so that the newest is told last.
+        let mut found = self.found.lock().unwrap();
+        found.put(by, pads).is_none_or(|all| send(Event::Pads(all)))
+    }
 }
 
 /// `send` returns false once the app has closed.
@@ -52,6 +86,8 @@ pub fn start(shared: Shared, send: impl Fn(Event) -> bool + Clone + Send + 'stat
         let (shared, send) = (shared.clone(), send.clone());
         std::thread::spawn(move || xinput(shared, send));
     }
+    #[cfg(not(windows))]
+    shared.tell(By::XInput, Pads::default(), &send);
     std::thread::spawn(move || others(shared, send));
 }
 
@@ -96,16 +132,47 @@ fn free_number(taken: u8) -> u8 {
     (taken.trailing_ones() as u8 + 1).min(8)
 }
 
-/// Sleeps until a controller does something.
+/// In the steps that XInput has, too.
+fn battery(p: PowerInfo) -> Battery {
+    match p {
+        PowerInfo::Unknown => Battery::Unknown,
+        PowerInfo::Wired | PowerInfo::Charging(_) | PowerInfo::Charged => Battery::Wired,
+        PowerInfo::Discharging(n) => Battery::Level(match n {
+            0..=5 => 0,
+            6..=20 => 1,
+            21..=70 => 2,
+            _ => 3,
+        }),
+    }
+}
+
+/// How long it may take until all controllers are found that are there from the start.
+const SETTLING: f64 = 2.0;
+
+/// Sleeps until a controller does something, and looks now and then which ones there are.
 fn others(shared: Shared, send: impl Fn(Event) -> bool) {
     let mut gilrs = match Gilrs::new() {
         Ok(g) => g,
-        Err(e) => return crate::note!(Warn, "input", "controllers cannot be used"; error = e),
+        Err(e) => {
+            shared.tell(By::Others, Pads::default(), &send);
+            return crate::note!(Warn, "input", "controllers cannot be used"; error = e);
+        }
     };
     let t0 = Instant::now();
     let mut pads: HashMap<gilrs::GamepadId, (Pad, u8)> = HashMap::new();
+    // Their batteries by number, and when to look at them again.
+    let mut batteries = Pads::default();
+    let mut check = SETTLING;
     loop {
-        let wait = pads.values().any(|p| p.0.repeating()).then_some(Duration::from_millis(8));
+        let now = t0.elapsed().as_secs_f64();
+        let wait = if pads.values().any(|p| p.0.repeating()) {
+            Some(Duration::from_millis(8))
+        } else if now < SETTLING {
+            Some(Duration::from_secs_f64(SETTLING - now + 0.01))
+        } else {
+            // An Xbox controller may take the number of one of these without any of them being touched.
+            (!pads.is_empty()).then_some(Duration::from_secs(1))
+        };
         gilrs.next_event_blocking(wait);
         while gilrs.next_event().is_some() {}
         let live = shared.live.load(Ordering::Relaxed);
@@ -122,6 +189,17 @@ fn others(shared: Shared, send: impl Fn(Event) -> bool) {
             }
             pad.update(&snapshot(&p), t0.elapsed().as_secs_f64(), live, |a| open &= send(Event::Action(a, *number)));
         }
+        let now = t0.elapsed().as_secs_f64();
+        let there = |n: usize| pads.values().any(|p| p.1 as usize == n + 1);
+        let changed = (0..batteries.len()).any(|n| batteries[n].is_some() != there(n));
+        if now >= SETTLING && (changed || now >= check) {
+            check = now + 30.0;
+            batteries = Pads::default();
+            for (id, p) in &pads {
+                batteries[p.1 as usize - 1] = gilrs.connected_gamepad(*id).map(|g| battery(g.power_info()));
+            }
+            open &= shared.tell(By::Others, batteries, &send);
+        }
         if !open {
             return;
         }
@@ -130,13 +208,16 @@ fn others(shared: Shared, send: impl Fn(Event) -> bool) {
 
 #[cfg(windows)]
 fn xinput(shared: Shared, send: impl Fn(Event) -> bool) {
-    use crate::{pad::Battery, platform::XInput};
-    let Some(xi) = XInput::load() else { return crate::note!(Warn, "input", "XInput is not available") };
+    use crate::platform::XInput;
+    let Some(xi) = XInput::load() else {
+        shared.tell(By::XInput, Pads::default(), &send);
+        return crate::note!(Warn, "input", "XInput is not available");
+    };
     let t0 = Instant::now();
     let mut pads: [Pad; 4] = Default::default();
     let mut last: [Option<Snap>; 4] = [None; 4];
     let mut known: Option<Pads> = None;
-    let mut batteries: Pads = [None; 4];
+    let mut batteries = Pads::default();
     let (mut look, mut check, mut active) = (0.0, 0.0, 0.0);
     // The controller that did something last, and one that was told to turn off, with the time it has for that.
     let mut used = None;
@@ -197,7 +278,7 @@ fn xinput(shared: Shared, send: impl Fn(Event) -> bool) {
         }
         if known != Some(batteries) {
             known = Some(batteries);
-            open &= send(Event::Pads(batteries));
+            open &= shared.tell(By::XInput, batteries, &send);
         }
         if !open {
             return;
@@ -220,6 +301,17 @@ mod tests {
     #[test]
     fn controllers_are_numbered_around_those_of_windows() {
         assert_eq!([0, 0b1, 0b101, 0b1111, 0b1111_1111].map(free_number), [1, 2, 2, 5, 8]);
+    }
+
+    #[test]
+    fn controllers_of_both_kinds_are_told_of_together() {
+        let pads = |all: &[usize]| -> Pads { std::array::from_fn(|i| all.contains(&(i + 1)).then_some(Battery::Wired)) };
+        let mut f = Found::default();
+        assert_eq!(f.put(By::XInput, pads(&[1, 2, 3, 4])), None, "the others may be there as well");
+        assert_eq!(f.put(By::Others, pads(&[5, 8])), Some(pads(&[1, 2, 3, 4, 5, 8])));
+        assert_eq!(f.put(By::Others, pads(&[5, 8])), None);
+        assert_eq!(f.put(By::XInput, pads(&[1])), Some(pads(&[1, 5, 8])));
+        assert_eq!([0, 15, 50, 100].map(|n| battery(PowerInfo::Discharging(n))), [0, 1, 2, 3].map(Battery::Level));
     }
 
     #[test]

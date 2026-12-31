@@ -104,8 +104,8 @@ In a list, LB, RB and the right stick jump a few along, and LT and RT jump to th
 On the on-screen keyboard X deletes, Y is space, pressing the left stick is capitals, LT or RT is
 symbols, and Start is done. A real keyboard types into the same box.
 
-Up to four Xbox 360 or other XInput controllers work at once, plugged in at any time. PlayStation and
-Switch controllers are also read. The Guide shows the battery of a wireless Xbox controller.
+Up to eight controllers work at once, plugged in at any time: four Xbox 360 or other XInput controllers, as many as
+Windows allows, and PlayStation, Switch and other ones. The Guide shows the battery of a wireless Xbox controller.
 
 ## Games, apps and pins
 
@@ -244,6 +244,22 @@ Steam's key page, register one, copy it, then press X. The profile needs a Steam
 Profile. One key does for everyone on this PC, but Steam only shows it the friends of whoever registered it and of those
 whose friends list is public. The key is sent only to Steam, and kept [encrypted](#files).
 
+## Notifications
+
+When something happens, a small bubble opens at the bottom of the screen, plays a sound and closes again, like on the
+console:
+
+- a controller is connected, disconnected or low on battery. The ring around the picture has eight arcs, one for each
+  player, and the one of that controller is lit. Players 1 to 4 are in the quarters they had on the console.
+- you unlock an **achievement in an Xbox 360 game**, with its name and gamerscore. RX360 looks for new ones every five
+  seconds while you play. Xenia's own message is turned off meanwhile, so that you do not get two. Steam shows those of
+  its games itself.
+
+They wait for each other, so none is missed. Over a game they are in a small window that takes neither the focus nor
+clicks. Nothing can be shown over a game in exclusive fullscreen; borderless works, and so does Xenia. With the Guide
+open they are shown there. **Settings > Display > Notifications** turns them off, and Xenia then does as its own settings
+say.
+
 ## Achievements
 
 Open the Guide, go to Profile and choose Achievements. All your installed Steam games are there, and the Xbox 360 games you
@@ -343,7 +359,7 @@ store and kept in `%APPDATA%\RX360\art`. No account or key is needed.
 | Personalise | theme, background, pattern, colours, tile style, corners, gaps, what is selected, names, colours of the Guide |
 | Profile | gamer picture, name, Steam account, Steam friends, switching profile |
 | Sounds | style, volume, on or off, your own sounds |
-| Display | full screen, which screen, clock, date, button names, first tab, frame rate |
+| Display | full screen, which screen, clock, date, button names, first tab, notifications, frame rate |
 | Accessibility | language, text size, high contrast, animations |
 | Games & Apps | artwork, SteamGridDB key, adding games and apps, hidden ones, history, looking again |
 | Xbox 360 | folders with games, Xenia and its version, your profile in games, optimised settings, quality |
@@ -471,6 +487,7 @@ Merging one of them releases a new version like any other change.
 | `saver.rs`, `keys.rs` | saving on a thread of its own; the encrypted keys |
 | `media.rs` | what is playing, and the volume |
 | `pad.rs`, `input.rs` | what controller buttons mean; reading controllers |
+| `notice.rs` | messages and notifications, one after the other |
 | `osk.rs`, `picker.rs` | the on-screen keyboard; choosing artwork from SteamGridDB |
 | `pace.rs`, `times.rs` | frame timing; how long starting takes |
 | `log.rs`, `report.rs` | what happened, one line at a time; one file with what helps to find a mistake |

@@ -2,7 +2,7 @@
 //! playing. How it went comes back to the dashboard as an `Event`.
 use super::{
     config::{self, Known, Value},
-    library, names,
+    gpd, library, names,
     pages::{Pages, Read},
     profile::{self, Found, Xuid},
     title::Entry,
@@ -57,6 +57,8 @@ pub struct Start {
     pub target: String,
     pub file: PathBuf,
     pub id: Id,
+    /// RX360 tells of achievements, so Xenia does not have to.
+    pub notices: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -115,6 +117,8 @@ pub enum Event {
     Renamed { xuid: String, renamed: Result<String, String> },
     /// The game could not even be started.
     NotStarted { target: String, why: String },
+    /// These were unlocked just now, each with what it is worth, and so many of all are.
+    Unlocked { game: u32, new: Vec<(String, Option<u32>)>, progress: (u32, u32) },
     Ended { target: String, code: Option<i32>, seconds: u64 },
 }
 
@@ -150,7 +154,7 @@ pub fn run(sites: &Sites, dir: &Path, kept: &Kept, ask: Ask, send: impl Fn(Event
         Ask::Stop(_) => {}
         Ask::Start(s) => {
             let target = s.target.clone();
-            send(play(dir, kept, *s).unwrap_or_else(|why| {
+            send(play(dir, kept, *s, &send).unwrap_or_else(|why| {
                 note!(Error, "xbox.play", "the game was not started"; game = target, why = why);
                 Event::NotStarted { target, why }
             }));
@@ -234,6 +238,9 @@ fn arguments(dir: &Path, kept: &Kept, x: &Here, known: &Known, s: &Start, id: Xu
     // That button belongs to the Guide of RX360, which works over games as well.
     plan.need(known, "guide_button", Value::Bool(false));
     plan.need(known, "logged_profile_slot_0_xuid", Value::Text(id.to_string()));
+    if s.notices {
+        plan.need(known, "show_achievement_notification", Value::Bool(false));
+    }
     for (key, value, from, why) in &plan.skipped {
         note!(Info, "xbox.play", "left out a setting"; game = s.target, setting = key, value = value, from = from, why = why);
     }
@@ -246,11 +253,21 @@ fn arguments(dir: &Path, kept: &Kept, x: &Here, known: &Known, s: &Start, id: Xu
     args
 }
 
-/// Wait until the game is over, or until the user has had enough of it.
-fn wait(child: &mut Child, target: &str) -> std::io::Result<ExitStatus> {
+/// How often to look for new achievements while a game is played.
+const LOOK: Duration = Duration::from_secs(5);
+
+/// Wait until the game is over, or until the user has had enough of it. `look` is called now and then,
+/// and once more at the end.
+fn wait(child: &mut Child, target: &str, mut look: impl FnMut()) -> std::io::Result<ExitStatus> {
+    let mut last = Instant::now();
     loop {
         if let Some(s) = child.try_wait()? {
+            look();
             return Ok(s);
+        }
+        if last.elapsed() >= LOOK {
+            last = Instant::now();
+            look();
         }
         if stopped(target) {
             child.kill()?;
@@ -260,7 +277,7 @@ fn wait(child: &mut Child, target: &str) -> std::io::Result<ExitStatus> {
 }
 
 /// Play a game, and wait until it is over.
-fn play(dir: &Path, kept: &Kept, s: Start) -> Result<Event, String> {
+fn play(dir: &Path, kept: &Kept, s: Start, send: &impl Fn(Event) -> bool) -> Result<Event, String> {
     let x = place(dir, kept)?;
     if !s.file.exists() {
         return Err(crate::lang::tr("The file of the game is not there any more.").into_owned());
@@ -283,10 +300,19 @@ fn play(dir: &Path, kept: &Kept, s: Start) -> Result<Event, String> {
         return Ok(Event::Ended { target: s.target, code: None, seconds: 0 });
     }
     note!(Info, "xbox.play", "starting Xenia"; game = s.target, program = x.exe.display(), arguments = config::line(&args));
+    let mut watch = library::id_of(&s.target).map(|game| (game, gpd::Watch::new(&profile::package(&x.content, id), game)));
+    let look = || {
+        if let Some((game, w)) = &mut watch
+            && let Some((new, progress)) = w.look()
+        {
+            note!(Info, "xbox.achievements", "unlocked"; game = s.target, new = new.len(), unlocked = progress.0, all = progress.1);
+            send(Event::Unlocked { game: *game, new: new.into_iter().map(|a| (a.name, a.score)).collect(), progress });
+        }
+    };
     let since = Instant::now();
     let mut child = crate::platform::run(&x.exe, &args).map_err(|e| e.to_string())?;
     let pid = child.id();
-    let code = wait(&mut child, &s.target).map_err(|e| e.to_string())?.code();
+    let code = wait(&mut child, &s.target, look).map_err(|e| e.to_string())?.code();
     let seconds = since.elapsed().as_secs();
     let errors = errors_in(&log);
     let odd = code != Some(0) || seconds < 20;
@@ -431,7 +457,7 @@ mod tests {
     fn game(d: &Path) -> Start {
         let file = d.join("Some Game.iso");
         fs::write(&file, title::tests::iso(0, "default.xex", &title::tests::xex(0x4D53_07E6, 1, 1))).unwrap();
-        Start { title: "Some Game 3".into(), target: "xenia:4D5307E6".into(), file, id: Id { xuid: "E0300000ABCDEF01".into(), ..me() } }
+        Start { title: "Some Game 3".into(), target: "xenia:4D5307E6".into(), file, id: Id { xuid: "E0300000ABCDEF01".into(), ..me() }, notices: true }
     }
 
     #[cfg(unix)]
@@ -452,7 +478,7 @@ mod tests {
         let args = fs::read_to_string(d.join("own/said.txt")).unwrap();
         let args: Vec<&str> = args.lines().collect();
         let log = format!("--log_file={}", log_file(&d).display());
-        for want in ["--protect_zero=false", "--occlusion_query=fast", "--fullscreen=true", "--guide_button=false", "--logged_profile_slot_0_xuid=E0300000ABCDEF01", &log] {
+        for want in ["--protect_zero=false", "--occlusion_query=fast", "--fullscreen=true", "--guide_button=false", "--show_achievement_notification=false", "--logged_profile_slot_0_xuid=E0300000ABCDEF01", &log] {
             assert!(args.contains(&want), "{want}: {args:#?}");
         }
         assert_eq!(args.last().copied(), s.file.to_str());
@@ -473,6 +499,24 @@ mod tests {
         let args = fs::read_to_string(d.join("xenia/builds/abc/said.txt")).unwrap();
         assert!(args.contains(&format!("--storage_root={}\n", d.join("xenia/data").display())) && !args.contains("protect_zero"));
         assert!(profile::exists(&d.join("xenia/data/content"), Xuid::parse("E0300000ABCDEF01").unwrap()), "the same profile as in the other one");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn what_is_unlocked_in_a_game_is_told() {
+        use crate::xbox::gpd::tests::{gpd, one};
+        let d = dir("work-unlocked");
+        let kept = pretend(&d, r#"cd "$(dirname "$0")"; cp after.gpd "$(cat where.txt)" 2> /dev/null"#);
+        let s = game(&d);
+        // The first time makes the profile, in which the game then has something unlocked already.
+        ask(&nowhere(), &d, &kept, Ask::Start(Box::new(s.clone())));
+        let folder = profile::package(&place(&d, &kept).unwrap().content, Xuid::parse(&s.id.xuid).unwrap());
+        let file = |second: u32| gpd(&[one(1, 1, 5, 0x2_000B, None, ["Landfall", "", ""]), one(2, 2, 20, second, None, ["Marathon", "", ""])]);
+        fs::write(folder.join("4D5307E6.gpd"), file(0xB)).unwrap();
+        fs::write(d.join("own/after.gpd"), file(0x2_000B)).unwrap();
+        fs::write(d.join("own/where.txt"), folder.join("4D5307E6.gpd").to_str().unwrap()).unwrap();
+        let got = ask(&nowhere(), &d, &kept, Ask::Start(Box::new(s)));
+        assert!(matches!(&got[..2], [Event::Unlocked { game: 0x4D53_07E6, new, progress: (2, 2) }, Event::Ended { .. }] if new[..] == [("Marathon".into(), Some(20))]), "{got:?}");
     }
 
     #[cfg(unix)]

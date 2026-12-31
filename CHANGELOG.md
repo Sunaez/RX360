@@ -3,6 +3,16 @@
 What is under a version here is what its release says on GitHub. A version without a section here lists its commits
 there instead.
 
+## 0.8.8
+
+- **Notifications like on the console.** A bubble with a ring of light opens at the bottom, also over games, with a sound
+  of its own in every sound style. The ring has eight arcs, for up to eight players. Settings > Display > Notifications
+  turns them off.
+- **Achievements in Xbox 360 games are announced** while you play, a few seconds after you unlock them. Xenia's own
+  message is turned off for that.
+- Up to eight controllers are told of when they are connected, disconnected or low on battery. Before it was only the
+  first four, and only Xbox controllers.
+
 ## 0.8.7
 
 - **Games from Epic Games, GOG and the EA app** are in My Games by themselves, with covers and genres where Steam's store

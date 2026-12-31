@@ -391,6 +391,9 @@ struct Looked {
     size: u64,
     time: u64,
     known: Known,
+    /// How many were looked for. A newer RX360 may know more of them.
+    #[serde(default)]
+    of: usize,
 }
 
 /// The settings that the Xenia at `exe` has. Reading it takes a moment, so that is done once.
@@ -399,12 +402,12 @@ pub fn known(cache: &Path, exe: &Path) -> Result<Known, String> {
     let m = fs::metadata(exe).map_err(|e| e.to_string())?;
     let time = m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
     let old: Option<Looked> = fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok());
-    if let Some(o) = old.filter(|o| o.path == exe && (o.size, o.time) == (m.len(), time) && o.known.len() > 0) {
+    if let Some(o) = old.filter(|o| o.path == exe && (o.size, o.time, o.of) == (m.len(), time, super::config::COUNT) && o.known.len() > 0) {
         return Ok(o.known);
     }
     let known = Known::of(&fs::read(exe).map_err(|e| e.to_string())?);
     note!(Info, "xenia.settings", "looked at which settings this Xenia has"; program = exe.display(), bytes = m.len(), settings = known.len());
-    let looked = Looked { path: exe.into(), size: m.len(), time, known };
+    let looked = Looked { path: exe.into(), size: m.len(), time, known, of: super::config::COUNT };
     let _ = fs::create_dir_all(cache);
     if let Err(e) = crate::library::save(&file, &looked) {
         note!(Warn, "xenia.settings", "that could not be kept"; error = e);
@@ -473,7 +476,9 @@ pub(crate) mod tests {
         assert!(!kept.wants(&r));
         let here = find(&d, &kept).unwrap();
         assert_eq!((here.storage.clone(), here.content.clone(), here.ours), (d.join("xenia/data"), d.join("xenia/data/content"), true));
-        assert_eq!(known(&cache(&d), &here.exe).unwrap(), Known::built_in());
+        // This sample is from before Xenia could be told about achievements.
+        let k = known(&cache(&d), &here.exe).unwrap();
+        assert!(k.len() == super::super::config::COUNT - 1 && !k.has("show_achievement_notification"), "{k:?}");
         assert!(is_xenia(&here.exe) && here.exe.with_file_name("LICENSE").is_file());
         assert!(said().iter().any(|l| l.contains(r#""downloaded Xenia" version=9f27f98"#) && l.contains("compared=true")));
     }

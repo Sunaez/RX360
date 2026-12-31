@@ -20,6 +20,7 @@ mod log;
 mod lists;
 mod looks;
 mod media;
+mod notice;
 mod osk;
 mod pace;
 mod pack;
@@ -232,12 +233,33 @@ struct Gfx {
     main: View,
     /// The Guide's own window. It exists only while the Guide is open over a game.
     overlay: Option<View>,
+    /// The window for news over a game. It exists only while there is some.
+    notice: Option<View>,
     renderer: Renderer,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Pane {
+    Main,
+    Guide,
+    Notice,
+}
+
 impl Gfx {
+    /// Which of the windows this is. One that has closed may still be spoken of for a moment.
+    fn pane(&self, id: WindowId) -> Option<Pane> {
+        let is = |v: &View| v.window.id() == id;
+        if is(&self.main) {
+            Some(Pane::Main)
+        } else if self.overlay.as_ref().is_some_and(is) {
+            Some(Pane::Guide)
+        } else {
+            self.notice.as_ref().is_some_and(is).then_some(Pane::Notice)
+        }
+    }
+
     fn view(&mut self, id: WindowId) -> Option<&mut View> {
-        std::iter::once(&mut self.main).chain(&mut self.overlay).find(|v| v.window.id() == id)
+        std::iter::once(&mut self.main).chain(&mut self.overlay).chain(&mut self.notice).find(|v| v.window.id() == id)
     }
 }
 
@@ -691,6 +713,8 @@ impl App {
         // While the Guide covers a game, the launcher behind it can wait, but not once it is about to be seen.
         if let Some(o) = &g.overlay {
             o.window.request_redraw();
+        } else if let Some(n) = &g.notice {
+            return n.window.request_redraw();
         }
         if !self.hidden && (g.overlay.is_none() || self.state.uncovers_dashboard()) {
             g.main.window.request_redraw();
@@ -1224,17 +1248,7 @@ impl App {
     /// A borderless, see-through window above everything on the game's screen.
     fn open_overlay(&mut self, el: &ActiveEventLoop) -> Result<(), String> {
         let Some(g) = &mut self.gfx else { return Ok(()) };
-        let screen = self
-            .front
-            .and_then(|f| {
-                el.available_monitors().find(|m| {
-                    let (p, s) = (m.position(), m.size());
-                    (p.x..p.x + s.width as i32).contains(&f.centre.0) && (p.y..p.y + s.height as i32).contains(&f.centre.1)
-                })
-            })
-            .or_else(|| g.main.window.current_monitor())
-            .or_else(|| el.available_monitors().next())
-            .ok_or("no screen found")?;
+        let screen = screen_of(self.front, el, &g.main.window)?;
         let attrs = Window::default_attributes()
             .with_title("RX360 Guide")
             .with_visible(false)
@@ -1261,6 +1275,66 @@ impl App {
         window.set_visible(true);
         platform::take_front(&window);
         self.restart_guide();
+        Ok(())
+    }
+
+    /// Whether news needs a window of its own: a game is in front of the dashboard, and not the Guide.
+    fn wants_notice(&self) -> bool {
+        !self.main_focus && !self.booting && self.state.shows_news() && self.state.playing_game() && self.gfx.as_ref().is_some_and(|g| g.overlay.is_none())
+    }
+
+    /// Open or close that window, and go on to the next message, also while nothing else is being drawn.
+    fn look_after_notices(&mut self, el: &ActiveEventLoop) {
+        let now = self.now();
+        let guide = self.gfx.as_ref().is_some_and(|g| g.overlay.is_some());
+        self.state.set_noticed(guide || !self.hidden || self.state.playing_game());
+        if self.state.has_news() && self.state.notices_tick(now) {
+            self.after(el);
+        }
+        let (wanted, there) = (self.wants_notice(), self.gfx.as_ref().is_some_and(|g| g.notice.is_some()));
+        if wanted && !there {
+            if let Err(e) = self.open_notice(el) {
+                note!(Warn, "notice", "there is no window for it over the game"; error = e);
+                self.state.set_noticed(false);
+            }
+        } else if there && !wanted {
+            self.state.apart = false;
+            if let Some(g) = &mut self.gfx {
+                g.notice = None;
+            }
+            // The dashboard or the Guide may have to show the rest of it.
+            self.redraw();
+        }
+    }
+
+    /// A small, see-through window at the bottom of the game's screen. The game keeps the focus, and all
+    /// clicks and buttons.
+    fn open_notice(&mut self, el: &ActiveEventLoop) -> Result<(), String> {
+        let Some(g) = &mut self.gfx else { return Ok(()) };
+        let screen = screen_of(platform::front(), el, &g.main.window)?;
+        let (at, size) = (screen.position(), screen.size());
+        let [x, y, w, h] = Fit::new(size.width, size.height).place(scene::NOTICE_AREA);
+        let window = Arc::new(el.create_window(notice_window(PhysicalPosition::new(at.x + x, at.y + y), PhysicalSize::new(w.max(1) as u32, h.max(1) as u32))).map_err(|e| e.to_string())?);
+        let surface = g.gpu.instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
+        let view = View::new(&g.gpu, window.clone(), surface, true)?;
+        if view.config.format != g.main.config.format {
+            return Err("the two windows need different colour formats".into());
+        }
+        // Better none than a black box over the game.
+        if cfg!(windows) && view.config.alpha_mode != wgpu::CompositeAlphaMode::PreMultiplied {
+            return Err("the window cannot be see-through".into());
+        }
+        g.notice = Some(view);
+        self.state.apart = true;
+        let _ = window.set_cursor_hittest(false);
+        platform::let_through(&window);
+        self.state.restart_notice(self.now());
+        self.paint(window.id());
+        window.set_visible(true);
+        // Showing it has set its styles again.
+        platform::let_through(&window);
+        self.state.restart_notice(self.now());
+        window.request_redraw();
         Ok(())
     }
 
@@ -1376,10 +1450,10 @@ impl App {
         use wgpu::CurrentSurfaceTexture as T;
         let hidden = self.hidden;
         let Some(g) = &mut self.gfx else { return };
-        let overlay = g.main.window.id() != id;
-        // The Guide's window may have closed since this redraw was asked for.
-        let Some(v) = std::iter::once(&mut g.main).chain(&mut g.overlay).find(|v| v.window.id() == id) else { return };
-        if (hidden && !overlay) || v.config.width == 0 || v.config.height == 0 {
+        // The window may have closed since this redraw was asked for.
+        let Some(pane) = g.pane(id) else { return };
+        let Some(v) = std::iter::once(&mut g.main).chain(&mut g.overlay).chain(&mut g.notice).find(|v| v.window.id() == id) else { return };
+        if (hidden && pane == Pane::Main) || v.config.width == 0 || v.config.height == 0 {
             return;
         }
         let frame = match v.surface.get_current_texture() {
@@ -1411,12 +1485,14 @@ impl App {
                 self.state.meter = Some(format!("{fps:.0} fps on a {:.0} Hz screen, longest gap {worst:.1} ms, {}", self.hz, g.gpu.name));
             }
         }
-        let (layers, clear) = if overlay {
-            (scene::build_overlay(&self.state, &|id| self.pictures.get(id).cloned(), now), wgpu::Color::TRANSPARENT)
-        } else {
-            (scene::build(&self.state, &|id| self.pictures.get(id).cloned(), now), wgpu::Color::BLACK)
+        let pics = |id: &str| self.pictures.get(id).cloned();
+        let (w, h) = (v.config.width, v.config.height);
+        let (layers, fit, clear) = match pane {
+            Pane::Main => (scene::build(&self.state, &pics, now), Fit::new(w, h), wgpu::Color::BLACK),
+            Pane::Guide => (scene::build_overlay(&self.state, &pics, now), Fit::new(w, h), wgpu::Color::TRANSPARENT),
+            Pane::Notice => (scene::build_notice(&self.state, now), Fit::part(scene::NOTICE_AREA, w), wgpu::Color::TRANSPARENT),
         };
-        g.renderer.draw(&layers, v.config.width, v.config.height, &frame.texture.create_view(&Default::default()), clear);
+        g.renderer.draw_part(&layers, fit, w, h, &frame.texture.create_view(&Default::default()), clear);
         v.window.pre_present_notify();
         g.renderer.queue.present(frame);
         if more {
@@ -1514,7 +1590,7 @@ impl App {
         if !self.state.away {
             platform::take_front(&main.window);
         }
-        Ok(Gfx { gpu, main, overlay: None, renderer })
+        Ok(Gfx { gpu, main, overlay: None, notice: None, renderer })
     }
 }
 
@@ -1569,7 +1645,7 @@ impl ApplicationHandler<Msg> for App {
             Msg::Pad(input::Event::Pads(p)) => {
                 let now = self.now();
                 self.state.set_pads(p, now);
-                self.redraw();
+                self.after(el);
             }
             Msg::Pad(input::Event::Off(off)) => {
                 let now = self.now();
@@ -1733,10 +1809,23 @@ impl ApplicationHandler<Msg> for App {
     fn window_event(&mut self, el: &ActiveEventLoop, id: WindowId, ev: WindowEvent) {
         // Events also arrive from windows that are already gone.
         let Some(g) = self.gfx.as_mut() else { return };
-        let overlay = g.main.window.id() != id;
-        if g.view(id).is_none() {
+        let Some(pane) = g.pane(id) else { return };
+        if pane == Pane::Notice {
+            // It can only be looked at.
+            match ev {
+                WindowEvent::RedrawRequested => self.draw(id, el),
+                WindowEvent::Resized(s) if s.width > 0 && s.height > 0 => {
+                    let device = g.gpu.device.clone();
+                    if let Some(v) = g.view(id) {
+                        v.resize(&device, s.width, s.height);
+                        v.window.request_redraw();
+                    }
+                }
+                _ => {}
+            }
             return;
         }
+        let overlay = pane == Pane::Guide;
         match ev {
             WindowEvent::CloseRequested if overlay => self.act(Action::Back, el),
             // Settings > Exit still turns it off.
@@ -1850,9 +1939,11 @@ impl ApplicationHandler<Msg> for App {
     }
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        self.look_after_notices(el);
         let now = self.now();
         let overlay = self.gfx.as_ref().is_some_and(|g| g.overlay.is_some());
-        let seen = overlay || !self.hidden;
+        let notice = self.gfx.as_ref().is_some_and(|g| g.notice.is_some());
+        let seen = overlay || notice || !self.hidden;
         if self.booting {
             // The desktop appears a moment after signing in, on top of everything.
             if now > BOOT {
@@ -1886,6 +1977,10 @@ impl ApplicationHandler<Msg> for App {
                 f64::MAX
             }
         };
+        // News waits its turn even while nothing can be drawn.
+        if !seen && self.state.has_news() {
+            next = now + 0.25;
+        }
         if self.warm && self.state.wake(now) != Wake::Now && !self.hidden {
             self.prepare();
         }
@@ -1910,6 +2005,41 @@ impl ApplicationHandler<Msg> for App {
         }
         self.saver.finish();
     }
+}
+
+/// A window that is only there to be seen. `platform::let_through` does the rest.
+fn notice_window(at: PhysicalPosition<i32>, size: PhysicalSize<u32>) -> winit::window::WindowAttributes {
+    let attrs = Window::default_attributes()
+        .with_title("RX360 notification")
+        .with_visible(false)
+        .with_active(false)
+        .with_transparent(true)
+        .with_decorations(false)
+        .with_resizable(false)
+        .with_window_level(WindowLevel::AlwaysOnTop)
+        .with_inner_size(size)
+        .with_position(at);
+    #[cfg(windows)]
+    let attrs = {
+        use winit::platform::windows::WindowAttributesExtWindows;
+        // Without a picture of its own that Windows keeps, there is nothing behind what is drawn.
+        attrs.with_skip_taskbar(true).with_drag_and_drop(false).with_no_redirection_bitmap(true)
+    };
+    // Elsewhere it would be given the focus as soon as it is there.
+    #[cfg(target_os = "linux")]
+    let attrs = winit::platform::x11::WindowAttributesExtX11::with_override_redirect(attrs, true);
+    attrs
+}
+
+/// The screen that a window is on, or else the one of the dashboard.
+fn screen_of(front: Option<platform::Front>, el: &ActiveEventLoop, main: &Window) -> Result<MonitorHandle, String> {
+    let on = |f: platform::Front| {
+        el.available_monitors().find(|m| {
+            let (p, s) = (m.position(), m.size());
+            (p.x..p.x + s.width as i32).contains(&f.centre.0) && (p.y..p.y + s.height as i32).contains(&f.centre.1)
+        })
+    };
+    front.and_then(on).or_else(|| main.current_monitor()).or_else(|| el.available_monitors().next()).ok_or("no screen found".into())
 }
 
 /// The folder the sounds of a set are in.

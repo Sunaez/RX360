@@ -15,6 +15,9 @@ there instead.
   Before, there was no first player then.
 - Up to eight controllers are told of when they are connected, disconnected or low on battery. Before it was only the
   first four, and only Xbox controllers.
+- Seven rows fill the Guide exactly, without half an empty one below them, and the buttons under the power menu and other
+  questions are part of their window.
+- A long message at the bottom gets a second line and stays longer. Before, its end was cut off.
 
 ## 0.8.7
 

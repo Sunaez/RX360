@@ -13,7 +13,7 @@ use crate::{
 pub const PLAYERS: usize = 8;
 
 /// How long news takes to open, stays, and takes to close.
-const NEWS: [f64; 3] = [0.75, 4.5, 0.67];
+const NEWS: [f64; 3] = [1.0, 4.5, 0.67];
 /// The same for an answer, which nobody should have to wait for.
 const ANSWER: [f64; 3] = [0.40, 2.40, 0.32];
 /// News stays at least this long when an answer is waiting.
@@ -50,11 +50,15 @@ pub struct Look {
     /// How far it has widened.
     pub open: f64,
     pub words: f64,
+    /// The ring of light: 0 before it goes on, and more than 1 while it flashes.
+    pub light: f64,
 }
 
 impl Notice {
     fn new(about: About, title: String, text: String) -> Self {
-        let hold = if about == About::Answer { ANSWER[1] } else { NEWS[1] };
+        // A long answer takes longer to read.
+        let more = (title.chars().count() as f64 - 40.0).clamp(0.0, 60.0) * 0.04;
+        let hold = if about == About::Answer { ANSWER[1] + more } else { NEWS[1] };
         Self { about, title, text, at: 0.0, hold, was: None }
     }
 
@@ -69,14 +73,6 @@ impl Notice {
 
     pub fn is_news(&self) -> bool {
         self.about != About::Answer
-    }
-
-    pub fn icon(&self) -> &'static str {
-        match self.about {
-            About::Answer => "info",
-            About::Pad(_) => "pad",
-            About::Achievement(_) => "trophy",
-        }
     }
 
     /// Opening and closing go at the pace of everything else. Reading does not.
@@ -94,11 +90,13 @@ impl Notice {
         let t = now - self.at;
         if t < open {
             let part = |a: f64, b: f64| ((t / open - a) / (b - a)).clamp(0.0, 1.0);
-            return Look { circle: settle(part(0.0, 0.35)), open: settle(part(0.25, 1.0)), words: part(0.6, 0.9) };
+            // First only the circle, then its light goes on, and then it makes room for the words.
+            let light = if part(0.18, 0.32) < 1.0 { 1.8 * part(0.18, 0.32) } else { 1.8 - 0.8 * Ease::CubicOut.at(part(0.32, 0.85)) };
+            return Look { circle: settle(part(0.0, 0.26)), open: settle(part(0.38, 1.0)), words: part(0.68, 0.92), light };
         }
         let u = if t < open + hold { 0.0 } else if close > 0.0 { ((t - open - hold) / close).min(1.0) } else { 1.0 };
         let part = |a: f64, b: f64| 1.0 - ((u - a) / (b - a)).clamp(0.0, 1.0);
-        Look { circle: 1.0 - (1.0 - part(0.7, 1.0)).powi(2), open: part(0.1, 0.75).powi(2) * (3.0 - 2.0 * part(0.1, 0.75)), words: part(0.0, 0.3) }
+        Look { circle: 1.0 - (1.0 - part(0.7, 1.0)).powi(2), open: part(0.1, 0.75).powi(2) * (3.0 - 2.0 * part(0.1, 0.75)), words: part(0.0, 0.3), light: 1.0 }
     }
 
     /// How far it is from the size it had for the words before to that for these.
@@ -218,14 +216,15 @@ mod tests {
     fn it_opens_from_a_circle_and_closes_into_one() {
         let n = Notice { at: 10.0, ..Notice::achievement(Some(1), "Landfall", Some(20)) };
         assert_eq!((&*n.title, &*n.text), ("Achievement unlocked", "20G - Landfall"));
-        assert_eq!(n.look(10.0), Look { circle: 0.0, open: 0.0, words: 0.0 });
-        let full = Look { circle: 1.0, open: 1.0, words: 1.0 };
-        assert_eq!((n.look(10.76), n.look(15.2)), (full, full));
+        assert_eq!(n.look(10.0), Look { circle: 0.0, open: 0.0, words: 0.0, light: 0.0 });
+        let full = Look { circle: 1.0, open: 1.0, words: 1.0, light: 1.0 };
+        assert_eq!((n.look(11.01), n.look(15.2)), (full, full));
         let gone = n.look(n.ends());
         assert!(gone.circle.abs() < 1e-9 && gone.open.abs() < 1e-9 && gone.words.abs() < 1e-9, "{gone:?}");
         let all: Vec<Look> = (0..=600).map(|i| n.look(10.0 + i as f64 / 100.0)).collect();
         assert!(all.iter().any(|l| l.open > 1.02), "a little too wide at first");
         assert!(all.iter().all(|l| l.open < 1.1 && l.circle < 1.1 && l.open > -1e-9), "but not by much");
+        assert!(all.iter().any(|l| l.light > 1.5) && all.iter().all(|l| l.open == 0.0 || l.light >= 1.0), "the light goes on before it opens");
         assert!(all.iter().all(|l| l.words == 0.0 || l.open > 0.5), "no words without room for them");
     }
 
@@ -242,7 +241,7 @@ mod tests {
     #[test]
     fn it_only_draws_while_something_moves() {
         let n = Notice { at: 10.0, ..Notice::pad(1, "x".into()) };
-        assert_eq!((n.wake(10.5), n.wake(11.0), n.wake(15.3)), (Wake::Now, Wake::At(15.25), Wake::Now));
+        assert_eq!((n.wake(10.9), n.wake(11.1), n.wake(15.6)), (Wake::Now, Wake::At(15.5), Wake::Now));
     }
 
     #[test]
@@ -261,10 +260,10 @@ mod tests {
         s.announce(Notice::achievement(Some(1), "Two", Some(10)), 1.1);
         assert_eq!((s.toast.as_ref().unwrap().text.clone().as_str(), chimes(&mut s)), ("5G - One", 1));
         assert!(!s.notices_tick(6.0));
-        assert!(s.notices_tick(7.0));
+        assert!(s.notices_tick(7.2));
         assert_eq!((s.toast.as_ref().unwrap().text.clone().as_str(), chimes(&mut s)), ("10G - Two", 1));
-        s.notices_tick(13.0);
-        assert!(s.toast.is_none() && !s.has_news() && s.notice_wake(13.0) == Wake::Never);
+        s.notices_tick(13.4);
+        assert!(s.toast.is_none() && !s.has_news() && s.notice_wake(13.4) == Wake::Never);
     }
 
     #[test]
@@ -275,7 +274,7 @@ mod tests {
         assert_eq!((title(&s), s.toast.as_ref().unwrap().at), ("two", 1.0), "it goes on opening");
         s.say("three", 2.0);
         let t = s.toast.as_ref().unwrap();
-        assert_eq!((t.look(2.0), t.was.as_ref().unwrap().0.as_str()), (Look { circle: 1.0, open: 1.0, words: 1.0 }, "two"), "it stays open");
+        assert_eq!((t.look(2.0), t.was.as_ref().unwrap().0.as_str()), (Look { circle: 1.0, open: 1.0, words: 1.0, light: 1.0 }, "two"), "it stays open");
         assert!(t.resized(2.0) < 0.01 && t.resized(2.2) == 1.0);
         assert_eq!(chimes(&mut s), 0);
         s.announce(Notice::pad(2, "pad".into()), 2.1);
@@ -285,7 +284,7 @@ mod tests {
         s.say("four", 5.1);
         s.say("five", 5.2);
         assert_eq!(title(&s), "pad");
-        s.notices_tick(8.0);
+        s.notices_tick(8.2);
         assert_eq!(title(&s), "five", "sooner than the news would have ended, and only the last one");
         s.say("six", 50.0);
         assert_eq!((title(&s), s.toast.as_ref().unwrap().at), ("six", 50.0));

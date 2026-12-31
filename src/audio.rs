@@ -296,14 +296,14 @@ fn make(set: SoundSet, s: Sound) -> Mix {
             new(0.60).slide(Sine, 0.0, 185.0, 92.0, 0.14, 0.008, 11.0, 0.28).air(0.0, 2400.0, 380.0, 0.16, 2.0, 0.02, 15.0, 0.16).note(Sine, 0.0, 988.0, 14.0, 0.05).room(0.4)
         }
 
-        // A bubble comes up, and two soft bells follow it.
-        (SoundSet::Xbox360, Notice) => new(1.5)
+        // A bubble comes up with the circle, and two soft bells follow while it opens.
+        (SoundSet::Xbox360, Notice) => new(1.7)
             .slide(Sine, 0.0, 220.0, 520.0, 0.09, 0.012, 20.0, 0.24)
             .air(0.0, 700.0, 2600.0, 0.12, 2.0, 0.05, 15.0, 0.12)
-            .note(Sine, 0.13, 830.6, 5.5, 0.13)
-            .note(Sine, 0.13, 1661.2, 9.0, 0.04)
-            .note(Sine, 0.27, 1244.5, 4.5, 0.13)
-            .note(Sine, 0.27, 2489.0, 9.0, 0.03)
+            .note(Sine, 0.30, 830.6, 5.5, 0.13)
+            .note(Sine, 0.30, 1661.2, 9.0, 0.04)
+            .note(Sine, 0.44, 1244.5, 4.5, 0.13)
+            .note(Sine, 0.44, 2489.0, 9.0, 0.03)
             .room(0.6),
 
         (SoundSet::Wii, Focus) => new(0.12).note(Mallet, 0.0, 1318.5, 58.0, 0.17).room(0.3),

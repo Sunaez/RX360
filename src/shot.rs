@@ -442,8 +442,8 @@ pub fn run(args: &[String]) -> Res<()> {
                 s.announce(crate::notice::Notice::achievement(Some(player), "The Long Way Home", Some(20)), t);
                 continue;
             }
-            "said" => {
-                s.say("Xenia is up to date", t);
+            w if w.starts_with("said") => {
+                s.say(w.strip_prefix("said:").unwrap_or("Xenia is up to date").replace('_', " "), t);
                 continue;
             }
             "opening" => {

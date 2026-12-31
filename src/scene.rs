@@ -41,10 +41,12 @@ pub enum Kind {
     Pattern,
     /// Light on a glossy surface, with the thickness of its rim in `dir`.
     Gloss,
-    /// A ring in eight pieces. `dir` is how thick it is, and which piece has the first colour: 8 is all of them.
+    /// A ring in eight pieces. `dir` is how much it shines, and which piece has the first colour: 8 is all of them.
     Arcs,
     /// The same in four pieces. 8 is all of them here, too.
     Quarters,
+    /// A ball of metal, from its colour in the light to that in the shade.
+    Orb,
 }
 
 /// `path` is a file, `icon:name` or `logo:name` for a built-in one, or `side:size:text` for text turned to read downwards. The size is in design units.
@@ -1065,11 +1067,12 @@ fn shades(s: &State) -> Shades {
 pub(crate) fn sample(l: &mut Layer, s: &State, g: &Group, [x, y, w, _]: [f64; 4]) {
     let c = shades(s);
     let names = ["Home", "My Pins", "My Games", "My Apps", "Friends", "Settings"];
-    l.shadow(g, [x + 6.0, y + 6.0, w, names.len() as f64 * GUIDE_ROW], 18.0, 0.4);
+    const ROW: f64 = 42.0;
+    l.shadow(g, [x + 6.0, y + 6.0, w, names.len() as f64 * ROW], 18.0, 0.4);
     for (i, n) in names.iter().enumerate() {
-        let (y, on) = (y + i as f64 * GUIDE_ROW, i == 1);
-        l.fill(g, [x, y, w, GUIDE_ROW], if on { rgb(accent(s), 0) } else { c.page });
-        l.fill(g, [x, y + GUIDE_ROW - 1.0, w, 1.0], c.line);
+        let (y, on) = (y + i as f64 * ROW, i == 1);
+        l.fill(g, [x, y, w, ROW], if on { rgb(accent(s), 0) } else { c.page });
+        l.fill(g, [x, y + ROW - 1.0, w, 1.0], c.line);
         l.text(g, n, 20.0, 600, if on { WHITE } else { c.ink }, x + 18.0, y + 7.0, Align::Left, w - 36.0, 1);
     }
 }
@@ -1145,7 +1148,7 @@ fn player(l: &mut Layer, s: &State, g: &Group, at: Control, now: f64) {
 
 const GUIDE_Y: f64 = 204.0;
 const GUIDE_H: f64 = 315.0;
-const GUIDE_ROW: f64 = 42.0;
+const GUIDE_ROW: f64 = GUIDE_H / GUIDE_ROWS as f64;
 
 pub(crate) fn hex(c: u32) -> Rgba {
     rgb([(c >> 16) as u8, (c >> 8) as u8, c as u8], 0)
@@ -1201,10 +1204,10 @@ fn window(l: &mut Layer, s: &State, gd: &Guide, now: f64) {
     if strong {
         l.ring(g, POWER, WHITE, 0.0, 2.0);
     }
-    let foot = &g.moved(0.0, y + h + 10.0 - 675.0);
+    let foot = &g.moved(0.0, y + h + 6.0 - 675.0);
     // They are written on whatever is behind, which may be a bright game.
-    l.round(g, [x, y + h + 5.0, w, 28.0], [0.0, 0.0, 0.0, 0.5], if strong { 0.0 } else { 14.0 });
-    let next = button(l, foot, x + 8.0, "A", A, "Select");
+    l.fill(g, [x, y + h, w, 32.0], if strong { hex(0) } else { [0.10, 0.11, 0.12, 0.92] });
+    let next = button(l, foot, x + 26.0, "A", A, "Select");
     button(l, foot, next, "B", B, if matches!(gd.inner, Some(Inner::Sure(_) | Inner::SignOut | Inner::Close)) { "Back" } else { "Close" });
 }
 
@@ -1247,7 +1250,7 @@ fn guide(l: &mut Layer, s: &State, picture: Option<String>, now: f64) {
     // Which controller this is: the one used last, or the first there is.
     let number = s.pad_used.or_else(|| s.pads.and_then(|p| p.iter().position(Option::is_some)).map(|i| i as u8 + 1));
     if let Some(n) = number {
-        ring_of_light(l, s, top, (925.0, 179.0), 18.0, Some(n), "pad");
+        ring_of_light(l, s, top, (924.0, 179.0), 19.0, Some(n), 1.0);
     }
 
     let battery = number.and_then(|n| s.pads?.get(n as usize - 1).copied().flatten());
@@ -1302,7 +1305,10 @@ fn guide(l: &mut Layer, s: &State, picture: Option<String>, now: f64) {
         if on {
             l.fill(body, [x, y, w, GUIDE_ROW], rgb(accent(s), 0));
         }
-        l.fill(body, [x, y + GUIDE_ROW - 1.0, w, 1.0], c.line);
+        if i + 1 < gd.top + GUIDE_ROWS {
+            l.fill(body, [x, y + GUIDE_ROW - 1.0, w, 1.0], c.line);
+        }
+        let y = y + (GUIDE_ROW - 42.0) / 2.0;
         let ink = if on { WHITE } else { c.ink };
         let g = &body.moved(if on { gd.nudge.at(now) } else { 0.0 }, 0.0);
         let room = if r.value.is_empty() { 420.0 } else { 240.0 };
@@ -1334,7 +1340,7 @@ fn guide(l: &mut Layer, s: &State, picture: Option<String>, now: f64) {
 pub const NOTICE_AREA: [f64; 4] = [60.0, 550.0, 1160.0, 124.0];
 /// The middle of it, from the top.
 const NOTICE_Y: f64 = 610.0;
-const NOTICE_H: f64 = 62.0;
+const NOTICE_H: f64 = 64.0;
 
 /// News alone, for its own small window over a game.
 pub fn build_notice(s: &State, now: f64) -> Layers {
@@ -1358,46 +1364,74 @@ fn notice(l: &mut Layer, s: &State, now: f64) {
         return;
     }
     let larger = l.style.larger;
-    let two = !n.text.is_empty();
-    let (big, small) = (if two { 19.0 } else { 18.0 }, 17.0);
-    // Larger letters need more room, above all two lines of them.
-    let h = NOTICE_H * if two { 0.4 + 0.6 * larger } else { 1.0 };
-    let long = |t: &str, size: f64| t.chars().map(wide).sum::<f64>() * size * 1.04 * larger;
-    let full = |title: &str, text: &str| (h + 14.0 + long(title, big).max(long(text, small)) + 34.0).clamp(300.0, 1000.0);
-    let mut w = full(&n.title, &n.text);
+    let page = measure(&n.title, &n.text, larger);
+    let (h, mut w) = (page.h, page.w);
     if let Some((was, _)) = &n.was {
-        let before = full(was, "");
+        let before = measure(was, "", larger).w;
         w = before + (w - before) * n.resized(now);
     }
     let wide_now = h + (w - h) * look.open;
     let g = &Group { x: 0.0, y: 0.0, s: 1.0, a: look.circle.min(1.0), clip: HUGE }.zoomed(look.circle, 640.0, NOTICE_Y);
     let (x, y) = (640.0 - wide_now / 2.0, NOTICE_Y - h / 2.0);
     let pill = [x, y, wide_now, h];
-    l.shadow(g, [x, y + 3.0, wide_now, h], 14.0, 0.45);
+    // As round as what it is of, unlike that of a tile.
+    let soft = 11.0;
+    l.push(g, [x - soft, y - soft + 4.0, wide_now + 2.0 * soft, h + 2.0 * soft], [0.0, 0.0, 0.0, 0.42], [0.0, 0.0, 0.0, 0.42], [(1.8 * soft * g.s) as f32, 1.0], h / 2.0 + soft, Kind::Light, None);
     if s.settings.high_contrast {
         l.round(g, pill, [0.0, 0.0, 0.0, 1.0], h / 2.0);
     } else {
-        l.push(g, pill, grey(0.30, 1.0), grey(0.13, 1.0), [0.0, 1.0], h / 2.0, Kind::Fill, None);
+        l.push(g, pill, grey(0.34, 1.0), grey(0.19, 1.0), [0.0, 1.0], h / 2.0, Kind::Fill, None);
     }
-    l.ring(g, pill, grey(0.92, 1.0), h / 2.0, 2.0);
+    l.ring(g, pill, grey(if s.settings.high_contrast { 1.0 } else { 0.80 }, 1.0), h / 2.0, 1.5);
     let player = match n.about {
         About::Answer => None,
         About::Pad(n) => Some(n),
         About::Achievement(player) => player,
     };
-    ring_of_light(l, s, g, (x + h / 2.0, NOTICE_Y), h / 2.0 - 5.0, player, n.icon());
+    ring_of_light(l, s, g, (x + h / 2.0, NOTICE_Y), h / 2.0 - 3.5, player, look.light);
     if look.words > 0.0 {
         // Words never reach past the end of what is there of it.
         let g = &Group { a: g.a * look.words, ..g.within([x + h, y, (wide_now - h - 12.0).max(0.0), h]) };
-        let (left, room) = (640.0 - w / 2.0 + h + 14.0, w - h - 40.0);
-        if two {
-            let gap = 25.0 * larger;
-            l.raw(g, &n.title, big, 600, WHITE, left, NOTICE_Y - gap, Align::Left, room, 1);
-            l.raw(g, &n.text, small, 400, grey(0.90, 1.0), left, NOTICE_Y + 1.0, Align::Left, room, 1);
+        let (left, room) = (640.0 - w / 2.0 + h + 16.0, w - h - 40.0);
+        let size = page.size;
+        // The middle of a line is this far below the top of it, whatever the size of the letters is.
+        let mut line = |text: &str, middle: f64| l.raw(g, text, size, 400, WHITE, left, middle - size * 0.68, Align::Left, room, 1);
+        if page.wraps {
+            let top = NOTICE_Y - size * 1.345 * larger + size * (larger - 1.0) * 0.665;
+            // As many lines as become two of them with letters of this size.
+            l.raw(g, &n.title, size, 400, WHITE, left, top, Align::Left, room, (2.0 * larger).ceil() as usize);
+        } else if n.text.is_empty() {
+            line(&n.title, NOTICE_Y);
         } else {
-            l.raw(g, &n.title, big, 400, WHITE, left, NOTICE_Y - big * 0.665 * larger, Align::Left, room, 1);
+            let half = size * 0.62 * larger;
+            line(&n.title, NOTICE_Y - half);
+            line(&n.text, NOTICE_Y + half);
         }
     }
+}
+
+/// How a message is laid out.
+struct Page {
+    w: f64,
+    h: f64,
+    size: f64,
+    /// One text that needs two lines.
+    wraps: bool,
+}
+
+fn measure(title: &str, text: &str, larger: f64) -> Page {
+    /// Up to here, one line is easy to read.
+    const LONG: f64 = 760.0;
+    let long = |t: &str, size: f64| t.chars().map(wide).sum::<f64>() * size * 1.04 * larger;
+    let wraps = text.is_empty() && long(title, 22.0) > LONG;
+    // Both lines are alike, as they were there.
+    let two = wraps || !text.is_empty();
+    let size = if two { 20.0 } else { 22.0 };
+    // Words do not break exactly in the middle.
+    let words = if wraps { long(title, size) * 0.5 + 60.0 } else { long(title, size).max(long(text, size)) };
+    // Larger letters need more room, above all two lines of them.
+    let h = NOTICE_H * if two { 0.4 + 0.6 * larger } else { 1.0 };
+    Page { w: (h + 16.0 + words + 32.0).clamp(300.0, 1040.0), h, size, wraps }
 }
 
 /// The arc of each player, counted clockwise from the top, in a ring of four as on the console.
@@ -1416,18 +1450,26 @@ fn arcs(pads: Option<Pads>, player: Option<u8>) -> (Kind, Option<u8>) {
     (kind, place.and_then(|n| all.get(n)).copied())
 }
 
-/// A ring of arcs around a small picture. The arc of the player is lit, or all of them if it is for everyone.
-fn ring_of_light(l: &mut Layer, s: &State, g: &Group, (x, y): (f64, f64), r: f64, player: Option<u8>, icon: &str) {
+/// The ring of light around a ball with the mark of RX360. The arc of the player is lit, or all of them if it is
+/// for everyone. `light` goes from 0, when it is still dark, to 1, and is above that while it flashes.
+fn ring_of_light(l: &mut Layer, s: &State, g: &Group, (x, y): (f64, f64), r: f64, player: Option<u8>, light: f64) {
     /// For the shader, this is every arc of either ring.
     const ALL: f32 = 8.0;
-    const LIT: Rgba = [0.56, 0.90, 0.16, 1.0];
+    let (lit, dark) = ([0.54, 0.89, 0.12], if s.settings.high_contrast { 0.36 } else { 0.50 });
     let (kind, arc) = arcs(s.pads, player);
-    let ball = r * 0.66;
-    l.round(g, [x - r, y - r, 2.0 * r, 2.0 * r], grey(0.07, 1.0), r);
-    l.push(g, [x - r, y - r, 2.0 * r, 2.0 * r], LIT, grey(0.42, 1.0), [(r * 0.2 * g.s) as f32, arc.map_or(ALL, f32::from)], r, kind, None);
-    l.push(g, [x - ball, y - ball, 2.0 * ball, 2.0 * ball], grey(1.0, 1.0), grey(0.70, 1.0), [0.0, 1.0], ball, Kind::Fill, None);
-    let k = ball * 0.68;
-    l.tinted(g, [x - k, y - k, 2.0 * k, 2.0 * k], format!("icon:{icon}"), [0.20, 0.42, 0.06, 1.0]);
+    let square = |k: f64| [x - k, y - k, 2.0 * k, 2.0 * k];
+    let on = light.min(1.0) as f32;
+    l.push(g, square(r), grey(0.05, 1.0), grey(0.15, 1.0), [0.0, 1.0], r, Kind::Fill, None);
+    let lit = lit.map(|c: f32| dark + (c - dark) * on);
+    l.push(g, square(r), [lit[0], lit[1], lit[2], 1.0], grey(dark, 1.0), [(light * 0.62) as f32, arc.map_or(ALL, f32::from)], r, kind, None);
+    let ball = r * 0.63;
+    l.push(g, square(ball), grey(0.97, 1.0), grey(0.42, 1.0), [0.0, 1.0], ball, Kind::Orb, None);
+    // The mark is cut into the ball, and lit from inside.
+    let k = ball * 0.76;
+    let mark = |l: &mut Layer, down: f64, c: Rgba| l.tinted(g, [x - k, y - k + down, 2.0 * k, 2.0 * k], "icon:mark".into(), c);
+    mark(l, ball * 0.05, grey(1.0, 0.75));
+    mark(l, -ball * 0.03, [0.05, 0.12, 0.0, 0.8]);
+    mark(l, 0.0, [0.20 + 0.10 * on, 0.36 + 0.24 * on, 0.05, 1.0]);
 }
 
 /// What is under a point given in design coordinates.
@@ -1507,6 +1549,20 @@ mod tests {
         let mut s = State::new(Layout::built_in(), Settings::default(), 0.0);
         s.set_games(games(n));
         s
+    }
+
+    #[test]
+    fn a_long_message_gets_a_second_line_and_stays_in_its_window() {
+        let short = measure("Controller 1 connected", "", 1.0);
+        assert!(!short.wraps && short.w < 460.0 && short.h == NOTICE_H);
+        let long = "Windows did not allow that. It may be running as administrator, or somebody else has it open";
+        for larger in [1.0, 1.15, 1.3] {
+            let p = measure(long, "", larger);
+            assert!(p.wraps && p.w < 1000.0, "{larger}: {}", p.w);
+            // With its shadow, also while it is a little too wide at first.
+            assert!(p.w * 1.08 + 22.0 < NOTICE_AREA[2] && NOTICE_Y + p.h / 2.0 + 15.0 < NOTICE_AREA[1] + NOTICE_AREA[3] && NOTICE_Y - p.h / 2.0 - 7.0 > NOTICE_AREA[1]);
+        }
+        assert!(!measure("Achievement unlocked", long, 1.0).wraps, "that has two lines already");
     }
 
     #[test]

@@ -249,7 +249,7 @@ whose friends list is public. The key is sent only to Steam, and kept [encrypted
 When something happens, a small bubble opens at the bottom of the screen, plays a sound and closes again, like on the
 console:
 
-- a controller is connected, disconnected or low on battery. The ring around the picture has four arcs, as on the
+- a controller is connected, disconnected or low on battery. The ring of light has four arcs, as on the
   console, and the one of that controller is lit. With more than four controllers it has eight, and players 1 to 4 stay in
   the same quarters.
 - a player unlocks an **achievement in an Xbox 360 game**, with its name and gamerscore. The arc of that player is lit:

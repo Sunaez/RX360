@@ -573,7 +573,7 @@ impl Renderer {
                     clip: fit.rect(q.clip),
                     c0: q.from,
                     c1: q.to,
-                    params: [if matches!(q.kind, Kind::Light | Kind::Ring | Kind::Gloss | Kind::Arcs | Kind::Quarters) { q.dir[0] * fit.scale as f32 } else { q.dir[0] }, if q.kind == Kind::Pattern { fit.scale as f32 } else { q.dir[1] }, (q.radius * fit.scale) as f32, match q.kind {
+                    params: [if matches!(q.kind, Kind::Light | Kind::Ring | Kind::Gloss) { q.dir[0] * fit.scale as f32 } else { q.dir[0] }, if q.kind == Kind::Pattern { fit.scale as f32 } else { q.dir[1] }, (q.radius * fit.scale) as f32, match q.kind {
                         Kind::Fill => 0.0,
                         Kind::Image => 1.0,
                         Kind::Shadow => 2.0,
@@ -585,6 +585,7 @@ impl Renderer {
                         Kind::Gloss => 8.0,
                         Kind::Arcs => 9.0,
                         Kind::Quarters => 10.0,
+                        Kind::Orb => 11.0,
                     }],
                 });
                 let paint = match q.kind {

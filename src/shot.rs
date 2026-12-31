@@ -463,8 +463,10 @@ pub fn run(args: &[String]) -> Res<()> {
                 const X: &str = "xenia:4D5307E6";
                 s.xbox.running = Some((X.into(), "Halo 3".into()));
                 s.live.open = vec![crate::play::Open { title: "Halo 3".into(), target: Some(X.into()), windows: vec![8], ..Default::default() }];
-                for name in ["Marlowe", "Ann", "Ben"] {
-                    s.people.list.push(crate::people::Person { id: name.into(), name: name.into(), ..Default::default() });
+                // Some of them have a Steam account, and some a picture.
+                for (i, name) in ["Marlowe", "Ann", "Ben", "Zoe", "tobi", "Iris", "Kai", "Noor"].into_iter().take(if word == "ask1" { 3 } else { 8 }).enumerate() {
+                    let picture = arg(6).filter(|_| i % 4 != 2).map(|d| format!("{d}/cover{}.png", i % 4).into());
+                    s.people.list.push(crate::people::Person { id: name.into(), name: name.into(), steam: Some((i % 3 == 0).into()), picture, ..Default::default() });
                 }
                 s.set_pads([Some(crate::pad::Battery::Unknown), Some(crate::pad::Battery::Unknown), None, None], t);
                 s.sit(1, "Marlowe".into());

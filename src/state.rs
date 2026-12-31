@@ -577,6 +577,8 @@ pub struct State {
     pub behind: Option<Box<State>>,
     /// A game that is running asks who is playing.
     pub joining: Option<crate::joining::Joining>,
+    /// The last time that was so, for as long as it is still going away.
+    pub(crate) joined_last: Option<crate::joining::Joining>,
     /// The same, until the game is in front: how many players, and the controller that was used last.
     pub(crate) asked: Option<(usize, Option<u8>)>,
     /// Until then, that is about a window of Xenia that the player answers in it.
@@ -667,6 +669,7 @@ impl State {
             last_turn: 0,
             behind: None,
             joining: None,
+            joined_last: None,
             asked: None,
             left_to_xenia: 0.0,
             newcomer: None,

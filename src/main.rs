@@ -173,7 +173,7 @@ impl View {
 }
 
 fn refresh_rate(w: &Window) -> f64 {
-    w.current_monitor().and_then(|m| m.refresh_rate_millihertz()).map_or(60.0, |m| m as f64 / 1000.0)
+    pace::screen_rate(w.current_monitor().and_then(|m| m.refresh_rate_millihertz()))
 }
 
 struct Gpu {

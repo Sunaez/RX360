@@ -248,7 +248,7 @@ impl State {
     /// What the power menu says about the row that is selected, or before it does something.
     pub fn power_note(&self) -> String {
         match self.guide.as_ref().map(|g| (g.inner, &g.what)) {
-            Some((Some(Inner::Join), _)) => self.join_note(),
+            Some((Some(Inner::Join), _)) => t!("Xenia did not take the answer. It has a window of its own open in the game: choose there who is playing."),
             Some((Some(Inner::Close), Some(o))) => t!("Are you sure you would like to close {}? Any unsaved progress will be lost.", o.title),
             Some((Some(Inner::SignOut), _)) => match self.xbox.running.as_ref().filter(|_| self.plays()) {
                 Some((_, title)) => t!("Are you sure you want to sign out? {} will be closed, and any unsaved progress will be lost.", title),

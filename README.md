@@ -161,8 +161,9 @@ looks after for you. RX360 has no games and does not help to find any: use copie
   their own saved games and achievements: controller 1 is the first player of the console, and so on up to 4. Sign in
   before the game starts, or when the game asks. A guest has to sign in to start one. An older Xenia of your
   own may only take one profile, which is then that of whoever starts the game.
-- **Signing in during a game.** When a game asks someone to sign in, RX360 stops it and asks who it is, in a window like
-  those of the Guide: one of the profiles here, or a new one. A game for more players asks about each controller that nobody
+- **Signing in during a game.** When a game asks someone to sign in, RX360 stops it and shows a card for each profile
+  here, with its picture, and one with a plus for a new profile. The number at the top is the controller it is for, and a
+  number on a card is the controller that person is signed in on already. A game for more players asks about each controller that nobody
   is signed in on. RX360 then fills in Xenia's own window, which is behind it, and the game goes on. B or the Guide button
   cancels, and if it does not work, Xenia's window is still there to use with a mouse or keyboard. To hear a game ask,
   Xenia has to report much more than usual. If a game runs slower because of that, turn off Settings > Xbox 360 > Ask who

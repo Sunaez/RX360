@@ -127,7 +127,9 @@ impl Pad {
         self.was = s.buttons;
 
         let both = BACK | START;
-        if s.buttons & both == both {
+        // Held since a game had the controller, it was meant for the game. Start is what asks many of them for a
+        // sign-in, and is still down when RX360 shows that.
+        if s.buttons & both == both || !live && s.buttons & both != 0 {
             self.chord = true;
         } else if s.buttons & both == 0 {
             if !self.chord && live {
@@ -250,6 +252,18 @@ mod tests {
         let mut p = Pad::default();
         assert_eq!(play(&mut p, Snap { lt: 1.0, ..Default::default() }, 1.0, true), [Action::JumpBack]);
         assert_eq!(play(&mut p, Snap { lt: 0.35, rt: 1.0, ..Default::default() }, 1.1, true), [Action::JumpNext]);
+    }
+
+    #[test]
+    fn start_that_was_pressed_in_a_game_does_nothing_when_it_is_let_go_in_rx360() {
+        for (b, a) in [(BACK, Action::Back), (START, Action::Options)] {
+            let mut p = Pad::default();
+            assert_eq!(play(&mut p, btn(b), 1.0, false), []);
+            assert_eq!(play(&mut p, btn(b), 1.1, true), []);
+            assert_eq!(play(&mut p, btn(0), 1.2, true), []);
+            assert_eq!(play(&mut p, btn(b), 1.3, true), []);
+            assert_eq!(play(&mut p, btn(0), 1.4, true), [a], "pressed again it counts");
+        }
     }
 
     #[test]

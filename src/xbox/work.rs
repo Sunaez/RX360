@@ -327,6 +327,9 @@ fn wait(child: &mut Child, target: &str, asked: &mpsc::Receiver<usize>, asks: im
         match asked.recv_timeout(step) {
             Ok(n) => {
                 note!(Info, "xbox.signin", "the game asks who is playing"; game = target, players = n);
+                // What was pressed for it may have got to the game sooner than to RX360, which looks for that less
+                // often. It has to be known who it was.
+                std::thread::sleep(Duration::from_millis(80));
                 asks(n);
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}

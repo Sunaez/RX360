@@ -7,7 +7,7 @@ use crate::{
     guide::{Control, Guide, MediaKey, Player, Power},
     library::{Book, Game, Problem, Source, Swap, unix_now},
     lists::{Answer, Entry, Keys, Question},
-    looks::{ACCENTS, Buttons, Corners, DateStyle, GuideColours, Look, Motion, Names, Pattern, Selected, Sites},
+    looks::{ACCENTS, Buttons, Corners, DateStyle, GuideColours, Look, Motion, Names, Pattern, Pause, Selected, Sites},
     osk::Osk,
     pad::{Battery, Pads},
     people::People,
@@ -270,6 +270,8 @@ pub struct Settings {
     /// The name of the screen to be on. Empty: the main one.
     pub screen: String,
     pub place: Option<Place>,
+    /// Which games stand still while the Guide or the dashboard is being used.
+    pub pause: Pause,
 }
 
 impl Default for Settings {
@@ -326,6 +328,7 @@ impl Default for Settings {
             motion: Motion::Full,
             screen: String::new(),
             place: None,
+            pause: Pause::Xbox,
         }
     }
 }
@@ -374,8 +377,8 @@ pub enum Effect {
     SaveLook(Box<Look>),
     /// Someone else is going to use the dashboard.
     Switch(String),
-    /// Bring up the dashboard of whoever uses the controller, and start the game that is waiting.
-    PlayAsMe,
+    /// The dashboard is again that of whoever had it before somebody else opened their Guide.
+    SteppedBack,
     AddPerson(Box<crate::accounts::Newcomer>),
     RemovePerson(String),
     SavePeople,
@@ -498,6 +501,7 @@ enum Enter {
     Usual,
 }
 
+#[derive(Clone)]
 pub struct State {
     pub layout: Layout,
     pub settings: Settings,
@@ -564,6 +568,9 @@ pub struct State {
     pub steam_now: Option<u64>,
     /// Goes up when someone else, or another Steam account, is there.
     pub turn: u64,
+    pub(crate) last_turn: u64,
+    /// The dashboard of whoever had it, while somebody else has their Guide over it.
+    pub behind: Option<Box<State>>,
     /// The profile that is being made.
     pub newcomer: Option<crate::accounts::Newcomer>,
     /// The number, from 1 to 8, of the controller that did something last.
@@ -647,6 +654,8 @@ impl State {
             accounts: vec![],
             steam_now: None,
             turn: 0,
+            last_turn: 0,
+            behind: None,
             newcomer: None,
             pad_used: None,
             seats: Default::default(),
@@ -1329,7 +1338,46 @@ impl State {
     }
 
     /// Finish anything whose time is up.
+    /// Somebody else opens their Guide. The dashboard stays the way it is, behind it.
+    pub fn step_aside(&mut self) {
+        (self.osk, self.entry) = (None, None);
+        let mut b = self.clone();
+        b.fx.clear();
+        self.behind = Some(Box::new(b));
+    }
+
+    /// Whoever has the Guide goes on to something on the dashboard, which is theirs from now on.
+    pub(crate) fn keep_dashboard(&mut self) {
+        if self.behind.take().is_some() {
+            self.fx.push(Effect::Pictures);
+        }
+    }
+
+    /// The Guide that somebody else had is closed, so the dashboard is as it was before. What happened to
+    /// the PC in the meantime stays.
+    pub(crate) fn step_back(&mut self) {
+        let Some(b) = self.behind.take() else { return };
+        self.note_name();
+        let b = *b;
+        self.settings = crate::people::shared(&self.settings, b.settings);
+        (self.book, self.signed_out, self.people.current, self.seats.guest) = (b.book, b.signed_out, b.people.current, b.seats.guest);
+        (self.tab, self.focus, self.anchor, self.bar, self.bar_glow, self.view, self.scales) = (b.tab, b.focus, b.anchor, b.bar, b.bar_glow, b.view, b.scales);
+        (self.screens, self.leaving, self.screens_anim, self.entrance) = (b.screens, b.leaving, b.screens_anim, b.entrance);
+        (self.shows, self.finds, self.kept) = (b.shows, b.finds, b.kept);
+        (self.friends, self.achievements, self.turn, self.profile) = (b.friends, b.achievements, b.turn, b.profile);
+        (self.gamer, self.picker, self.newcomer) = (b.gamer, b.picker, b.newcomer);
+        // Something may have been asked since.
+        self.question = self.question.take().or(b.question);
+        self.history_changed();
+        self.fx.push(Effect::SteppedBack);
+        self.fx.extend(b.fx);
+    }
+
     pub fn tick(&mut self, now: f64) {
+        if let Some(b) = &mut self.behind {
+            (b.live, b.window, b.toast) = (self.live.clone(), self.window, None);
+            b.clock.clone_from(&self.clock);
+        }
         self.guide_tick(now);
         self.interlude_tick(now);
         self.friends_tick(now);

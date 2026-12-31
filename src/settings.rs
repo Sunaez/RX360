@@ -5,7 +5,7 @@ use crate::{
     friends::Stage,
     library::Game,
     lists::{Answer, EntryFor, File, Keys, List, Purpose, Question},
-    looks::{self, ACCENTS, Buttons, Corners, DateStyle, GuideColours, Look, Motion, Names, Pattern, Selected, Sites, THEMES},
+    looks::{self, ACCENTS, Buttons, Corners, DateStyle, GuideColours, Look, Motion, Names, Pattern, Pause, Selected, Sites, THEMES},
     shelf::{Screen, Show, Which},
     state::{Effect, Own, Settings, State, TileAction, TileStyle},
     t,
@@ -84,6 +84,7 @@ pub enum Item {
     AddLanguage,
     LaunchScreen,
     Hide,
+    Pause,
     ComeBack,
     Sites,
     ClearRecent,
@@ -145,7 +146,7 @@ impl Page {
             Page::Display => &[Fullscreen, Screen, Clock, Date, Buttons, StartIn, Meter],
             Page::Access => &[Language, TextSize, Contrast, Motion, AddLanguage],
             Page::Library => &[Artwork, GridKey, AddGame, AddApp, XboxGames, Hidden, ClearRecent, Rescan],
-            Page::Launching => &[LaunchScreen, Hide, ComeBack, Sites],
+            Page::Launching => &[LaunchScreen, Hide, Pause, ComeBack, Sites],
             Page::Startup => &[Startup, Boot],
             Page::System => &[DataFolder, Website, About, Update, AutoUpdate, LogFolder, Report, Uninstall, Exit],
             Page::Xbox => crate::xbox::menu::ALL_GAMES,
@@ -293,6 +294,12 @@ impl State {
             Item::OwnSounds => ("folder", "Add my own sounds", none(), "Opens a folder for WAV, MP3 or OGG files. The note inside says what to call them. Each folder you make in it becomes a style."),
             Item::Fullscreen => ("screen", "Full screen", on(s.fullscreen), "Fill the whole screen, or show the dashboard in a window."),
             Item::Hide => ("down", "Hide when a game starts", on(s.minimise_on_launch), "Gets out of the way of the game. The Guide button still works."),
+            Item::Pause => (
+                "pause",
+                "Pause behind the Guide",
+                tr(s.pause.name()),
+                "Games stand still while you use the Guide or the dashboard, as they would go on listening to the controllers. An online game may drop the connection, so those are only included if you choose all games.",
+            ),
             Item::Clock => {
                 let name = CLOCKS.iter().find(|c| (c.1, c.1 && c.2) == (s.show_clock, s.show_clock && s.clock_24)).unwrap().0;
                 ("clock", "Clock", tr(name), "The time on the dashboard and in the Guide, in 12 or 24 hours.")
@@ -357,7 +364,7 @@ impl State {
         let steps = matches!(
             i,
             Theme | Background | Pattern | Dim | Accent | Style | Opacity | Corners | Gap | Selected | Names | Brands | GuideColours | AutoSignIn | Sounds | SoundSet | Volume
-                | Fullscreen | Screen | Clock | Date | Buttons | StartIn | Meter | Language | TextSize | Contrast | Motion | LaunchScreen | Hide | ComeBack | Sites | Artwork
+                | Fullscreen | Screen | Clock | Date | Buttons | StartIn | Meter | Language | TextSize | Contrast | Motion | LaunchScreen | Hide | Pause | ComeBack | Sites | Artwork
                 | Startup | Boot | AutoUpdate
         );
         Shown { label, value, help, steps, icon }
@@ -379,6 +386,7 @@ impl State {
             Item::Selected => turn!(selected, Selected),
             Item::Names => turn!(names, Names),
             Item::GuideColours => turn!(guide_colours, GuideColours),
+            Item::Pause => turn!(pause, Pause),
             Item::Buttons => turn!(buttons, Buttons),
             Item::Sites => turn!(sites, Sites),
             Item::Date => {

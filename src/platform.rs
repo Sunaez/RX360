@@ -319,8 +319,10 @@ fn to_front(hwnd: windows_sys::Win32::Foundation::HWND) {
             return;
         }
         let us = GetCurrentThreadId();
-        let them = if front.is_null() { 0 } else { GetWindowThreadProcessId(front, std::ptr::null_mut()) };
-        let joined = them != 0 && them != us && AttachThreadInput(us, them, 1) != 0;
+        let mut program = 0;
+        let them = if front.is_null() { 0 } else { GetWindowThreadProcessId(front, &mut program) };
+        // One that stands still would keep us waiting with it.
+        let joined = them != 0 && !is_held(program) && them != us && AttachThreadInput(us, them, 1) != 0;
         BringWindowToTop(hwnd);
         SetForegroundWindow(hwnd);
         SetFocus(hwnd);
@@ -605,6 +607,104 @@ pub fn close(windows: &[isize]) -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::{IsWindow, PostMessageW, WM_CLOSE};
     // SAFETY: Windows checks the handles.
     windows.iter().fold(true, |ok, &w| unsafe { IsWindow(w as _) == 0 || PostMessageW(w as _, WM_CLOSE, 0, 0) != 0 } && ok)
+}
+
+/// A program that stands still: its number, a handle of it, and its windows.
+#[cfg(windows)]
+type Held = (u32, isize, Vec<isize>);
+#[cfg(windows)]
+static HELD: std::sync::Mutex<Vec<Held>> = std::sync::Mutex::new(vec![]);
+
+#[cfg(windows)]
+#[link(name = "ntdll", kind = "raw-dylib")]
+unsafe extern "system" {
+    fn NtSuspendProcess(process: windows_sys::Win32::Foundation::HANDLE) -> i32;
+    fn NtResumeProcess(process: windows_sys::Win32::Foundation::HANDLE) -> i32;
+}
+
+/// Also when a mistake somewhere else has ended the program: what stands still has to go on.
+#[cfg(windows)]
+fn all_held() -> std::sync::MutexGuard<'static, Vec<Held>> {
+    HELD.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+#[cfg(windows)]
+fn is_held(program: u32) -> bool {
+    all_held().iter().any(|h| h.0 == program)
+}
+
+/// Make the programs of these windows stand still. A game reads the controllers whether it is in front or not,
+/// and there is no other way to keep them from one.
+#[cfg(windows)]
+pub fn hold(windows: &[isize]) {
+    for &w in windows {
+        let mut pid = 0;
+        // SAFETY: Windows checks the handle.
+        unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(w as _, &mut pid) };
+        if pid != 0 && pid != std::process::id() {
+            hold_program(pid, w);
+        }
+    }
+}
+
+#[cfg(windows)]
+fn hold_program(pid: u32, window: isize) {
+    use windows_sys::Win32::{
+        Foundation::CloseHandle,
+        System::Threading::{OpenProcess, PROCESS_SUSPEND_RESUME, PROCESS_SYNCHRONIZE},
+    };
+    let mut held = all_held();
+    if let Some(h) = held.iter_mut().find(|h| h.0 == pid) {
+        if !h.2.contains(&window) {
+            h.2.push(window);
+        }
+        return;
+    }
+    // SAFETY: no pointers involved. The handle is kept until the program goes on.
+    unsafe {
+        let p = OpenProcess(PROCESS_SUSPEND_RESUME | PROCESS_SYNCHRONIZE, 0, pid);
+        // Some do not let anyone do this, such as those with protection against cheating.
+        if p.is_null() || NtSuspendProcess(p) < 0 {
+            crate::note!(Info, "play", "a game cannot be paused"; program = pid);
+            if !p.is_null() {
+                CloseHandle(p);
+            }
+            return;
+        }
+        crate::note!(Info, "play", "a game is paused"; program = pid);
+        held.push((pid, p as isize, vec![window]));
+    }
+}
+
+/// Let everything go on that stands still.
+#[cfg(windows)]
+pub fn let_go() {
+    for (pid, p, _) in all_held().drain(..) {
+        // SAFETY: the handle is ours, and is not used again.
+        let r = unsafe {
+            let r = NtResumeProcess(p as _);
+            windows_sys::Win32::Foundation::CloseHandle(p as _);
+            r
+        };
+        crate::note!(Info, "play", "a game goes on"; program = pid, result = r);
+    }
+}
+
+/// The windows of what stands still. Windows may take one for a program that hangs, and put a picture in its place.
+#[cfg(windows)]
+pub fn held() -> Vec<isize> {
+    use windows_sys::Win32::{Foundation::WAIT_TIMEOUT, System::Threading::WaitForSingleObject};
+    // SAFETY: the handles are ours, and nothing is waited for.
+    all_held().iter().filter(|h| unsafe { WaitForSingleObject(h.1 as _, 0) } == WAIT_TIMEOUT).flat_map(|h| h.2.clone()).collect()
+}
+
+#[cfg(not(windows))]
+pub fn hold(_: &[isize]) {}
+#[cfg(not(windows))]
+pub fn let_go() {}
+#[cfg(not(windows))]
+pub fn held() -> Vec<isize> {
+    vec![]
 }
 
 /// End the programs that windows belong to. Only ever done when the user has asked for just that.
@@ -1140,6 +1240,54 @@ fn pci_ids(s: &str) -> Option<(u32, u32)> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
+    use super::{held, hold_program, is_held, let_go};
+
+    /// Not a test of its own: the other program in the one below.
+    #[cfg(windows)]
+    #[test]
+    #[ignore]
+    fn something_that_counts() {
+        let Some(file) = std::env::var_os("RX360_COUNT") else { return };
+        for i in 0..400 {
+            std::fs::write(&file, i.to_string()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
+    /// Needs Windows, or Wine.
+    #[cfg(windows)]
+    #[test]
+    fn a_program_stands_still_and_goes_on() {
+        let file = std::env::temp_dir().join(format!("rx360-count-{}", std::process::id()));
+        let mut c = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["something_that_counts", "--ignored"])
+            .env("RX360_COUNT", &file)
+            .spawn()
+            .unwrap();
+        let wait = || std::thread::sleep(std::time::Duration::from_millis(400));
+        let count = || (0..50).find_map(|_| std::fs::read_to_string(&file).ok()?.parse::<u32>().ok()).unwrap_or(0);
+        (0..20).take_while(|_| count() == 0).for_each(|_| wait());
+        // Twice, as by two windows. It is only stopped once, so once is enough to let it go on.
+        hold_program(c.id(), 5);
+        hold_program(c.id(), 6);
+        wait();
+        let at = count();
+        wait();
+        assert!(at > 0 && count() == at && is_held(c.id()));
+        assert_eq!(held(), [5, 6]);
+        let_go();
+        wait();
+        assert!(count() > at && !is_held(c.id()) && held().is_empty());
+        // One that has ended while it stood still is not there any more.
+        hold_program(c.id(), 5);
+        c.kill().unwrap();
+        c.wait().unwrap();
+        assert!(held().is_empty());
+        let_go();
+        let _ = std::fs::remove_file(&file);
+    }
+
     #[test]
     fn keeps_the_settings_from_before_the_new_name() {
         let base = std::env::temp_dir().join(format!("rx360-rename-{}", std::process::id()));

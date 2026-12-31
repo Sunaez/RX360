@@ -150,6 +150,7 @@ pub struct Row {
     pub cmd: Cmd,
 }
 
+#[derive(Clone)]
 pub struct Guide {
     /// Shown in its own window because something else is in front of the launcher.
     pub over_game: bool,
@@ -241,7 +242,6 @@ impl State {
         match self.guide.as_ref().map(|g| (g.inner, &g.what)) {
             Some((Some(Inner::Close), Some(o))) => t!("Are you sure you would like to close {}? Any unsaved progress will be lost.", o.title),
             Some((Some(Inner::SignOut), _)) => match self.xbox.running.as_ref().filter(|_| self.plays()) {
-                Some((_, title)) if self.others_play() => t!("Are you sure you want to sign out? {} stays open for the others, and goes on saving to your profile until it is closed.", title),
                 Some((_, title)) => t!("Are you sure you want to sign out? {} will be closed, and any unsaved progress will be lost.", title),
                 None => t!("Are you sure you want to sign out? Games that are open stay open."),
             },
@@ -512,7 +512,17 @@ impl State {
         }
     }
 
-    pub fn close_guide(&mut self, back_to_game: bool, now: f64) {
+    /// Close it, either to go back to what was there before, or on to something on the dashboard. That is then
+    /// the dashboard of whoever has the Guide.
+    pub fn close_guide(&mut self, back: bool, now: f64) {
+        if !back && self.guide.as_ref().is_some_and(|g| g.closing.is_none()) {
+            self.keep_dashboard();
+        }
+        self.put_guide_away(back, now);
+    }
+
+    /// Close it, and leave the dashboard to whoever had it.
+    pub fn put_guide_away(&mut self, back_to_game: bool, now: f64) {
         let Some(g) = self.guide.as_mut().filter(|g| g.closing.is_none()) else { return };
         g.closing = Some(now);
         g.back_to_game = back_to_game && g.over_game;
@@ -525,6 +535,7 @@ impl State {
         {
             self.fx.push(Effect::GuideGone { back_to_game: g.back_to_game });
             self.guide = None;
+            self.step_back();
         }
     }
 
@@ -633,6 +644,11 @@ impl State {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn guide_launch(&mut self, r: Ref, now: f64) {
+        self.guide_run(Cmd::Launch(r), now);
+    }
+
     fn guide_run(&mut self, cmd: Cmd, now: f64) {
         let before = self.fx.len();
         self.guide_do(cmd, now);
@@ -649,7 +665,7 @@ impl State {
             Cmd::Nothing => {}
             Cmd::Resume => match self.open_game().cloned() {
                 Some(g) => {
-                    self.close_guide(false, now);
+                    self.put_guide_away(false, now);
                     self.enter(g, now);
                 }
                 // Its window was not found, so go back to what was in front.
@@ -689,7 +705,7 @@ impl State {
             // Asked first, with No selected.
             Cmd::SignOut if self.guide.as_ref().is_some_and(|g| g.inner != Some(Inner::SignOut)) => self.guide_inner(Inner::SignOut, 1, now),
             Cmd::SignOut => {
-                self.close_guide(false, now);
+                self.put_guide_away(false, now);
                 self.sign_out(now);
             }
             Cmd::SignIn | Cmd::CreateProfile => {
@@ -716,6 +732,7 @@ impl State {
                 if !over {
                     self.guide = None;
                     self.fx.push(Effect::GuideGone { back_to_game: false });
+                    self.step_back();
                 }
                 self.go(crate::interlude::Kind::Leaving, !over, now);
             }

@@ -116,7 +116,7 @@ pub fn load(dir: &Path, problems: &mut Vec<Problem>) -> People {
 }
 
 /// What belongs to the PC rather than to a person.
-fn shared(from: &Settings, to: Settings) -> Settings {
+pub(crate) fn shared(from: &Settings, to: Settings) -> Settings {
     let f = from.clone();
     Settings {
         fullscreen: f.fullscreen,
@@ -132,6 +132,7 @@ fn shared(from: &Settings, to: Settings) -> Settings {
         update_skip: f.update_skip,
         screen: f.screen,
         place: f.place,
+        pause: f.pause,
         ..to
     }
 }
@@ -277,10 +278,11 @@ impl State {
         self.push_screen(Screen::People(List { sel, scroll: Tween::fixed(0.0), opened: now }), now);
     }
 
-    /// The one with the dashboard is not on any controller any more. An Xbox 360 game that only they play is
-    /// ended, as it would go on saving to their profile. Whatever else is open stays open.
+    /// The one with the dashboard is not on any controller any more. An Xbox 360 game that they play is
+    /// ended, also if others play it too, as it would go on saving to their profile. Whatever else is open
+    /// stays open.
     pub(crate) fn sign_out(&mut self, now: f64) {
-        let ends = self.plays() && !self.others_play();
+        let ends = self.plays();
         note!(Info, "profile", "signed out"; xbox_game = self.xbox.running.as_ref().map_or("none", |r| &r.0), ends = ends);
         if ends {
             self.end_xbox();
@@ -297,7 +299,7 @@ impl State {
     pub fn become_guest(&mut self, now: f64) {
         self.note_name();
         self.signed_out = true;
-        self.seats.free = false;
+        (self.seats.free, self.seats.guest) = (false, self.seats.acting);
         self.xbox.next = None;
         self.leave_screens(now);
         self.leaving = None;

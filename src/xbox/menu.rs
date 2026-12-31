@@ -43,7 +43,7 @@ pub enum Stage {
 }
 
 /// Everything about Xbox 360 games that the dashboard knows.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Xbox {
     pub kept: Kept,
     pub seen: Seen,
@@ -175,11 +175,6 @@ impl State {
         self.xbox.running.is_some() && (self.xbox.players.is_empty() || self.here().is_some_and(|me| self.xbox.players.iter().any(|p| p == me)))
     }
 
-    /// Whether somebody else is signed in in it, and still is here.
-    pub(crate) fn others_play(&self) -> bool {
-        self.xbox.running.is_some() && self.xbox.players.iter().any(|p| self.here() != Some(p) && self.pad_of(p).is_some())
-    }
-
     /// Let go of the game that is running, whatever it is doing.
     pub(crate) fn end_xbox(&mut self) {
         self.xbox.next = None;
@@ -188,6 +183,11 @@ impl State {
             self.fx.push(Effect::Xbox(Ask::Stop(target.clone())));
             self.stop_following();
         }
+    }
+
+    /// Whether that game is on its way out already.
+    pub(crate) fn xbox_ending(&self) -> bool {
+        self.xbox.stopped
     }
 
     /// The user wants this closed, or does not want that any more.
@@ -214,23 +214,8 @@ impl State {
         }
     }
 
-    /// Someone wants to play this. It is started as them, so a guest has to sign in first.
-    pub(crate) fn start_xbox(&mut self, r: Ref, now: f64) {
-        let target = self.item(r).target.clone();
-        if self.xbox.running.is_some() || self.may_play(&target, now) {
-            self.go_xbox(r, now);
-        }
-    }
-
-    /// The dashboard is that of whoever wanted to play, so on with it.
-    pub fn play_as_me(&mut self, now: f64) {
-        if let Some(r) = self.xbox.next.take().and_then(|t| self.find(&t)) {
-            self.start_xbox(r, now);
-        }
-    }
-
     /// Start a game, or first see to what is missing for it.
-    fn go_xbox(&mut self, r: Ref, now: f64) {
+    pub(crate) fn start_xbox(&mut self, r: Ref, now: f64) {
         let g = self.item(r).clone();
         if let Some((target, title)) = self.xbox.running.clone() {
             // Two at once would write to the same profile.
@@ -297,7 +282,7 @@ impl State {
         let quiet = !self.away && self.guide.is_none() && self.question.is_none() && self.live.starting.is_none();
         let Some(t) = self.xbox.next.take() else { return };
         match self.find(&t).filter(|_| quiet) {
-            Some(r) => self.go_xbox(r, now),
+            Some(r) => self.start_xbox(r, now),
             None => note!(Info, "xbox.play", "the game that was waiting is not started any more"; game = t, quiet = quiet),
         }
     }
@@ -358,18 +343,14 @@ impl State {
             Say::ChangeProfile => self.open_form(now),
             Say::PickProfile => self.open_chooser(Purpose::XboxProfile, now),
             Say::Again(t) => {
-                if self.may_play(&t, now) {
-                    self.xbox.next = Some(t);
-                    self.start_next(now);
-                }
+                self.xbox.next = Some(t);
+                self.start_next(now);
             }
             Say::Safer(t) => {
                 self.xbox.kept.games.entry(t.clone()).or_default().safer = true;
                 self.fx.push(Effect::Xbox(Ask::Save));
-                if self.may_play(&t, now) {
-                    self.xbox.next = Some(t);
-                    self.start_next(now);
-                }
+                self.xbox.next = Some(t);
+                self.start_next(now);
             }
             Say::Stop(t) => {
                 self.xbox.stopped = true;

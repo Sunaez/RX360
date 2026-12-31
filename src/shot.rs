@@ -293,6 +293,15 @@ pub fn run(args: &[String]) -> Res<()> {
                 }
                 continue;
             }
+            // The Guide of the second one over the dashboard of the first.
+            "visit" => {
+                s.step_aside();
+                s.pad_acts(2, Action::Guide, t);
+                s.become_person("1".into(), Settings { gamertag: "Mara".into(), accent: crate::looks::ACCENTS[3].1, ..Default::default() }, Default::default(), t);
+                s.interlude = None;
+                s.guide_press(false, t);
+                continue;
+            }
             "seats" => {
                 for (i, p) in s.people.list.clone().into_iter().take(2).enumerate() {
                     s.sit(i as u8 + 1, p.id);

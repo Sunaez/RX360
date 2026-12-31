@@ -86,7 +86,7 @@ pub enum Stage {
     Failed(&'static str),
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Achievements {
     pub of: Of,
     pub title: String,

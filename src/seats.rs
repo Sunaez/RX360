@@ -4,25 +4,28 @@
 use crate::{
     note,
     pad::Pads,
-    state::{Action, Effect, State},
+    state::{Action, State},
     t,
 };
 
 /// The controllers an Xbox 360 has.
 pub const SLOTS: usize = 4;
 
+#[derive(Clone)]
 pub struct Seats {
     /// The profile on each controller, by its number less one.
     at: [Option<String>; 8],
     /// Someone was signed in without a controller, so the first one to do something is theirs.
     pub(crate) free: bool,
+    /// The controller of the guest whose dashboard it is, when nobody is signed in on it.
+    pub(crate) guest: Option<u8>,
     /// The controller that does what is being done now. Nothing for the keyboard and the mouse.
     pub(crate) acting: Option<u8>,
 }
 
 impl Default for Seats {
     fn default() -> Self {
-        Self { at: Default::default(), free: true, acting: None }
+        Self { at: Default::default(), free: true, guest: None, acting: None }
     }
 }
 
@@ -43,23 +46,38 @@ impl State {
     }
 
     /// A controller is about to do something. Returns false if it may not: the Guide belongs to whoever
-    /// opened it. The keyboard and the mouse are not asked.
-    pub fn pad_acts(&mut self, pad: u8) -> bool {
-        if let Some(g) = &self.guide {
-            // One that was opened with the keyboard is for whoever has the dashboard.
-            let owner = g.by.or_else(|| self.pad_of(self.here()?));
-            if owner.is_some_and(|o| o != pad) {
-                return false;
-            }
-        }
-        if std::mem::take(&mut self.seats.free) {
+    /// opened it, and a dashboard to the one whose it is. The Guide button is there for everyone while no
+    /// Guide is open. The keyboard and the mouse are not asked.
+    pub fn pad_acts(&mut self, pad: u8, a: Action, now: f64) -> bool {
+        if !self.welcome && std::mem::take(&mut self.seats.free) {
             match self.here().map(String::from) {
                 Some(id) if self.seats.at.iter().all(Option::is_none) => _ = self.sit(pad, id),
                 _ => {}
             }
         }
+        let may = match &self.guide {
+            // One that was opened with the keyboard is for whoever has the dashboard.
+            Some(g) => g.by.map_or(self.has_dashboard(pad), |by| by == pad),
+            None => matches!(a, Action::Guide | Action::Power) || self.has_dashboard(pad),
+        };
+        if !may {
+            if self.guide.is_none() && self.toast.is_none() {
+                self.say("This is somebody else's dashboard. Press the Guide button for yours", now);
+            }
+            return false;
+        }
         (self.seats.acting, self.pad_used) = (Some(pad), Some(pad));
         true
+    }
+
+    /// Whether the dashboard that is there is that of this controller.
+    fn has_dashboard(&self, pad: u8) -> bool {
+        match self.here() {
+            _ if self.welcome => true,
+            Some(id) => self.pad_of(id) == Some(pad),
+            // While it asks who is playing after a start, that is for anyone who is not signed in yet.
+            None => self.seats.guest.map_or(self.seat(pad).is_none(), |g| g == pad),
+        }
     }
 
     /// Give a controller to someone. They are on no other one from then on. Returns whether that is new.
@@ -106,23 +124,21 @@ impl State {
         self.pads.as_ref().is_none_or(on).then_some(pad)
     }
 
-    /// Whose dashboard has to come up for the controller that does something now, if it is not there
-    /// already. `Some(None)` is that of a guest.
-    pub fn wanted(&self) -> Option<Option<String>> {
-        let who = self.seat(self.seats.acting?);
-        (who != self.here() && !self.welcome).then(|| who.map(String::from))
-    }
-
-    /// The same, for the Guide button: only when it opens the Guide.
+    /// Whose Guide the Guide button of this controller opens, if that is not the one with the dashboard.
+    /// `Some(None)` is a guest.
     pub fn wanted_by(&self, a: Action, now: f64) -> Option<Option<String>> {
-        self.wanted().filter(|_| a == Action::Guide && self.can_open_guide(now))
+        let pad = self.seats.acting.filter(|_| a == Action::Guide && !self.welcome && self.can_open_guide(now))?;
+        (!self.has_dashboard(pad)).then(|| self.seat(pad).map(String::from))
     }
 
     /// Controllers came or went. Windows gives one that comes back the first number that is free, so if more
     /// than one was off there is no telling which of them it is, and nobody plays as somebody else.
     pub(crate) fn pads_changed(&mut self, old: &Pads, new: &Pads, now: f64) {
-        for i in 0..SLOTS {
-            if old[i].is_some() && new[i].is_none() && self.guide.as_ref().is_some_and(|g| g.by == Some(i as u8 + 1)) {
+        for i in (0..SLOTS).filter(|&i| old[i].is_some() && new[i].is_none()) {
+            if self.seats.guest == Some(i as u8 + 1) {
+                self.seats.guest = None;
+            }
+            if self.guide.as_ref().is_some_and(|g| g.by == Some(i as u8 + 1)) {
                 // Nobody else could close it.
                 self.close_guide(true, now);
             }
@@ -153,24 +169,6 @@ impl State {
         }
         all
     }
-
-    /// Whether an Xbox 360 game may be started by what is being used now. A guest has to sign in, and
-    /// whoever has a controller of their own plays from their own dashboard.
-    pub(crate) fn may_play(&mut self, target: &str, now: f64) -> bool {
-        match self.wanted() {
-            None => !self.must_sign_in(now),
-            Some(None) => {
-                self.say("Sign in first", now);
-                self.open_people(now);
-                false
-            }
-            Some(Some(_)) => {
-                self.xbox.next = Some(target.into());
-                self.fx.push(Effect::PlayAsMe);
-                false
-            }
-        }
-    }
 }
 
 #[cfg(test)]
@@ -182,7 +180,7 @@ mod tests {
         pad::Battery,
         people::Person,
         shelf::Screen,
-        state::{Settings, tests::state},
+        state::{Effect, Settings, tests::state},
         xbox::{menu::tests::ready, work::{Ask, Id}},
     };
 
@@ -191,27 +189,24 @@ mod tests {
 
     /// What the window code does with a button of a controller.
     fn press(s: &mut State, pad: u8, a: Action, now: f64) -> Vec<Effect> {
-        if !s.pad_acts(pad) {
+        if !s.pad_acts(pad, a, now) {
             return vec![];
         }
         if let Some(w) = s.wanted_by(a, now) {
+            s.step_aside();
             come(s, w, now);
         }
-        if a == Action::Guide { s.guide_press(false, now) } else { s.input(a, now) }
+        match a {
+            Action::Guide => s.guide_press(false, now),
+            Action::Power => s.power_press(false, now),
+            _ => s.input(a, now),
+        }
         let mut fx = s.take_effects();
         for e in fx.clone() {
-            match e {
-                Effect::Switch(id) => come(s, Some(id), now),
-                Effect::PlayAsMe => {
-                    if let Some(w) = s.wanted() {
-                        come(s, w, now);
-                    }
-                    s.play_as_me(now);
-                }
-                _ => continue,
+            if let Effect::Switch(id) = e {
+                come(s, Some(id), now);
+                fx.extend(s.take_effects());
             }
-            s.interlude = None;
-            fx.extend(s.take_effects());
         }
         s.seats.acting = None;
         fx
@@ -262,17 +257,19 @@ mod tests {
         s.tick(now + 1.0);
         assert!(s.guide.is_none());
     }
+    /// From the Guide of a controller to its own dashboard.
+    fn home(s: &mut State, pad: u8, now: f64) {
+        press(s, pad, Action::Guide, now);
+        press(s, pad, Action::Search, now + 0.1);
+        s.tick(now + 1.0);
+        assert!(s.guide.is_none() && s.behind.is_none());
+    }
     fn halo(s: &mut State, pad: Option<u8>, now: f64) -> Vec<Ask> {
         if let Some(p) = pad {
-            assert!(s.pad_acts(p));
+            assert!(s.pad_acts(p, Action::Activate, now));
         }
         let r = s.find(HALO).unwrap();
         s.launch(r, now);
-        if s.fx.contains(&Effect::PlayAsMe) {
-            let w = s.wanted().unwrap();
-            come(s, w, now);
-            s.play_as_me(now);
-        }
         s.seats.acting = None;
         s.take_effects().into_iter().filter_map(|e| if let Effect::Xbox(a) = e { Some(a) } else { None }).collect()
     }
@@ -292,27 +289,94 @@ mod tests {
         let rows: Vec<String> = s.guide_rows().into_iter().map(|r| r.label).collect();
         assert!(rows.contains(&"Sign In (3 profiles)".into()) && rows.contains(&"Create Profile".into()), "{rows:?}");
         close(&mut s, 2, 5.0);
-        // Ann is still signed in on hers.
-        press(&mut s, 1, Action::Guide, 7.0);
+        // Ann is still signed in on hers, and has the dashboard she had.
         assert_eq!((s.here(), s.seat(1)), (Some(""), Some("")));
     }
 
     #[test]
-    fn everyone_gets_their_own_dashboard_with_their_own_guide() {
+    fn home_goes_to_the_dashboard_of_whoever_presses_it() {
         let mut s = two();
         assert_eq!((s.seat(1), s.seat(2), s.here()), (Some(""), Some("2"), Some("2")));
         for (pad, who, t) in [(1, "", 10.0), (2, "2", 20.0), (1, "", 30.0)] {
             press(&mut s, pad, Action::Guide, t);
-            assert_eq!((s.here(), s.guide.as_ref().unwrap().by), (Some(who), Some(pad)));
+            assert_eq!((s.here(), s.guide.as_ref().unwrap().by), (Some(who), Some(pad)), "it is their own Guide");
+            assert_ne!(s.behind.as_ref().unwrap().here(), Some(who), "over the dashboard of the other one");
             // Home, which is the first row.
             let fx = press(&mut s, pad, Action::Activate, t + 1.0);
-            assert!(fx.contains(&Effect::ShowLauncher));
+            assert!(fx.contains(&Effect::ShowLauncher) && fx.contains(&Effect::Pictures));
             s.tick(t + 3.0);
-            assert!(s.here() == Some(who) && s.guide.is_none());
+            assert!(s.here() == Some(who) && s.guide.is_none() && s.behind.is_none());
         }
-        // Other buttons do not bring up anything.
-        press(&mut s, 2, Action::Down, 40.0);
-        assert_eq!(s.here(), Some(""));
+    }
+
+    #[test]
+    fn a_guide_leaves_the_dashboard_of_somebody_else_as_it_is() {
+        let mut s = two();
+        (s.settings.accent, s.settings.gamertag) = ([1, 2, 3], "Ben".into());
+        let games = s.layout.tabs.iter().position(|t| t.key == "games").unwrap();
+        s.go_tab(games, 9.0);
+        s.open_people(9.0);
+        s.take_effects();
+        let turn = s.turn;
+        // Ann looks at her Guide, with the first entry and with the Guide button.
+        for (t, a) in [(10.0, Action::Back), (20.0, Action::Guide)] {
+            press(&mut s, 1, Action::Guide, t);
+            assert!(s.here() == Some("") && s.screens.is_empty() && s.settings.gamertag == "Ann");
+            let b = s.behind.as_ref().unwrap();
+            assert_eq!((b.here(), b.tab, b.screens.len(), b.settings.accent), (Some("2"), games, 1, [1, 2, 3]));
+            // The PC goes on in the meantime.
+            s.set_games(vec![]);
+            s.settings.download_artwork = false;
+            press(&mut s, 1, a, t + 1.0);
+            assert!(s.behind.is_some(), "until the Guide is gone");
+            s.tick(t + 2.0);
+            let fx = s.take_effects();
+            assert!(fx.contains(&Effect::SteppedBack), "{fx:?}");
+            assert_eq!((s.here(), s.tab, s.screens.len(), s.settings.accent, s.turn), (Some("2"), games, 1, [1, 2, 3], turn));
+            assert!(s.settings.gamertag == "Ben" && !s.settings.download_artwork && s.games.is_empty() && s.behind.is_none());
+            assert_eq!(s.people.list.iter().map(|p| &*p.name).collect::<Vec<_>>(), ["Ann", "Ben", "Cem"]);
+        }
+        // It is still Ben's, and only his.
+        let before = s.screens.len();
+        press(&mut s, 1, Action::Back, 30.0);
+        assert_eq!(s.screens.len(), before);
+        press(&mut s, 2, Action::Back, 31.0);
+        assert_eq!(s.screens.len(), before - 1);
+        // An answer for someone who has come later is not one for him.
+        press(&mut s, 1, Action::Guide, 40.0);
+        let ann = s.turn;
+        close(&mut s, 1, 41.0);
+        home(&mut s, 1, 43.0);
+        assert!(s.turn != ann && s.turn != turn);
+    }
+
+    #[test]
+    fn a_dashboard_is_only_for_its_own_controller() {
+        let mut s = two();
+        let (tab, focus) = (s.tab, s.focus.clone());
+        for a in [Action::Down, Action::NextTab, Action::Activate, Action::Search, Action::Options] {
+            for pad in [1, 3] {
+                assert!(press(&mut s, pad, a, 10.0).is_empty(), "{a:?}");
+            }
+        }
+        assert!(s.tab == tab && s.focus == focus && s.screens.is_empty());
+        assert!(toast(&s).contains("somebody else's dashboard"));
+        press(&mut s, 2, Action::NextTab, 11.0);
+        assert_ne!(s.tab, tab);
+        s.input(Action::PrevTab, 12.0);
+        assert_eq!(s.tab, tab, "the keyboard works everywhere");
+        // The dashboard of a guest is that of one controller too.
+        home(&mut s, 3, 20.0);
+        assert!(s.signed_out);
+        press(&mut s, 3, Action::NextTab, 22.0);
+        assert_ne!(s.tab, tab);
+        for pad in [1, 2, 4] {
+            press(&mut s, pad, Action::PrevTab, 23.0);
+            assert_ne!(s.tab, tab);
+        }
+        // Until that controller is gone. Then it is for any other guest, but not for those who have their own.
+        s.set_pads([ON, ON, None, ON], 24.0);
+        assert!(!s.pad_acts(1, Action::Down, 25.0) && s.pad_acts(4, Action::Down, 25.0));
     }
 
     #[test]
@@ -334,12 +398,12 @@ mod tests {
         // One that the keyboard opened is for the one with the dashboard, and shows the same dashboard.
         s.guide_press(false, 15.0);
         assert_eq!(s.here(), Some("2"));
-        assert!(!s.pad_acts(1) && s.pad_acts(2));
+        assert!(!s.pad_acts(1, Action::Down, 15.1) && s.pad_acts(2, Action::Down, 15.1));
         // The same for the power menu.
         close(&mut s, 2, 16.0);
-        s.pad_acts(1);
-        s.power_press(false, 18.0);
-        assert!(!s.pad_acts(2) && s.pad_acts(1));
+        press(&mut s, 1, Action::Power, 18.0);
+        assert!(s.guide.as_ref().unwrap().is_power() && s.here() == Some("2"));
+        assert!(!s.pad_acts(2, Action::Down, 19.0) && s.pad_acts(1, Action::Down, 19.0));
     }
 
     #[test]
@@ -354,28 +418,23 @@ mod tests {
 
     #[test]
     fn a_guest_cannot_start_an_xbox_360_game() {
-        // From their own dashboard, and from that of somebody else.
-        for own in [true, false] {
-            let mut s = two();
-            if own {
-                press(&mut s, 3, Action::Guide, 10.0);
-                close(&mut s, 3, 11.0);
-            }
-            assert_eq!(s.signed_out, own);
-            assert_eq!(halo(&mut s, Some(3), 13.0), []);
-            assert!(s.xbox.running.is_none() && matches!(s.screens.last(), Some(Screen::People(_))) && toast(&s) == "Sign in first");
-            // Cem signs in on it, and then may.
-            let Some(Screen::People(l)) = s.screens.last_mut() else { panic!() };
-            l.sel = 2;
-            press(&mut s, 3, Action::Activate, 14.0);
-            assert_eq!((s.seat(3), s.here()), (Some("3"), Some("3")));
-            assert!(matches!(&halo(&mut s, Some(3), 15.0)[..], [Ask::Start(_)]));
-        }
-        // Nor can they try one again that somebody else has started.
         let mut s = two();
-        s.pad_acts(3);
-        s.answer_xbox(crate::xbox::menu::Say::Again(HALO.into()), 10.0);
-        assert!(!s.take_effects().iter().any(|e| matches!(e, Effect::Xbox(Ask::Start(_)))) && matches!(s.screens.last(), Some(Screen::People(_))));
+        home(&mut s, 3, 10.0);
+        assert_eq!(halo(&mut s, Some(3), 13.0), []);
+        assert!(s.xbox.running.is_none() && matches!(s.screens.last(), Some(Screen::People(_))) && toast(&s) == "Sign in first");
+        // Cem signs in on it, and then may.
+        let Some(Screen::People(l)) = s.screens.last_mut() else { panic!() };
+        l.sel = 2;
+        press(&mut s, 3, Action::Activate, 14.0);
+        assert_eq!((s.seat(3), s.here()), (Some("3"), Some("3")));
+        assert!(matches!(&halo(&mut s, Some(3), 15.0)[..], [Ask::Start(_)]));
+        // Nor from the Guide over the dashboard of someone who has signed in.
+        let mut s = two();
+        press(&mut s, 3, Action::Guide, 10.0);
+        let r = s.find(HALO).unwrap();
+        s.guide_launch(r, 11.0);
+        assert!(!s.take_effects().iter().any(|e| matches!(e, Effect::Xbox(Ask::Start(_)))));
+        assert!(s.signed_out && s.behind.is_none() && matches!(s.screens.last(), Some(Screen::People(_))));
     }
 
     #[test]
@@ -387,16 +446,12 @@ mod tests {
         assert_eq!((tags, g.id.gamertag.as_str(), g.xinput), (vec!["Ann", "Ben", "", ""], "Ben", true));
         assert_eq!(s.xbox.players, ["", "2"]);
 
-        // From somebody else's dashboard, or that of a guest, it is their own that comes up.
-        for guest in [false, true] {
-            let mut s = two();
-            if guest {
-                press(&mut s, 3, Action::Guide, 10.0);
-                close(&mut s, 3, 11.0);
-            }
-            let a = halo(&mut s, Some(1), 13.0);
-            assert!(matches!(&a[..], [Ask::Start(g)] if g.id.gamertag == "Ann") && s.here() == Some(""), "{a:?}");
-        }
+        // From the Guide over somebody else's dashboard it is started as whoever has the Guide.
+        let mut s = two();
+        press(&mut s, 1, Action::Guide, 10.0);
+        let r = s.find(HALO).unwrap();
+        s.guide_launch(r, 11.0);
+        assert!(s.take_effects().iter().any(|e| matches!(e, Effect::Xbox(Ask::Start(g)) if g.id.gamertag == "Ann")) && s.here() == Some(""));
         // With the keyboard it is whoever has the dashboard, also without a controller.
         let mut s = three();
         s.set_pads([None; 4], 1.0);
@@ -446,10 +501,7 @@ mod tests {
     }
 
     #[test]
-    fn signing_out_is_for_one_controller_and_leaves_the_game_of_the_others() {
-        let mut s = two();
-        halo(&mut s, Some(2), 10.0);
-        s.live.starting = None;
+    fn signing_out_ends_the_xbox_360_game_of_whoever_plays_it() {
         let out = |s: &mut State, pad, now| {
             press(s, pad, Action::Guide, now);
             press(s, pad, Action::Details, now + 0.1);
@@ -459,15 +511,25 @@ mod tests {
             s.tick(now + 2.0);
             (note, fx.contains(&Effect::Xbox(Ask::Stop(HALO.into()))))
         };
-        // Someone who came later and does not play in it.
-        sign_in(&mut s, 3, 2, 20.0);
-        let (note, ended) = out(&mut s, 3, 30.0);
-        assert!(!ended && note.contains("stay open"), "{note}");
-        let (note, ended) = out(&mut s, 2, 40.0);
-        assert!(!ended && note.contains("Halo 3 stays open for the others"), "{note}");
-        assert_eq!((s.seat(1), s.seat(2), s.signed_out), (Some(""), None, true));
-        let (note, ended) = out(&mut s, 1, 50.0);
-        assert!(ended && note.contains("Halo 3 will be closed"), "the last one: {note}");
+        // Whoever started it, and whoever only plays along.
+        for pad in [2, 1] {
+            let mut s = two();
+            halo(&mut s, Some(2), 10.0);
+            s.live.starting = None;
+            // Someone who came later and does not play in it.
+            sign_in(&mut s, 3, 2, 20.0);
+            let (note, ended) = out(&mut s, 3, 30.0);
+            assert!(!ended && note.contains("stay open"), "{note}");
+            let (note, ended) = out(&mut s, pad, 40.0);
+            assert!(ended && note.contains("Halo 3 will be closed"), "{note}");
+            assert_eq!((s.seat(pad), s.seat(3 - pad).is_some()), (None, true), "the other one is still signed in");
+        }
+        // Over the dashboard of somebody else, that is what is left.
+        let mut s = two();
+        out(&mut s, 1, 10.0);
+        assert_eq!((s.seat(1), s.here(), s.signed_out), (None, Some("2"), false));
+        out(&mut s, 2, 20.0);
+        assert!(s.signed_out && s.seat(2).is_none());
     }
 
     #[test]
@@ -496,9 +558,9 @@ mod tests {
         s.set_pads([ON, None, ON, None], 13.0);
         assert_eq!((s.seat(1), s.seat(2)), (None, None));
         assert!(toast(&s).contains("not certain"));
-        press(&mut s, 1, Action::Down, 14.0);
-        assert_eq!(s.seat(1), None, "nor does it get whoever has the dashboard");
-        assert_eq!(halo(&mut s, Some(1), 15.0), []);
+        assert!(!s.pad_acts(1, Action::Down, 14.0), "it does not get whoever has the dashboard");
+        press(&mut s, 1, Action::Guide, 15.0);
+        assert!(s.signed_out && s.seat(1).is_none());
     }
 
     #[test]
@@ -512,7 +574,7 @@ mod tests {
         // It asks who is playing, and until then nobody is signed in: not even on the first controller.
         s.become_guest(0.0);
         s.open_people(0.0);
-        s.pad_acts(1);
+        assert!(s.pad_acts(1, Action::Down, 0.5) && s.pad_acts(2, Action::Down, 0.5), "anyone may answer");
         s.input(Action::Back, 1.0);
         assert!(s.signed_out && s.seat(1).is_none());
     }

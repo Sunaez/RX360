@@ -5,15 +5,18 @@ there instead.
 
 ## 0.8.8
 
-- **Everyone has a controller of their own.** Sign in with your controller, and its Guide button brings up your Guide
-  and your dashboard. On a controller nobody has signed in on, it offers to sign in or to make a profile. A profile is
-  only ever on one controller, and all of this is forgotten when RX360 is closed.
-- While somebody's Guide is open, only their controller works in it. The keyboard always does.
+- **Everyone has a controller of their own.** Sign in with your controller, and its Guide button opens your Guide. On a
+  controller nobody has signed in on, it offers to sign in or to make a profile. A profile is only ever on one controller,
+  and all of this is forgotten when RX360 is closed.
+- **Everyone has a dashboard of their own.** Your Guide opens over whatever is there, and Home goes to your dashboard.
+  Only your controller works in your Guide and on your dashboard. The keyboard always does.
+- **Xbox 360 games stand still behind the Guide and the dashboard**, as they went on listening to the controllers. Settings
+  > Launching > Pause behind the Guide does that for all games, or for none.
 - **Xbox 360 games know everyone who is signed in**, each on their own controller, with their own saved games and
   achievements. Before, only one profile was signed in, always as the first player. Who comes later is known from the next
   start of a game.
 - An Xbox 360 game cannot be started by a guest.
-- Signing out while others play the same Xbox 360 game leaves it open for them.
+- Signing out ends an Xbox 360 game that you play, also if others play it too.
 - With more than one profile, nobody is signed in until someone is chosen. Going back from that question used to open the
   dashboard of whoever was there last.
 - PlayStation and Switch controllers are left alone while there is an Xbox one, so that a PlayStation controller that a

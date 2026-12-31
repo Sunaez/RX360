@@ -99,7 +99,8 @@ impl State {
     /// Forget what belongs to an account or a person, as there is another one now.
     pub(crate) fn start_afresh(&mut self) {
         // Answers that are still on their way are for the one before.
-        self.turn += 1;
+        self.last_turn += 1;
+        self.turn = self.last_turn;
         (self.friends, self.achievements) = Default::default();
         self.follow_steam();
         if self.steam_id().is_none() {

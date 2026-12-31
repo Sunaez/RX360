@@ -79,6 +79,7 @@ pub enum Reply {
     Failed(&'static str),
 }
 
+#[derive(Clone)]
 pub enum Stage {
     /// There is no key yet, or it was refused.
     NeedKey { refused: bool },
@@ -88,6 +89,7 @@ pub enum Stage {
     Failed(&'static str),
 }
 
+#[derive(Clone)]
 pub struct Picker {
     pub game: Game,
     pub kind: Kind,

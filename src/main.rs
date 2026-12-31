@@ -262,6 +262,8 @@ struct App {
     warm: bool,
     main_focus: bool,
     overlay_focus: bool,
+    /// When games are to stand still, or to go on.
+    hold: Option<(f64, bool)>,
     /// What was in front when the Guide opened.
     front: Option<platform::Front>,
     /// Nothing of the launcher can be seen, so nothing needs drawing.
@@ -591,6 +593,7 @@ impl App {
         let t = self.now();
         let open = recall::running(&now.windows, &self.state.games, &self.state.apps, &mut self.launches, now.steam);
         let asking = self.launches.last().and_then(|l| recall::asking(&now.windows, l));
+        let open = still_there(open, &self.state.live.open, &platform::held());
         self.state.set_open(open, asking, now.elsewhere, t);
     }
 
@@ -617,7 +620,7 @@ impl App {
         self.load_pictures();
     }
 
-    /// Bring up the dashboard of a controller, or that of a guest, without any ceremony.
+    /// Someone else has the Guide now, or a guest, without any ceremony.
     fn come(&mut self, who: Option<String>) {
         let (now, before) = (self.now(), self.state.interlude);
         match who {
@@ -721,8 +724,24 @@ impl App {
     }
 
     fn set_focus(&mut self, main: bool, overlay: bool) {
+        let (had, has) = (self.main_focus || self.overlay_focus, main || overlay);
         (self.main_focus, self.overlay_focus) = (main, overlay);
-        self.live.store(main || overlay, Ordering::Relaxed);
+        self.live.store(has, Ordering::Relaxed);
+        if had != has {
+            self.hold_games(has);
+        }
+    }
+
+    /// Whoever uses the Guide or the dashboard does not play at the same time. A game gets a moment to notice
+    /// that it is not in front any more, and the Guide one to get from its own window to the dashboard.
+    fn hold_games(&mut self, on: bool) {
+        self.hold = Some((self.now() + if on { 0.15 } else { 0.1 }, on));
+    }
+
+    /// Games go on at once, to be shown or to close.
+    fn let_go(&mut self) {
+        self.hold = None;
+        platform::let_go();
     }
 
     fn act(&mut self, a: Action, el: &ActiveEventLoop) {
@@ -732,8 +751,9 @@ impl App {
             self.state.tick(now);
             self.effects(el);
             self.state.dark = platform::dark_apps();
-            // Everyone has a Guide and a dashboard of their own.
+            // Everyone has a Guide of their own. The dashboard behind it stays until they go to theirs.
             if let Some(who) = self.state.wanted_by(a, now) {
+                self.state.step_aside();
                 self.come(who);
             }
             if a == Action::Guide { self.state.guide_press(!self.main_focus, now) } else { self.state.power_press(!self.main_focus, now) }
@@ -750,7 +770,6 @@ impl App {
     }
 
     fn effects(&mut self, el: &ActiveEventLoop) {
-        let mut again = false;
         for e in self.state.take_effects() {
             let now = self.now();
             match e {
@@ -807,6 +826,7 @@ impl App {
                     }
                 }
                 Effect::Enter { window, hide } => {
+                    self.let_go();
                     platform::resume(window);
                     if hide {
                         self.minimise();
@@ -814,11 +834,13 @@ impl App {
                 }
                 Effect::Hide => self.minimise(),
                 Effect::Close(windows) => {
+                    self.let_go();
                     if !platform::close(&windows) {
                         self.state.close_refused(now);
                     }
                 }
                 Effect::End(windows) => {
+                    self.let_go();
                     if !platform::end(&windows) {
                         self.state.close_refused(now);
                     }
@@ -835,12 +857,12 @@ impl App {
                     self.become_person(id);
                     return self.effects(el);
                 }
-                Effect::PlayAsMe => {
-                    if let Some(who) = self.state.wanted() {
-                        self.come(who);
-                    }
-                    self.state.play_as_me(now);
-                    again = true;
+                Effect::SteppedBack => {
+                    self.home = people::home(&self.dir, &self.state.people.current);
+                    self.save_people();
+                    self.use_sounds();
+                    self.restyle();
+                    self.load_pictures();
                 }
                 Effect::AddPerson(new) => {
                     self.state.note_name();
@@ -1071,7 +1093,12 @@ impl App {
                         self.state.update_failed();
                     }
                 }
-                Effect::Xbox(ask) => self.xbox(ask),
+                Effect::Xbox(ask) => {
+                    if matches!(ask, xbox::work::Ask::Stop(_)) {
+                        self.let_go();
+                    }
+                    self.xbox(ask);
+                }
                 Effect::Export => {
                     let name = self.state.gamertag();
                     let Some(who) = self.state.people.list.iter().find(|p| p.id == self.state.people.current).cloned() else { continue };
@@ -1113,13 +1140,16 @@ impl App {
                         if let Err(e) = self.open_overlay(el) {
                             note!(Error, "guide", "the Guide has no window over the game"; error = e);
                             self.state.guide = None;
+                            self.state.step_back();
                         }
+                        self.hold_games(true);
                     }
                 }
                 Effect::GuideGone { back_to_game } => {
                     let _ = self.media.send(media::Ask::Watch(false));
                     let front = self.front.take();
                     if back_to_game && let Some(f) = front {
+                        self.let_go();
                         platform::resume(f.window);
                     }
                     if let Some(g) = &mut self.gfx {
@@ -1150,9 +1180,6 @@ impl App {
                 Effect::Media(k) => drop(self.media.send(media::Ask::Press(k))),
                 Effect::Exit => el.exit(),
             }
-        }
-        if again {
-            self.effects(el);
         }
     }
 
@@ -1246,6 +1273,10 @@ impl App {
             let own = find_pictures(&people::home(&self.dir, &p.id)).remove("gamer").map(PathBuf::from);
             let steam = p.linked().filter(|_| !p.plain).and_then(|id| s.accounts.iter().find(|a| a.id == id)?.profile.picture.clone());
             p.picture = own.or(steam);
+        }
+        // The dashboard is still that of somebody else.
+        if s.behind.is_some() {
+            return;
         }
         // With nobody signed in it looks as it did when it was new.
         self.pictures = if s.signed_out { HashMap::new() } else { find_pictures(&self.home) };
@@ -1599,11 +1630,15 @@ impl ApplicationHandler<Msg> for App {
         match m {
             Msg::Hotkey => self.act(Action::Guide, el),
             Msg::Pad(input::Event::Action(a, pad)) => {
-                // Nothing happens while the Guide of somebody else is open.
-                if self.state.pad_acts(pad) {
+                // Nothing happens in the Guide or on the dashboard of somebody else.
+                let now = self.now();
+                if self.state.pad_acts(pad, a, now) {
                     self.show_pointer(false);
                     self.act(a, el);
                     self.state.seats.acting = None;
+                } else {
+                    // It may have been told why.
+                    self.redraw();
                 }
             }
             Msg::Pad(input::Event::Pads(p)) => {
@@ -1654,7 +1689,17 @@ impl ApplicationHandler<Msg> for App {
                 self.redraw();
             }
             // An answer to someone who is not here any more.
-            Msg::Friends(turn, _) | Msg::Achievements(turn, _) if turn != self.state.turn => {}
+            Msg::Friends(turn, _) | Msg::Achievements(turn, _) if turn != self.state.turn => {
+                let now = self.now();
+                // Unless they only wait behind the Guide of somebody else.
+                if let Some(b) = self.state.behind.as_mut().filter(|b| b.turn == turn) {
+                    match m {
+                        Msg::Friends(_, f) => b.friends_reply(f, now),
+                        Msg::Achievements(_, r) => b.achievements_reply(r, now),
+                        _ => {}
+                    }
+                }
+            }
             Msg::Friends(_, f) => {
                 let now = self.now();
                 self.state.friends_reply(f, now);
@@ -1795,7 +1840,7 @@ impl ApplicationHandler<Msg> for App {
                 // Switching to something else puts the Guide away.
                 if had && !f && self.state.guide.as_ref().is_some_and(|g| g.over_game == overlay) {
                     let now = self.now();
-                    self.state.close_guide(false, now);
+                    self.state.put_guide_away(false, now);
                 }
                 if f && !overlay && std::mem::take(&mut self.adding) {
                     self.find_own();
@@ -1914,6 +1959,10 @@ impl ApplicationHandler<Msg> for App {
                 self.redraw();
             }
         }
+        if let Some((_, on)) = self.hold.filter(|h| now >= h.0) {
+            self.hold = None;
+            if on { platform::hold(&self.state.to_hold()) } else { platform::let_go() }
+        }
         // Not while it is still being moved.
         if self.placed.is_some_and(|t| now > t + 1.0) {
             self.check_save();
@@ -1936,6 +1985,9 @@ impl ApplicationHandler<Msg> for App {
         if self.booting {
             next = next.min(now + 0.4);
         }
+        if let Some((t, _)) = self.hold {
+            next = next.min(t);
+        }
         if let Some(t) = self.placed {
             next = next.min(t + 1.01);
         }
@@ -1946,11 +1998,24 @@ impl ApplicationHandler<Msg> for App {
     }
 
     fn exiting(&mut self, _: &ActiveEventLoop) {
+        platform::let_go();
         if self.placed.is_some() {
             self.check_save();
         }
         self.saver.finish();
     }
+}
+
+/// What is open, and what was open and now stands still, which can seem to have no window.
+fn still_there(mut open: Vec<play::Open>, before: &[play::Open], held: &[isize]) -> Vec<play::Open> {
+    let is_held = |o: &&play::Open| o.windows.iter().any(|w| held.contains(w));
+    for (i, o) in before.iter().enumerate().filter(|(_, o)| is_held(o)) {
+        if !open.iter().any(|n| n.windows.iter().any(|w| o.windows.contains(w))) {
+            open.retain(|n| !(n.is(&o.title, o.target.as_deref()) && n.windows.is_empty()));
+            open.insert(i.min(open.len()), o.clone());
+        }
+    }
+    open
 }
 
 /// The folder the sounds of a set are in.
@@ -1988,6 +2053,7 @@ fn main() {
     note!(Info, "start", "RX360 starts"; version = env!("CARGO_PKG_VERSION"), system = platform::system(), language = platform::language(), arguments = args.join(" "));
     let folder = dir.clone();
     std::panic::set_hook(Box::new(move |p| {
+        platform::let_go();
         note!(Error, "crash", "RX360 stopped working"; why = p);
         report(&folder, &format!("RX360 stopped working.\n\n{p}"));
     }));
@@ -2095,6 +2161,7 @@ fn main() {
         warm: false,
         main_focus: !background,
         overlay_focus: false,
+        hold: None,
         front: None,
         hidden: background,
         booting: has("--boot"),
@@ -2130,6 +2197,16 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_game_that_stands_still_is_still_open() {
+        let game = |t: &str, windows: &[isize]| play::Open { title: t.into(), target: Some(t.into()), windows: windows.to_vec(), ..Default::default() };
+        let before = [game("a", &[1]), game("b", &[2])];
+        assert_eq!(still_there(vec![], &before, &[1]), [game("a", &[1])], "the other one has closed");
+        assert_eq!(still_there(vec![game("c", &[3]), game("a", &[])], &before, &[1]), [game("a", &[1]), game("c", &[3])]);
+        assert_eq!(still_there(vec![game("a", &[1])], &before, &[1]), [game("a", &[1])]);
+        assert!(still_there(vec![], &before, &[]).is_empty());
+    }
 
     #[test]
     fn a_window_only_goes_back_to_where_it_can_be_seen() {

@@ -101,10 +101,23 @@ impl Default for Style {
     }
 }
 
-fn layers(s: &State) -> Layers {
+fn style(s: &State) -> Style {
     let s = &s.settings;
-    let style = Style { larger: s.text_size.clamp(100, 130) as f64 / 100.0, contrast: s.high_contrast, buttons: s.buttons };
+    Style { larger: s.text_size.clamp(100, 130) as f64 / 100.0, contrast: s.high_contrast, buttons: s.buttons }
+}
+
+fn layers(s: &State) -> Layers {
+    let style = style(s);
     std::array::from_fn(|_| Layer { style, ..Default::default() })
+}
+
+/// The gamer picture of whoever has the Guide.
+fn guide_picture(s: &State, pics: Pictures) -> Option<String> {
+    if s.behind.is_none() {
+        return pics("gamer");
+    }
+    let p = s.people.list.iter().find(|p| Some(&*p.id) == s.here())?;
+    Some(p.picture.as_ref()?.to_string_lossy().into_owned())
 }
 
 /// What is drawn over one another. Within a layer, letters are over everything that is not one. So what
@@ -756,17 +769,20 @@ const TAB_FAINT: f32 = 0.7;
 
 /// The dashboard, raised tiles, what asks for something, and then the Guide and messages on top.
 pub fn build(s: &State, pics: Pictures, now: f64) -> Layers {
+    // The Guide may be that of somebody else.
+    let (me, s) = (s, s.behind.as_deref().unwrap_or(s));
     let mut out = layers(s);
+    out[3].style = style(me);
     let [base, top, over, last, front] = &mut out;
     let full = Group { x: 0.0, y: 0.0, s: 1.0, a: 1.0, clip: HUGE };
     // Behind the launch screen nothing has to be drawn. The game needs the graphics card now.
     if s.live.starting.as_ref().is_some_and(|x| x.leaving.is_none() && now >= x.opened + crate::play::STARTING_IN) {
         screens::starting(base, s, pics, now);
-        if s.guide.as_ref().is_some_and(|g| !g.over_game) {
-            guide(last, s, pics("gamer"), now);
+        if me.guide.as_ref().is_some_and(|g| !g.over_game) {
+            guide(last, me, guide_picture(me, pics), now);
         }
-        toast(last, s, now);
-        crate::interlude::draw(front, s, pics("gamer"), now);
+        toast(last, me, now);
+        crate::interlude::draw(front, me, pics("gamer"), now);
         return out;
     }
 
@@ -900,12 +916,12 @@ pub fn build(s: &State, pics: Pictures, now: f64) -> Layers {
         screens::question(over, s, now);
     }
     screens::starting(over, s, pics, now);
-    if s.guide.as_ref().is_some_and(|g| !g.over_game) {
-        guide(last, s, pics("gamer"), now);
+    if me.guide.as_ref().is_some_and(|g| !g.over_game) {
+        guide(last, me, guide_picture(me, pics), now);
     }
-    toast(last, s, now);
-    crate::interlude::draw(front, s, pics("gamer"), now);
-    if let Some(m) = &s.meter {
+    toast(last, me, now);
+    crate::interlude::draw(front, me, pics("gamer"), now);
+    if let Some(m) = &me.meter {
         last.fill(&full, [8.0, 8.0, 620.0, 26.0], [0.0, 0.0, 0.0, 0.75]);
         last.raw(&full, m, 14.0, 400, WHITE, 16.0, 11.0, Align::Left, 604.0, 1);
     }
@@ -933,7 +949,7 @@ fn lights(l: &mut Layer, s: &State, g: &Group, c: Rgba) {
 /// The Guide alone, for its own see-through window over a game.
 pub fn build_overlay(s: &State, pics: Pictures, now: f64) -> Layers {
     let mut out = layers(s);
-    guide(&mut out[0], s, pics("gamer"), now);
+    guide(&mut out[0], s, guide_picture(s, pics), now);
     toast(&mut out[3], s, now);
     out
 }

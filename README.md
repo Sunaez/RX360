@@ -222,9 +222,10 @@ Settings > Profile, signs one profile in without asking. Profiles have no passwo
 its files to `%APPDATA%\RX360\profiles\removed`.
 
 **Everyone has a controller of their own.** You sign in on the controller you choose your profile with, and are on no
-other one while that is on. Its Guide button brings up your Guide and your dashboard. On a controller nobody has signed
-in on, it brings up those of a guest, with Sign In and Create Profile. While somebody's Guide is open, the other
-controllers do nothing in RX360. The keyboard and the mouse always work, on the dashboard that is there.
+other one while that is on. Its Guide button opens your Guide, also over the dashboard of somebody else, which stays the
+way it is. Home, or anything else on the dashboard, goes to your own. On a controller nobody has signed in on, the Guide
+is that of a guest, with Sign In and Create Profile. A Guide and a dashboard only listen to the controller of whoever
+they belong to. The keyboard and the mouse always work, on whatever is there.
 
 - With one profile, or with Auto Sign-In, the first controller that is used is that of whoever is signed in.
 - Which controller is whose is forgotten when RX360 is closed. A controller that turns itself off keeps its profile, but if
@@ -241,8 +242,8 @@ skips the first two, and Settings > Accessibility > Animations makes them faster
 
 In the Guide, **X** signs out, after asking, and only on that controller. Signed out, the Guide offers to sign in or to make a new profile, and
 **X** signs in. Signed out, the dashboard has its first look again and shows nothing of whoever was there. An Xbox 360
-game that is running is ended when you sign out, as it would go on saving to that profile; RX360 says so first. It stays open if
-somebody else who is signed in plays it too. Other games stay open. **Y** goes to Home. At the top of the Guide is the number of the
+game that is running is ended when you sign out, as it would go on saving to that profile, also if
+others play it too; RX360 says so first. Other games stay open. **Y** goes to Home. At the top of the Guide is the number of the
 controller you are using: Xbox controllers have the number Windows gives them, and others, which only work
 without an Xbox one, get the next free one.
 
@@ -303,7 +304,10 @@ Profile, Home, Music and Settings, are always all in view. Left and right change
   volume. It works with players that tell Windows what they play, such as Spotify and most browsers.
 - Over a game, use Ctrl+Alt+G, or the Guide button or Back + Start on an Xbox controller. Other
   controllers can open it only while the launcher is in front.
-- RX360 cannot take the other controllers away from a game: one that listens while it is behind the Guide still gets them.
+- Games listen to the controllers even when they are not in front. So an Xbox 360 game stands still while the Guide or the
+  dashboard is used, for everyone who plays it, and goes on when you go back to it. Settings > Launching > Pause behind
+  the Guide does the same for all games, or for none. Games played online may drop the connection, and some with
+  protection against cheating cannot be paused. Apps are never paused.
 - It cannot appear over games in exclusive full screen. Use borderless or windowed mode for those.
 - Windows Game Bar and Steam also react to the Guide button. Turn that off in their settings, or use
   Back + Start.

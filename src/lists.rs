@@ -16,6 +16,7 @@ pub const ROWS: usize = 10;
 /// Friends side by side, and rows of them on screen.
 pub const FRIENDS: (usize, usize) = (3, 5);
 
+#[derive(Clone)]
 pub struct List {
     pub sel: usize,
     /// In rows.
@@ -83,6 +84,7 @@ pub enum EntryFor {
 }
 
 /// A text box with the on-screen keyboard under it.
+#[derive(Clone)]
 pub struct Entry {
     pub what: EntryFor,
     pub text: String,
@@ -117,6 +119,7 @@ pub enum Answer {
     Xbox(crate::xbox::menu::Say),
 }
 
+#[derive(Clone)]
 pub struct Question {
     pub title: String,
     pub text: String,

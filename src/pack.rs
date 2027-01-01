@@ -1,10 +1,11 @@
 //! One file with everything that belongs to one person, to take along to another PC: the look, the pins
-//! and history, their pictures, and their saved games of the Xbox 360. It is an ordinary ZIP archive, in
+//! and history, their pictures, and their saved games of the Xbox 360 and the PS2. It is an ordinary ZIP archive, in
 //! which nothing is made smaller. Keys, and what is about the PC, stay behind.
 use crate::{
     library::{Book, save, unix_now},
     lists::{Answer, File, Question},
     note, people,
+    ps2::{card, pcsx2},
     state::{Effect, Settings, State},
     t,
     xbox::{
@@ -23,10 +24,13 @@ use std::{
 
 /// What says that a file is one of these.
 const NOTE: &str = "rx360-profile.json";
-const FORMAT: u32 = 1;
+/// Since 2 there can be memory cards in it, which the versions before do not know.
+const FORMAT: u32 = 2;
 const SETTINGS: &str = "settings.json";
 const BOOK: &str = "library.json";
 const SAVES: &str = "saves/";
+/// The memory cards for PS2 games.
+const CARDS: &str = "ps2/";
 const TILES: &str = "tiles/";
 /// As much as such an archive can hold, less the room for the list at its end.
 const MOST: u64 = u32::MAX as u64 - MOST_LIST;
@@ -161,8 +165,16 @@ pub fn export(dir: &Path, who: &people::Person, name: &str, content: &Path) -> R
     if let Some(p) = wrong.first() {
         return Err(p.words());
     }
-    let about = Note { rx360: env!("CARGO_PKG_VERSION").into(), format: FORMAT, name: name.into(), plain: who.plain, xbox: who.xbox.clone().filter(|x| Xuid::parse(&x.xuid).is_some()) };
     let mut files = vec![];
+    for (n, p) in card::NAMES.map(|n| (n, pcsx2::cards(dir, &who.id).join(n))) {
+        if p.is_dir() {
+            below(&p, &format!("{CARDS}{n}/"), &mut files).map_err(|e| e.to_string())?;
+        } else if card::is_card(&p) && !card::is_blank(&p) {
+            files.push((format!("{CARDS}{n}"), p));
+        }
+    }
+    let format = if files.is_empty() { 1 } else { FORMAT };
+    let about = Note { rx360: env!("CARGO_PKG_VERSION").into(), format, name: name.into(), plain: who.plain, xbox: who.xbox.clone().filter(|x| Xuid::parse(&x.xuid).is_some()) };
     if home.is_dir() {
         for (n, p) in fs::read_dir(&home).into_iter().flatten().flatten().filter_map(|e| Some((e.file_name().to_str()?.to_string(), e.path()))) {
             files.extend((p.is_file() && is_picture(&n)).then_some((n, p)));
@@ -274,7 +286,8 @@ impl Pack {
                 return Err(bad(&format!("{:?} does not belong in it", p.name)));
             }
             let mine = matches!(&*p.name, NOTE | SETTINGS | BOOK) || is_picture(&p.name);
-            if !mine && !p.name.starts_with(SAVES) || mine && p.len > LARGE {
+            let card = card::NAMES.iter().any(|n| p.name.strip_prefix(CARDS).and_then(|c| c.strip_prefix(n)).is_some_and(|r| r.is_empty() || r.starts_with('/')));
+            if !mine && !card && !p.name.starts_with(SAVES) || mine && p.len > LARGE {
                 return Err(bad(&format!("{:?} does not belong in it", p.name)));
             }
             parts.push(p);
@@ -301,7 +314,7 @@ impl Pack {
         }
         let mut pack = Self { note: Note::default(), file: file.into(), parts };
         pack.note = serde_json::from_slice(&pack.get(NOTE)?.ok_or(bad("it does not say that it is a profile"))?)?;
-        if pack.note.format != FORMAT {
+        if !(1..=FORMAT).contains(&pack.note.format) {
             return Err(io::Error::other(t!("That profile was made by a newer RX360. Update this one first.")));
         }
         if pack.note.xbox.as_ref().is_some_and(|x| Xuid::parse(&x.xuid).is_none()) || pack.xuid().is_none() && pack.saves().next().is_some() {
@@ -343,6 +356,42 @@ impl Pack {
 
     fn saves(&self) -> impl Iterator<Item = &Part> {
         self.parts.iter().filter(|p| p.name.starts_with(SAVES))
+    }
+
+    fn cards(&self) -> impl Iterator<Item = &Part> {
+        self.parts.iter().filter(|p| p.name.starts_with(CARDS))
+    }
+
+    /// Put the memory cards where PCSX2 looks for those of this one. If there are some already, a copy is kept.
+    pub fn put_cards(&self, dir: &Path, who: &str) -> Result<usize, String> {
+        if self.cards().next().is_none() {
+            return Ok(0);
+        }
+        let at = pcsx2::cards(dir, who);
+        let new = at.with_extension("new");
+        let words = |e: io::Error| e.to_string();
+        let write = || {
+            if new.exists() {
+                fs::remove_dir_all(&new).map_err(words)?;
+            }
+            let mut n = 0;
+            for p in self.cards() {
+                let to = new.join(&p.name[CARDS.len()..]);
+                fs::create_dir_all(to.parent().unwrap_or(&new)).map_err(words)?;
+                self.copy(p, &mut fs::File::create(to).map_err(words)?).map_err(words)?;
+                n += 1;
+            }
+            if at.exists() {
+                pcsx2::back_up(dir, "before other memory cards are put in")?;
+            }
+            for c in card::NAMES.iter().filter(|c| new.join(c).exists()) {
+                card::put(&new.join(c), &at, if *c == card::NAMES[0] { 0 } else { 1 })?;
+            }
+            Ok(n)
+        };
+        let r = write().inspect_err(|e: &String| note!(Error, "profile.import", "the memory cards were not put in"; why = e));
+        let _ = fs::remove_dir_all(&new);
+        r
     }
 
     pub fn xuid(&self) -> Option<Xuid> {
@@ -415,7 +464,7 @@ impl Pack {
 impl State {
     /// Whether a game that is being played could change the saved games in the meantime.
     fn busy_saving(&mut self, now: f64) -> bool {
-        let Some((_, title)) = &self.xbox.running else { return false };
+        let Some((_, title)) = self.xbox.running.as_ref().or(self.ps2.running.as_ref()) else { return false };
         let text = t!("Close {} first", title);
         self.say(text, now);
         true
@@ -441,10 +490,10 @@ impl State {
         }
         let same = |x: &Id| Xuid::parse(&x.xuid).is_some() && Xuid::parse(&x.xuid) == p.xuid();
         match self.people.list.iter().position(|q| q.xbox.as_ref().is_some_and(same)) {
-            Some(i) if p.saves().next().is_some() => {
+            Some(i) if p.saves().next().is_some() || p.cards().next().is_some() => {
                 self.question = Some(Question {
                     title: t!("{} is on this PC already", self.person_name(i)),
-                    text: t!("Use the saved games from the file instead of the ones here? The ones here are copied to the folder xenia\\backups first."),
+                    text: t!("Use the saved games from the file instead of the ones here? A copy of the ones here is kept."),
                     answers: vec![("Use those in the file", Answer::Import(p)), ("Keep the ones here", Answer::Nothing)],
                     sel: 1,
                     opened: now,
@@ -602,7 +651,10 @@ mod tests {
             (vec![note, ("tiles/x/y.png", b"")], odd),
             (vec![(NOTE, br#"{"format":1,"xbox":{"xuid":"../../x"}}"#)], odd),
             (vec![(NOTE, br#"{"format":1}"#), ("saves/a", b"1")], odd),
-            (vec![(NOTE, br#"{"format":2}"#)], "newer RX360"),
+            (vec![(NOTE, br#"{"format":3}"#)], "newer RX360"),
+            (vec![note, ("ps2/../a", b"1")], odd),
+            (vec![note, ("ps2/Mcd003.ps2", b"1")], odd),
+            (vec![note, ("ps2/Mcd001.ps2x", b"1")], odd),
         ] {
             let e = Pack::open(&made(&d, &files)).unwrap_err();
             assert!(e.contains(why), "{:?}: {e}", files.iter().map(|f| f.0).collect::<Vec<_>>());

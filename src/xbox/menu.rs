@@ -23,13 +23,13 @@ use std::{collections::HashMap, path::PathBuf};
 
 const HOME: &str = "https://github.com/A1eNaz/Xenia-Game-Settings/wiki";
 /// Microsoft's own address for what programs made with its tools need, Xenia among them.
-const RUNTIME: &str = "https://aka.ms/vc14/vc_redist.x64.exe";
+pub(crate) const RUNTIME: &str = "https://aka.ms/vc14/vc_redist.x64.exe";
 /// What Windows says when that is missing.
-const NO_RUNTIME: i32 = 0xC000_0135u32 as i32;
+pub(crate) const NO_RUNTIME: i32 = 0xC000_0135u32 as i32;
 /// A game that ends sooner than this, in seconds, and with an error, most likely never got going.
-const EARLY: u64 = 120;
+pub(crate) const EARLY: u64 = 120;
 /// Seconds between the window and the program going, from which on someone must have closed it.
-const ORDERLY: f64 = 0.8;
+pub(crate) const ORDERLY: f64 = 0.8;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Stage {
@@ -130,7 +130,7 @@ pub const ONE_GAME: &[Item] = &[
 pub const FORM: &[Item] = &[Item::Xbox(Row::Gamertag), Item::Xbox(Row::Country), Item::Xbox(Row::Language), Item::Xbox(Row::Make)];
 
 /// The next of the choices for one game, of which the first is to do the same as for all games.
-fn turn<T: Choice>(now: Option<T>, forward: bool) -> Option<T> {
+pub(crate) fn turn<T: Choice>(now: Option<T>, forward: bool) -> Option<T> {
     let all: Vec<Option<T>> = std::iter::once(None).chain(T::ALL.iter().map(|c| Some(*c))).collect();
     let (i, n) = (all.iter().position(|a| *a == now).unwrap_or(0), all.len());
     all[if forward { (i + 1) % n } else { (i + n - 1) % n }]

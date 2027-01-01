@@ -408,6 +408,9 @@ pub enum Effect {
     DataFolder,
     /// Something for Xbox 360 games that takes a while.
     Xbox(crate::xbox::work::Ask),
+    Ps2(crate::ps2::work::Ask),
+    /// Stay in front of this game while it runs on behind the dashboard, or stop doing that.
+    Cover(Option<isize>),
     LogFolder,
     /// Put what helps to find a mistake into one file.
     Report,
@@ -550,6 +553,7 @@ pub struct State {
     /// What is open, and what is being opened or closed.
     pub live: Play,
     pub xbox: crate::xbox::menu::Xbox,
+    pub ps2: crate::ps2::menu::Ps2,
     pub people: People,
     /// What is shown over everything for a moment.
     pub interlude: Option<crate::interlude::Interlude>,
@@ -636,6 +640,7 @@ impl State {
             gamer: Default::default(),
             live: Play::default(),
             xbox: Default::default(),
+            ps2: Default::default(),
             people: People::default(),
             interlude: None,
             welcome: false,

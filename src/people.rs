@@ -212,7 +212,12 @@ pub fn remove(dir: &Path, people: &mut People, id: &str) -> Result<(), String> {
     let name = people.list.iter().find(|p| p.id == id).map_or("", |p| &p.name);
     let name = crate::looks::file_name(name);
     let to = (0..).map(|n| away.join(if n == 0 { name.clone() } else { format!("{name} {n}") })).find(|p| !p.exists()).unwrap();
-    fs::rename(home(dir, id), to).map_err(|e| e.to_string())?;
+    fs::rename(home(dir, id), &to).map_err(|e| e.to_string())?;
+    // The next one may get the same number, but not these saved games.
+    let cards = crate::ps2::pcsx2::cards(dir, id);
+    if cards.exists() {
+        fs::rename(cards, to.join("ps2")).map_err(|e| e.to_string())?;
+    }
     people.list.retain(|p| p.id != id);
     if people.auto.as_deref() == Some(id) {
         people.auto = None;
@@ -277,11 +282,12 @@ impl State {
     }
 
     /// Nobody is playing until someone is chosen, and nothing of whoever was is left to see. An Xbox 360
-    /// game is ended, as it would go on saving to their profile. Whatever else is open stays open.
+    /// or PS2 game is ended, as it would go on saving to their profile. Whatever else is open stays open.
     pub(crate) fn sign_out(&mut self, now: f64) {
         self.note_name();
-        note!(Info, "profile", "signed out"; xbox_game = self.xbox.running.as_ref().map_or("none", |r| &r.0));
+        note!(Info, "profile", "signed out"; xbox_game = self.xbox.running.as_ref().map_or("none", |r| &r.0), ps2_game = self.ps2.running.as_ref().map_or("none", |r| &r.0));
         self.end_xbox();
+        self.end_ps2();
         self.signed_out = true;
         self.leave_screens(now);
         self.leaving = None;

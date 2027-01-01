@@ -7,9 +7,13 @@ use super::{
     profile::{self, Found, Xuid},
     title::Entry,
     wiki,
-    xenia::{self, Here, Kept, Sites},
+    xenia::{self, Here, Kept},
 };
-use crate::{library::Game, note};
+use crate::{
+    emu::get::{self, Sites},
+    library::Game,
+    note,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeSet, HashMap},
@@ -180,19 +184,13 @@ pub fn look(dir: &Path, kept: &Kept, send: &impl Fn(Event) -> bool) {
 }
 
 fn update(sites: &Sites, dir: &Path, kept: &Kept, by_hand: bool, progress: impl Fn(u8)) -> Result<Event, String> {
-    let r = xenia::latest(sites)?;
+    let r = get::latest(&xenia::XENIA, sites)?;
     let new = if by_hand { kept.build.as_ref() != Some(&r.tag) || xenia::find(dir, kept).is_none() } else { kept.wants(&r) };
     note!(Info, "xenia.update", "looked for the newest version"; newest = r.tag, here = kept.build.as_deref().unwrap_or("none"), skipped = kept.skip.as_deref().unwrap_or("none"), by_hand = by_hand, get_it = new);
     if !new {
         return Ok(Event::Newest(r.tag));
     }
-    let shown = std::cell::Cell::new(u8::MAX);
-    let archive = xenia::download(&r, |n, of| {
-        let p = (n * 100).checked_div(of).unwrap_or(0).min(100) as u8;
-        if shown.replace(p) != p {
-            progress(p);
-        }
-    })?;
+    let archive = get::download(&xenia::XENIA, &r, get::in_hundred(progress))?;
     // Nothing of it is touched, but a newer Xenia could change it in a way that an older one cannot read.
     xenia::back_up(dir, &xenia::data(dir).join("content"), "before-update")?;
     xenia::install(dir, &r.tag, &archive)?;

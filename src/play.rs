@@ -139,6 +139,9 @@ impl State {
         if g.source == Source::Xbox {
             return self.start_xbox(r, now);
         }
+        if g.source == Source::Ps2 {
+            return self.start_ps2(r, now);
+        }
         self.remember(&g.target);
         let what = match (r.app, g.source) {
             (false, _) => What::Game,
@@ -337,6 +340,7 @@ impl State {
         match (what, &self.xbox.running) {
             (Answer::Close(o), _) => t!("Close {}", o.title),
             (Answer::Xbox(crate::xbox::menu::Say::Stop(_)), Some((_, title))) => t!("Close {}", title),
+            (Answer::Ps2(crate::ps2::menu::Say::Stop(_)), _) => t!("Close {}", self.ps2.running.as_ref().map_or("", |r| &r.1)),
             _ => crate::lang::tr(label).into_owned(),
         }
     }
@@ -344,12 +348,19 @@ impl State {
     pub(crate) fn close_now(&mut self, o: Open, now: f64) {
         self.say(t!("Closing {}", o.title), now);
         self.meant_to_close(o.target.as_deref(), true);
-        self.fx.push(Effect::Close(o.windows.clone()));
+        // A PS2 game may be writing to its memory card, which only its own thread sees to.
+        if !self.close_ps2(o.target.as_deref()) {
+            self.fx.push(Effect::Close(o.windows.clone()));
+        }
         self.live.closing = Some(Closing { what: o, at: now, asked: false });
     }
 
     pub(crate) fn end_now(&mut self, o: Open, now: f64) {
-        self.fx.push(Effect::End(o.windows.clone()));
+        if self.close_ps2(o.target.as_deref()) {
+            self.fx.push(Effect::Ps2(crate::ps2::work::Ask::Stop(o.target.clone().unwrap_or_default())));
+        } else {
+            self.fx.push(Effect::End(o.windows.clone()));
+        }
         self.meant_to_close(o.target.as_deref(), true);
         // Nothing more to ask, even if Windows takes a moment.
         self.live.closing = Some(Closing { what: o, at: now, asked: true });
@@ -359,6 +370,14 @@ impl State {
     pub(crate) fn stop_closing(&mut self) {
         if let Some(c) = self.live.closing.take() {
             self.meant_to_close(c.what.target.as_deref(), false);
+            self.keep_ps2_open(c.what.target.as_deref());
+        }
+    }
+
+    /// It is still closing, and there is a good reason that it takes so long.
+    pub(crate) fn still_closing(&mut self, now: f64) {
+        if let Some(c) = &mut self.live.closing {
+            c.at = now + 60.0;
         }
     }
 

@@ -363,6 +363,58 @@ pub fn run(args: &[String]) -> Res<()> {
                 s.xbox_event(crate::xbox::work::Event::Ended { target: "xenia:00000001".into(), code: Some(1), seconds: 4 }, t);
                 continue;
             }
+            // The same for PS2 games.
+            "ps2" => {
+                let one = |(i, n): (usize, &str)| Game { target: format!("pcsx2:SLUS-2000{}", i + 1), source: Source::Ps2, last_played: unix_now() - 60 * i as u64, ..Game { title: n.into(), ..demo(1).remove(0) } };
+                let all = ["Paper Lanterns", "Iron Tide", "Last Train North"].into_iter().enumerate().map(one).collect::<Vec<_>>();
+                s.set_games([all, demo(12)].concat());
+                continue;
+            }
+            "ps2-ready" => {
+                use crate::ps2::{codes, disc::Disc, library::More, pcsx2::Here, work::{Event, Seen}};
+                s.ps2.kept.folders = vec!["D:\\Games\\PS2".into()];
+                ["v2.6.2", "v2.6.3"].iter().for_each(|t| s.ps2.kept.switch(t));
+                s.ps2_event(Event::Seen(Box::new(Seen { pcsx2: Some(Here { exe: "x".into(), ours: true }), bios: vec!['E'], can_go_back: true })), t);
+                let codes = codes::read("[Widescreen 16:9]\n[60 FPS]\n[No Blur]\n[Progressive Scan]\n[Higher Detail Far Away]\n");
+                s.ps2_event(Event::More([("pcsx2:SLUS-20001".to_string(), More { disc: Disc { serial: "SLUS-20001".into(), crc: 1 }, codes, runs: 5 })].into()), t);
+                let own = s.ps2.kept.games.entry("pcsx2:SLUS-20001".into()).or_default();
+                (own.faster, own.wide) = (Some(true), Some(true));
+                own.codes.insert("No Blur".into());
+                continue;
+            }
+            "ps2-settings" => {
+                s.open_page(crate::settings::Page::Ps2, t);
+                continue;
+            }
+            "ps2-game" => {
+                s.open_ps2_game("pcsx2:SLUS-20001".into(), t);
+                continue;
+            }
+            "ps2-codes" => {
+                s.ps2.at = Some("pcsx2:SLUS-20001".into());
+                s.open_chooser(crate::lists::Purpose::Ps2Codes, t);
+                continue;
+            }
+            // The two questions there are the first time, and the one after a game that did not start.
+            "ps2-get" => {
+                if let Some(r) = s.find("pcsx2:SLUS-20001") {
+                    s.start_ps2(r, t);
+                }
+                continue;
+            }
+            "ps2-bios" => {
+                use crate::ps2::{menu::Say, work::Event};
+                s.question = None;
+                s.answer_ps2(Say::Get, t);
+                s.ps2_event(Event::Looked { bios: vec![], cards: 0 }, t);
+                continue;
+            }
+            "ps2-broken" => {
+                s.ps2.running = Some(("pcsx2:SLUS-20001".into(), "Paper Lanterns".into()));
+                let crate::emu::cover::Say::Stop { title, text, safer } = crate::emu::cover::explain("GS", "") else { continue };
+                s.ps2_event(crate::ps2::work::Event::Ended { target: "pcsx2:SLUS-20001".into(), code: Some(1), seconds: 4, why: Some(crate::ps2::work::Why { title, text, safer, runtime: false }) }, t);
+                continue;
+            }
             // A picture for each game, and one behind the details, from the folder.
             "art" => {
                 let dir = std::path::PathBuf::from(arg(6).unwrap_or("."));

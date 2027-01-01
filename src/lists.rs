@@ -35,6 +35,9 @@ pub enum Purpose {
     XboxProfile,
     Country,
     GameLanguage,
+    /// Those of PS2 games.
+    Ps2Folders,
+    Ps2Codes,
     /// The Steam account of the one using the dashboard, or of someone new.
     Steam { new: bool },
 }
@@ -43,6 +46,10 @@ impl Purpose {
     /// It is about Xbox 360 games, and not about apps.
     pub fn is_xbox(&self) -> bool {
         matches!(self, Self::XboxFolders | Self::XboxProfile | Self::Country | Self::GameLanguage)
+    }
+
+    pub fn is_ps2(&self) -> bool {
+        matches!(self, Self::Ps2Folders | Self::Ps2Codes)
     }
 }
 
@@ -55,6 +62,12 @@ pub enum File {
     /// A folder with Xbox 360 games in it, and a Xenia of the user's own.
     XboxFolder,
     Xenia,
+    /// The same for PS2 games, and the files that go with them.
+    Ps2Folder,
+    Pcsx2,
+    Bios,
+    Ps2Card,
+    Ps2Codes,
     /// Someone's profile, as `pack.rs` writes it.
     Profile,
 }
@@ -115,6 +128,7 @@ pub enum Answer {
     Import(Box<crate::pack::Pack>),
     ClearRecent,
     Xbox(crate::xbox::menu::Say),
+    Ps2(crate::ps2::menu::Say),
 }
 
 pub struct Question {
@@ -140,6 +154,8 @@ pub enum Pick {
     XboxFolders,
     /// One of a list that belongs to Xbox 360 games.
     Xbox(usize),
+    Ps2Folders,
+    Ps2(usize),
     /// A Steam account, or none.
     Steam(Option<u64>),
 }
@@ -181,12 +197,16 @@ impl State {
         if p.is_xbox() {
             return self.xbox_choices(p);
         }
+        if p.is_ps2() {
+            return self.ps2_choices(p);
+        }
         if let Purpose::Steam { new } = p {
             return self.account_choices(*new);
         }
         let mut v = vec![Choice { label: t!("Browse for a program"), note: "", icon: Some("icon:folder".into()), what: Pick::Browse }];
         if *p == Purpose::AddGame {
             v.push(Choice { label: t!("Xbox 360 games"), note: "A folder with games", icon: Some("icon:play".into()), what: Pick::XboxFolders });
+            v.push(Choice { label: t!("PS2 games"), note: "A folder with games", icon: Some("icon:play".into()), what: Pick::Ps2Folders });
         }
         if let Purpose::Replace(id) = p
             && self.book.tiles.contains_key(id)
@@ -302,9 +322,13 @@ impl State {
         self.play(Sound::Select);
         match c.what {
             Pick::Browse if p == Purpose::XboxFolders => self.fx.push(Effect::Choose(File::XboxFolder)),
+            Pick::Browse if p == Purpose::Ps2Folders => self.fx.push(Effect::Choose(File::Ps2Folder)),
+            Pick::Browse if p == Purpose::Ps2Codes => self.fx.push(Effect::Choose(File::Ps2Codes)),
             Pick::Browse => self.fx.push(Effect::Choose(File::Program(p))),
             Pick::XboxFolders => self.use_xbox(crate::xbox::menu::Row::Folders, now),
             Pick::Xbox(i) => self.chose_xbox(p, i, now),
+            Pick::Ps2Folders => self.use_ps2(crate::ps2::menu::Row::Folders, now),
+            Pick::Ps2(i) => self.chose_ps2(p, i, now),
             Pick::Steam(id) => self.chose_account(p == Purpose::Steam { new: true }, id, now),
             Pick::PutBack => {
                 if let Purpose::Replace(id) = &p {
@@ -404,7 +428,7 @@ impl State {
             Action::Back => {
                 self.question = None;
                 self.stop_closing();
-                self.xbox.next = None;
+                (self.xbox.next, self.ps2.next) = (None, None);
                 self.play(Sound::Back);
             }
             Action::Activate => {
@@ -443,6 +467,7 @@ impl State {
                         self.fx.push(Effect::Startup);
                     }
                     Answer::Xbox(say) => self.answer_xbox(say, now),
+                    Answer::Ps2(say) => self.answer_ps2(say, now),
                     Answer::OpenYoutube => self.open_youtube(now),
                     Answer::SkipUpdate => {
                         self.settings.tube_skip = self.tube.latest.clone().unwrap_or_default();

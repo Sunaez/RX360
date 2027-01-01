@@ -25,6 +25,8 @@ resvg = { version = "0.45", default-features = false }
 sha1 = "0.10"
 crc32fast = "1"
 sevenz-rust2 = { version = "0.30", default-features = false }
+miniz_oxide = { version = "0.9", features = ["with-alloc"] }
+chd = "0.4"
 
 [target.'cfg(windows)'.dependencies]
 windows-registry = "0.6"
@@ -52,8 +54,10 @@ windows-sys = { version = "0.61", features = [
     "Win32_Graphics_Dwm",
     "Win32_Globalization",
     "Win32_Graphics_Gdi",
+    "Win32_Media_Audio",
     "Win32_Storage_Packaging_Appx",
     "Win32_System_DataExchange",
+    "Win32_System_Diagnostics_Debug",
     "Win32_System_LibraryLoader",
     "Win32_System_Memory",
     "Win32_System_Power",

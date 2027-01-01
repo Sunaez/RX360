@@ -238,7 +238,7 @@ impl State {
     pub fn power_note(&self) -> String {
         match self.guide.as_ref().map(|g| (g.inner, &g.what)) {
             Some((Some(Inner::Close), Some(o))) => t!("Are you sure you would like to close {}? Any unsaved progress will be lost.", o.title),
-            Some((Some(Inner::SignOut), _)) => match &self.xbox.running {
+            Some((Some(Inner::SignOut), _)) => match self.xbox.running.as_ref().or(self.ps2.running.as_ref()) {
                 Some((_, title)) => t!("Are you sure you want to sign out? {} will be closed, and any unsaved progress will be lost.", title),
                 None => t!("Are you sure you want to sign out? Games that are open stay open."),
             },

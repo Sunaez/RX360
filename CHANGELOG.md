@@ -3,6 +3,19 @@
 What is under a version here is what its release says on GitHub. A version without a section here lists its commits
 there instead.
 
+## Next
+
+- **PS2 games.** Add a folder with your own games under Add a game > PS2 games, or keep them next to your Xbox 360 games,
+  and they are in My Games with their names and covers. Press A to play. The first time, RX360 gets PCSX2, a free program
+  by other people, and finds the BIOS of your PS2 if it is on this PC. If not, it asks for that one file, once.
+- **60 fps and widescreen** for each PS2 game that has a code for it, for one game or for all. Codes from a file of yours
+  can be added, and turned on one by one.
+- Settings > PS2 and X > PS2 Settings have the choices that Xbox 360 games have: optimised settings, quality, sharpening,
+  V-Sync, graphics, safer settings, notes about a game, updates and going back, or a PCSX2 of your own.
+- **PCSX2 stays out of sight.** Its windows and messages are hidden, and RX360 says what they mean in its own words.
+- Everyone who has a profile has PS2 memory cards of their own, ready to use. They go along when you save your profile to
+  a file. Closing a game waits until it has finished saving.
+
 ## 0.8.7
 
 - **Games from Epic Games, GOG and the EA app** are in My Games by themselves, with covers and genres where Steam's store

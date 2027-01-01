@@ -30,11 +30,19 @@ pub struct Shared {
     pub live: Arc<AtomicBool>,
     /// The controllers that XInput sees, a bit for each.
     xinput: Arc<AtomicU8>,
+    /// How many others there are.
+    others: Arc<AtomicU8>,
     /// Turn off the controller that was used last.
     off: Arc<AtomicBool>,
 }
 
 impl Shared {
+    /// The controllers that are on.
+    pub fn here(&self) -> crate::ps2::config::Pads {
+        let bits = self.xinput.load(Ordering::Relaxed);
+        crate::ps2::config::Pads { xinput: (0..4).filter(|i| bits & 1 << i != 0).collect(), others: self.others.load(Ordering::Relaxed) }
+    }
+
     /// Returns false if no controller is there that could be turned off. Otherwise an event tells how it went.
     pub fn turn_off(&self) -> bool {
         let there = self.xinput.load(Ordering::Relaxed) != 0;
@@ -122,6 +130,7 @@ fn others(shared: Shared, send: impl Fn(Event) -> bool) {
             }
             pad.update(&snapshot(&p), t0.elapsed().as_secs_f64(), live, |a| open &= send(Event::Action(a, *number)));
         }
+        shared.others.store(pads.len() as u8, Ordering::Relaxed);
         if !open {
             return;
         }

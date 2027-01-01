@@ -330,6 +330,23 @@ fn to_front(hwnd: windows_sys::Win32::Foundation::HWND) {
     }
 }
 
+/// Keep one of our windows above all others without the keyboard, and let the one below go on.
+#[cfg(windows)]
+pub fn above(w: &winit::window::Window, game: Option<isize>) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    // SAFETY: Windows checks both handles.
+    unsafe {
+        let order = if game.is_some() { HWND_TOPMOST } else { HWND_NOTOPMOST };
+        SetWindowPos(handle(w) as _, order, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+    if let Some(g) = game {
+        to_front(g as _);
+    }
+}
+
+#[cfg(not(windows))]
+pub fn above(_: &winit::window::Window, _: Option<isize>) {}
+
 #[cfg(not(windows))]
 pub fn take_front(w: &winit::window::Window) {
     w.focus_window();
@@ -785,6 +802,9 @@ pub enum Pick {
     Picture,
     Program,
     Profile,
+    Bios,
+    Card,
+    Codes,
 }
 
 /// Let the user pick a file. Waits for them, so call it from a thread of its own.
@@ -796,6 +816,9 @@ pub fn choose_file(owner: isize, what: Pick) -> Option<PathBuf> {
         Pick::Picture => (wide("Pictures\0*.png;*.jpg;*.jpeg;*.bmp;*.webp\0"), wide(&crate::lang::tr("Choose a picture"))),
         Pick::Program => (wide("Programs and shortcuts\0*.exe;*.lnk;*.url;*.bat;*.cmd\0All files\0*.*\0"), wide(&crate::lang::tr("Choose a program"))),
         Pick::Profile => (wide("RX360\0*.zip\0"), wide(&crate::lang::tr("Choose a profile"))),
+        Pick::Bios => (wide("BIOS\0*.bin;*.rom;*.rom0\0All files\0*.*\0"), wide(&crate::lang::tr("Choose the BIOS of your PS2"))),
+        Pick::Card => (wide("PCSX2\0*.ps2\0"), wide(&crate::lang::tr("Choose a memory card"))),
+        Pick::Codes => (wide("PCSX2\0*.pnach\0"), wide(&crate::lang::tr("Choose a file with codes"))),
     };
     let mut file = [0u16; 2048];
     // SAFETY: the struct states its size, and every buffer outlives the call.

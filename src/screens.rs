@@ -373,6 +373,8 @@ fn chooser(l: &mut Layer, s: &State, p: &Purpose, v: &List, g: &Group, now: f64)
         Purpose::AddApp => (t!("add an app"), "Every app Windows lists is in My Apps already. Add others here."),
         Purpose::Replace(id) => (t!("replace {}", tr(s.tile_label(id))), "Choose what its tile opens."),
         Purpose::XboxFolders => (t!("folders with games"), "Games in these folders are in My Games."),
+        Purpose::Ps2Folders => (t!("folders with games"), "Games in these folders are in My Games."),
+        Purpose::Ps2Codes => (t!("codes"), "They count from the next time you start the game."),
         Purpose::XboxProfile => (t!("xbox 360 profile"), "These are in Xenia already, with their saved games."),
         Purpose::Country => (t!("country"), "Some games ask the console where it is."),
         Purpose::Steam { .. } => (t!("steam account"), "Everyone who has used Steam on this PC. Sign in to Steam with another account once, and it is listed here too."),
@@ -392,7 +394,7 @@ fn chooser(l: &mut Layer, s: &State, p: &Purpose, v: &List, g: &Group, now: f64)
         l.raw(clip, &c.label, 20.0, 400, WHITE, LIST_X + 58.0, y + 9.0, Align::Left, 780.0, 1);
         l.text(clip, c.note, 16.0, 400, grey(1.0, 0.7), LIST_X + 850.0, y + 12.0, Align::Right, 250.0, 1);
     }
-    if s.scanning_apps && !p.is_xbox() && !matches!(p, Purpose::Steam { .. }) {
+    if s.scanning_apps && !p.is_xbox() && !p.is_ps2() && !matches!(p, Purpose::Steam { .. }) {
         l.text(g, "Looking for more apps", 17.0, 400, grey(1.0, 0.8), 899.0, 660.0, Align::Right, 300.0, 1);
     }
     let x = button(l, g, 112.0, "A", A, "Choose");
@@ -757,8 +759,8 @@ fn pictures(l: &mut Layer, s: &State, at: Option<usize>, v: &List, g: &Group, no
 const HELP: [f64; 4] = [700.0, LIST_Y, 499.0, 296.0];
 
 fn settings(l: &mut Layer, s: &State, page: Page, v: &List, pics: Pictures, g: &Group, now: f64) {
-    if page == Page::XboxGame {
-        l.raw(g, s.xbox_title(), 44.0, 300, WHITE, LIST_X, 40.0, Align::Left, 1100.0, 1);
+    if matches!(page, Page::XboxGame | Page::Ps2Game) {
+        l.raw(g, if page == Page::Ps2Game { s.ps2_title() } else { s.xbox_title() }, 44.0, 300, WHITE, LIST_X, 40.0, Align::Left, 1100.0, 1);
     } else {
         l.text(g, page.title(), 44.0, 300, WHITE, LIST_X, 40.0, Align::Left, 900.0, 1);
     }

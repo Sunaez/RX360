@@ -108,7 +108,10 @@ symbols, and Start is done. A real keyboard types into the same box.
 
 Up to four Xbox 360 or other XInput controllers work at once, plugged in at any time. Use a PlayStation controller
 with a program that makes it an Xbox one for Windows. Without an Xbox one, up to eight PlayStation, Switch and other
-controllers work as they are. The Guide shows the battery of a wireless Xbox controller.
+controllers work as they are.
+
+The Guide shows the battery of a wireless controller in three bars next to the ring of light, if Windows knows how full it
+is. If two of the same model are on Bluetooth and one is fuller, it shows neither, because Windows does not say which is which.
 
 ## Games, apps and pins
 

@@ -565,8 +565,10 @@ pub fn run(args: &[String]) -> Res<()> {
                 s.dark = true;
                 continue;
             }
-            "battery" => {
-                s.pads = Some(std::array::from_fn(|i| (i == 0).then_some(crate::pad::Battery::Level(2))));
+            // A controller with so many of the three bars: battery:1
+            w if w.starts_with("battery") => {
+                let n = w.strip_prefix("battery:").map_or(Ok(2), str::parse)?;
+                s.pads = Some(crate::pad::first([Some(crate::pad::Battery::Level(n))]));
                 continue;
             }
             // So many controllers are connected: pads:5

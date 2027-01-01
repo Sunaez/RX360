@@ -3,6 +3,11 @@
 What is under a version here is what its release says on GitHub. A version without a section here lists its commits
 there instead.
 
+## 0.9.1
+
+- **The battery of more controllers.** The Guide shows three bars next to the ring of light for a controller on Bluetooth
+  too, if Windows knows how full it is, and also while it is charging.
+
 ## 0.9.0
 
 - **PS2 games.** Add a folder with your own games under Add a game > PS2 games, or keep them next to your Xbox 360 games,

@@ -1,6 +1,7 @@
 //! Reads controllers on their own threads: Xbox 360 and compatible ones through XInput, and any other through
 //! gilrs, which is only for those who have no controller of the first kind.
 use crate::{
+    battery::bars,
     pad::{Battery, Pad, Pads, Snap, bit},
     state::Action,
 };
@@ -175,18 +176,20 @@ fn free_number(taken: u8) -> u8 {
     (taken.trailing_ones() as u8 + 1).min(8)
 }
 
-/// In the steps that XInput has, too.
 fn battery(p: PowerInfo) -> Battery {
     match p {
         PowerInfo::Unknown => Battery::Unknown,
-        PowerInfo::Wired | PowerInfo::Charging(_) | PowerInfo::Charged => Battery::Wired,
-        PowerInfo::Discharging(n) => Battery::Level(match n {
-            0..=5 => 0,
-            6..=20 => 1,
-            21..=70 => 2,
-            _ => 3,
-        }),
+        PowerInfo::Wired => Battery::Wired,
+        PowerInfo::Charging(n) => Battery::Charging(bars(n)),
+        // Also said of one that is full and not on a cable.
+        PowerInfo::Charged => Battery::Level(3),
+        PowerInfo::Discharging(n) => Battery::Level(bars(n)),
     }
+}
+
+/// When to look at the batteries again. A controller that has just come does not tell everything at once.
+fn next_check(now: f64, came: f64) -> f64 {
+    now + if now - came < 12.0 { 2.0 } else { 30.0 }
 }
 
 /// How long it may take until all controllers are found that are there from the start.
@@ -206,6 +209,7 @@ fn others(shared: Shared, send: impl Fn(Event) -> bool) {
     // Their batteries by number, and when to look at them again.
     let mut batteries = Pads::default();
     let mut check = SETTLING;
+    let mut came = 0.0;
     loop {
         let now = t0.elapsed().as_secs_f64();
         let wait = if pads.values().any(|p| p.0.repeating()) {
@@ -244,10 +248,25 @@ fn others(shared: Shared, send: impl Fn(Event) -> bool) {
         let there = |n: usize| pads.values().any(|p| p.1 as usize == n + 1);
         let changed = (0..batteries.len()).any(|n| batteries[n].is_some() != there(n));
         if now >= SETTLING && (changed || now >= check) {
-            check = now + 30.0;
+            if changed {
+                came = now;
+            }
+            check = next_check(now, came);
             batteries = Pads::default();
+            #[cfg(windows)]
+            let mut models = [None; crate::notice::PLAYERS];
             for (id, p) in &pads {
-                batteries[p.1 as usize - 1] = gilrs.connected_gamepad(*id).map(|g| battery(g.power_info()));
+                let g = gilrs.connected_gamepad(*id);
+                batteries[p.1 as usize - 1] = g.map(|g| battery(g.power_info()));
+                #[cfg(windows)]
+                {
+                    models[p.1 as usize - 1] = g.and_then(|g| g.vendor_id().zip(g.product_id()));
+                }
+            }
+            #[cfg(windows)]
+            if !pads.is_empty() {
+                crate::battery::look();
+                batteries = crate::battery::merge(batteries, &models, &crate::battery::found());
             }
             open &= shared.tell(By::Others, batteries, &send);
         }
@@ -269,7 +288,7 @@ fn xinput(shared: Shared, send: impl Fn(Event) -> bool) {
     let mut last: [Option<Snap>; 4] = [None; 4];
     let mut known: Option<Pads> = None;
     let mut batteries = Pads::default();
-    let (mut look, mut check, mut active) = (0.0, 0.0, 0.0);
+    let (mut look, mut check, mut active, mut came) = (0.0, 0.0, 0.0, 0.0);
     // The controller that did something last, and one that was told to turn off, with the time it has for that.
     let mut used = None;
     let mut leaving: Option<(usize, f64)> = None;
@@ -304,7 +323,7 @@ fn xinput(shared: Shared, send: impl Fn(Event) -> bool) {
                 None => pads[i] = Pad::default(),
             }
             if snap.is_some() != last[i].is_some() {
-                check = 0.0;
+                (check, came) = (0.0, now);
             }
             last[i] = snap;
         }
@@ -329,9 +348,14 @@ fn xinput(shared: Shared, send: impl Fn(Event) -> bool) {
         shared.xinput.store(there, Ordering::Relaxed);
         THERE.store(there, Ordering::Relaxed);
         if now >= check {
-            check = now + 30.0;
+            check = next_check(now, came);
             for i in 0..4 {
                 batteries[i] = last[i].map(|_| xi.battery(i as u32).unwrap_or(Battery::Unknown));
+            }
+            if there != 0 {
+                crate::battery::look();
+                let models: [_; 4] = std::array::from_fn(|i| last[i].and_then(|_| xi.model(i as u32)));
+                batteries = crate::battery::merge(batteries, &models, &crate::battery::found());
             }
         }
         if known != Some(batteries) {
@@ -372,5 +396,6 @@ mod tests {
         assert_eq!(f.put(By::Others, pads(&[])), None);
         assert_eq!(f.put(By::XInput, pads(&[])), Some((pads(&[]), By::Others)), "it is gone again");
         assert_eq!([0, 15, 50, 100].map(|n| battery(PowerInfo::Discharging(n))), [0, 1, 2, 3].map(Battery::Level));
+        assert_eq!([PowerInfo::Charging(50), PowerInfo::Charged, PowerInfo::Wired].map(battery), [Battery::Charging(2), Battery::Level(3), Battery::Wired]);
     }
 }

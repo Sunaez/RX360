@@ -1421,7 +1421,7 @@ fn guide(l: &mut Layer, s: &State, pics: Pictures, now: f64) {
     }
 
     let battery = number.and_then(|n| s.pads?.get(n as usize - 1).copied().flatten());
-    if let Some(Battery::Level(n)) = battery {
+    if let Some(Battery::Level(n) | Battery::Charging(n)) = battery {
         // A small battery with up to three bars.
         l.fill(top, [950.0, 172.0, 28.0, 14.0], light);
         l.fill(top, [978.0, 176.0, 3.0, 6.0], light);

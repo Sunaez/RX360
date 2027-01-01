@@ -215,6 +215,8 @@ pub enum Battery {
     Wired,
     /// 0 (empty) to 3 (full).
     Level(u8),
+    /// The same, while it is charging.
+    Charging(u8),
     Unknown,
 }
 pub type Pads = [Option<Battery>; crate::notice::PLAYERS];

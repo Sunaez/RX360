@@ -220,6 +220,12 @@ pub enum Battery {
     Charging(u8),
     Unknown,
 }
+impl Battery {
+    /// Whether it is on a cable, as far as that is known.
+    pub fn on_cable(self) -> bool {
+        matches!(self, Self::Wired | Self::Charging(_))
+    }
+}
 pub type Pads = [Option<Battery>; crate::notice::PLAYERS];
 
 /// What the first ones are, with nothing after them.

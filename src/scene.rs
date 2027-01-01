@@ -1781,7 +1781,7 @@ fn battery(l: &mut Layer, g: &Group, b: Battery, lit: bool) {
     for i in 0..bars {
         l.fill(g, [953.0 + i as f64 * 8.0, 175.0, 6.0, 8.0], colour);
     }
-    if matches!(b, Battery::Wired | Battery::Charging(_)) {
+    if b.on_cable() {
         let bolt = [954.0, 169.0, 20.0, 20.0];
         l.tinted(g, bolt, "icon:bolt-edge".into(), dark);
         l.tinted(g, bolt, "icon:bolt".into(), hex(0xFFD21F));

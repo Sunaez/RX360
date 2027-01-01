@@ -381,7 +381,7 @@ fn xinput(shared: Shared, send: impl Fn(Event) -> bool) {
         if off != 0 {
             // With nothing but a mouse used so far, it is the first one there is.
             let i = (off <= 4).then(|| usize::from(off) - 1).or(used).filter(|&i| last[i].is_some()).or_else(|| last.iter().position(Option::is_some));
-            match i.filter(|&i| batteries[i] != Some(Battery::Wired) && xi.turn_off(i as u32)) {
+            match i.filter(|&i| !batteries[i].is_some_and(Battery::on_cable) && xi.turn_off(i as u32)) {
                 Some(i) => leaving = Some((i, now + 3.0)),
                 None => open &= send(Event::Off(false)),
             }
@@ -478,5 +478,7 @@ mod tests {
         assert_eq!(f.put(By::XInput, pads(&[])), Some((pads(&[]), By::Others)), "it is gone again");
         assert_eq!([0, 15, 50, 80, 100].map(|n| battery(PowerInfo::Discharging(n))), [0, 1, 2, 3, 4].map(Battery::Level));
         assert_eq!([PowerInfo::Charging(50), PowerInfo::Charged, PowerInfo::Wired].map(battery), [Battery::Charging(2), Battery::Level(4), Battery::Wired]);
+        // One on a cable is not asked to turn off, whether it tells how full it is or not.
+        assert_eq!([Battery::Wired, Battery::Charging(2), Battery::Level(2), Battery::Unknown].map(Battery::on_cable), [true, true, false, false]);
     }
 }

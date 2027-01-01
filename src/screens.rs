@@ -33,9 +33,9 @@ const MENU_W: f64 = 180.0;
 const DROP_Y: f64 = 112.0;
 const DROP_H: f64 = 34.0;
 const MENU_ROW: f64 = 38.0;
-const LIST_X: f64 = 81.0;
+const LIST_X: f64 = PAGE[0];
 const LIST_Y: f64 = 150.0;
-const LIST_W: f64 = 1118.0;
+const LIST_W: f64 = PAGE[1] - PAGE[0];
 const LIST_ROW: f64 = 50.0;
 const LOOK_W: f64 = 560.0;
 const DETAIL_X: f64 = 390.0;
@@ -44,7 +44,7 @@ const DETAIL_W: f64 = 340.0;
 const DETAIL_ROW: f64 = 40.0;
 /// Rows of actions before they go on in a second column.
 const DETAIL_ROWS: usize = 8;
-const CARD: (f64, f64) = (366.0, 92.0);
+const CARD: (f64, f64) = (370.0, 92.0);
 const CARD_GAP: f64 = 10.0;
 const ASK_W: f64 = 560.0;
 const ASK_ROW: f64 = 46.0;
@@ -118,10 +118,10 @@ pub fn shelf(l: &mut Layer, top: &mut Layer, s: &State, v: &Shelf, g: &Group, no
         let msg = if looking && v.which != Which::Pins { "Looking on this PC" } else if all { empty } else if s.finds.contains_key(&v.which) { "Nothing has that in its name." } else { "Nothing matches. Choose something else under Show me." };
         l.text(g, msg, 22.0, 300, WHITE, STRIP_X, 300.0, Align::Left, 1100.0, 1);
     } else {
-        l.raw(g, &t!("{} of {}", v.sel + 1, v.view.len()), 19.0, 300, WHITE, 1280.0 - STRIP_X - 300.0, DROP_Y + 4.0, Align::Right, 300.0, 1);
+        l.raw(g, &t!("{} of {}", v.sel + 1, v.view.len()), 20.0, 300, WHITE, 1280.0 - STRIP_X - 300.0, DROP_Y + 4.0, Align::Right, 300.0, 1);
     }
-    if !v.grid && let Some(r) = v.view.get(v.sel) {
-        about(l, s, s.item(*r), r.app, g);
+    if let Some(r) = v.view.get(v.sel) {
+        if v.grid { named(l, s, s.item(*r), r.app, g) } else { about(l, s, s.item(*r), r.app, g) }
     }
     // Only covers on screen are drawn, however large the library is.
     let (clip, from, to) = if v.grid {
@@ -145,31 +145,30 @@ pub fn shelf(l: &mut Layer, top: &mut Layer, s: &State, v: &Shelf, g: &Group, no
             l.soon.push(ImageRef { path: file(p), w: w as u32, h: h as u32 });
         }
     }
-    // The keyboard has buttons of its own in the same place.
-    if s.entry.is_some() {
-        return;
-    }
-    let back = if s.finds.contains_key(&v.which) { "Clear Search" } else { "Back" };
-    let x = if v.menu.is_some() {
-        let x = button(l, g, 112.0, "A", A, "Choose");
-        button(l, g, x, "B", B, "Close");
-        return;
+    let back = ("B", if s.finds.contains_key(&v.which) { "Clear Search" } else { "Back" });
+    let find = ("Start", "Search");
+    if v.menu.is_some() {
+        hints(l, g, PAGE, &[("A", "Choose"), ("B", "Close")]);
     } else if v.bar.is_some() {
-        let x = button(l, g, 112.0, "A", A, "Open");
-        button(l, g, x, "B", B, back)
+        hints(l, g, PAGE, &[("A", "Open"), back, find]);
     } else {
         let app = v.view.get(v.sel).is_some_and(|r| r.app);
-        let x = button(l, g, 112.0, "A", A, if app { "Open" } else { "Play" });
-        let x = button(l, g, x, "X", X, "Details");
-        let x = button(l, g, x, "Y", Y, "Artwork");
-        button(l, g, x, "B", B, back)
-    };
-    l.text(g, "Start searches", 15.0, 400, WHITE, x, 674.0, Align::Left, 300.0, 1);
+        hints(l, g, PAGE, &[("A", if app { "Open" } else { "Play" }), back, ("X", "Details"), ("Y", "Artwork"), find]);
+    }
+}
+
+/// The whole name of the selected cover, which has little room in a grid, and the most important about it.
+fn named(l: &mut Layer, s: &State, item: &Game, app: bool, g: &Group) {
+    let [x, y, w, h] = [STRIP_X, 166.0 + GRID_H + 12.0, LIST_W, 38.0];
+    panel(l, s, g, [x, y, w, h], false, if s.settings.high_contrast || !crate::scene::glassy(s) { 0.62 } else { 0.92 });
+    let facts = [tr(source_name(item)).into_owned(), last_time(s, item, app)].into_iter().filter(|f| !f.is_empty()).collect::<Vec<_>>().join("   |   ");
+    l.raw(g, &item.title, 22.0, 400, WHITE, x + 14.0, y + 4.0, Align::Left, w - 450.0, 1);
+    l.raw(g, &facts, 17.0, 400, grey(1.0, 0.85), x + w - 414.0, y + 8.0, Align::Right, 400.0, 1);
 }
 
 /// What there is to say about the selected cover, in the space under a row of them.
 fn about(l: &mut Layer, s: &State, item: &Game, app: bool, g: &Group) {
-    let [x, y, w, h] = [STRIP_X, 508.0, 1130.0, 146.0];
+    let [x, y, w, h] = [STRIP_X, 502.0, LIST_W, 146.0];
     // Dark enough for white letters on any background. Glass lets more of it through.
     panel(l, s, g, [x, y, w, h], false, if s.settings.high_contrast || !crate::scene::glassy(s) { 0.62 } else { 0.92 });
     let of = crate::achievements::Of::target(&item.target).and_then(|of| *s.achievements.games.get(&of)?);
@@ -228,7 +227,7 @@ fn cover(l: &mut Layer, s: &State, g: &Group, game: &Game, app: bool, r: [f64; 4
     let f = face_rect(r);
     face(l, s, g, game, app, f, round * 0.7);
     if s.open_as(&game.target).is_some() {
-        running(l, g, f[0] + 7.0, f[1] + f[3] - 29.0);
+        running(l, g, f[0] + 5.0, f[1] + f[3] - RUNNING - 6.0, f[2] - 10.0);
     }
     if s.book.pins.contains(&game.target) {
         let k = if big { 26.0 } else { 20.0 };
@@ -240,7 +239,7 @@ fn cover(l: &mut Layer, s: &State, g: &Group, game: &Game, app: bool, r: [f64; 4
     if big {
         l.raw(g, &game.title, 16.0, 600, grey(0.33, 1.0), x + 12.0, under + 8.0, Align::Left, w - 24.0, 2);
     } else {
-        l.raw(g, &game.title, 14.0, 600, if on { WHITE } else { grey(0.33, 1.0) }, x + 6.0, under + 5.0, Align::Left, w - 12.0, 1);
+        l.raw(g, &game.title, 16.0, 600, if on { WHITE } else { grey(0.33, 1.0) }, x + 6.0, under + 5.0, Align::Left, w - 12.0, 1);
     }
     frame(l, s, g, r, round, focus);
 }
@@ -261,7 +260,7 @@ fn face(l: &mut Layer, s: &State, g: &Group, game: &Game, app: bool, r: [f64; 4]
             l.image(g, [x + (w - k) / 2.0, y + (h - k) / 2.0, k, k], "icon:grid".into());
         }
         (None, None) => {
-            let size = if w > 150.0 { 22.0 } else { 15.0 };
+            let size = if w > 150.0 { 22.0 } else { 16.0 };
             l.raw(g, &game.title, size, 300, WHITE, x + size * 0.55, y + size * 0.7, Align::Left, w - size * 1.1, 6)
         }
     }
@@ -343,12 +342,14 @@ fn details(l: &mut Layer, s: &State, d: &Details, g: &Group, now: f64) {
     face(l, s, g, item, r.app, art, round);
     let open = s.open_as(&item.target).is_some();
     if open {
-        running(l, g, art[0] + 9.0, art[1] + art[3] - 31.0);
+        running(l, g, art[0] + 9.0, art[1] + art[3] - RUNNING - 9.0, art[2] - 18.0);
     }
 
     l.raw(g, &item.title, 40.0, 300, WHITE, DETAIL_X, 108.0, Align::Left, 815.0, 1);
     l.raw(g, &facts_of(item), 17.0, 600, grey(1.0, 0.85), DETAIL_X, 166.0, Align::Left, 815.0, 1);
-    l.raw(g, &last_time(s, item, r.app), 17.0, 400, grey(1.0, 0.7), DETAIL_X, 190.0, Align::Left, 815.0, 1);
+    let song = s.player.song.as_ref().filter(|p| p.playing && d.music);
+    let sub = song.map_or_else(|| last_time(s, item, r.app), |p| t!("Playing now: {}", p.title));
+    l.raw(g, &sub, 17.0, 400, grey(1.0, 0.7), DETAIL_X, 190.0, Align::Left, 815.0, 1);
     let about = item.info.as_ref().map(|i| i.about.as_str()).unwrap_or_default();
     l.raw(g, about, 17.0, 400, grey(1.0, 0.92), DETAIL_X, 222.0, Align::Left, 780.0, 3);
 
@@ -362,9 +363,7 @@ fn details(l: &mut Layer, s: &State, d: &Details, g: &Group, now: f64) {
         l.image(g, [r[0] + 14.0, r[1] + 8.0, 20.0, 20.0], format!("icon:{icon}"));
         l.raw(g, label, 18.0, if i == 0 { 600 } else { 400 }, WHITE, r[0] + 46.0, r[1] + 5.0, Align::Left, r[2] - 56.0, 1);
     }
-    let x = button(l, g, 112.0, "A", A, "Select");
-    let x = button(l, g, x, "Y", Y, "Artwork");
-    button(l, g, x, "B", B, "Back");
+    hints(l, g, PAGE, &[("A", "Select"), ("B", "Back"), ("Y", "Artwork")]);
 }
 
 fn chooser(l: &mut Layer, s: &State, p: &Purpose, v: &List, g: &Group, now: f64) {
@@ -384,7 +383,7 @@ fn chooser(l: &mut Layer, s: &State, p: &Purpose, v: &List, g: &Group, now: f64)
     l.raw(g, &title, 44.0, 300, WHITE, LIST_X, 40.0, Align::Left, 900.0, 1);
     l.text(g, hint, 17.0, 400, grey(1.0, 0.8), LIST_X, 106.0, Align::Left, 1100.0, 1);
     let rows = s.choices(p);
-    l.raw(g, &t!("{} of {}", v.sel + 1, rows.len()), 19.0, 300, WHITE, 899.0, 104.0, Align::Right, 300.0, 1);
+    l.raw(g, &t!("{} of {}", v.sel + 1, rows.len()), 20.0, 300, WHITE, PAGE[1] - 300.0, 104.0, Align::Right, 300.0, 1);
     let up = v.scroll.at(now);
     let clip = &Group { clip: g.rect([0.0, LIST_Y - 2.0, 1280.0, LIST_ROW * ROWS as f64 + 2.0]), ..*g };
     for (i, c) in rows.iter().enumerate().skip(up as usize).take(ROWS + 1) {
@@ -396,10 +395,9 @@ fn chooser(l: &mut Layer, s: &State, p: &Purpose, v: &List, g: &Group, now: f64)
         l.text(clip, c.note, 16.0, 400, grey(1.0, 0.7), LIST_X + 850.0, y + 12.0, Align::Right, 250.0, 1);
     }
     if s.scanning_apps && !p.is_xbox() && !p.is_ps2() && !p.is_ps3() && !matches!(p, Purpose::Steam { .. }) {
-        l.text(g, "Looking for more apps", 17.0, 400, grey(1.0, 0.8), 899.0, 660.0, Align::Right, 300.0, 1);
+        l.text(g, "Looking for more apps", 17.0, 400, grey(1.0, 0.8), PAGE[1] - 300.0, 660.0, Align::Right, 300.0, 1);
     }
-    let x = button(l, g, 112.0, "A", A, "Choose");
-    button(l, g, x, "B", B, "Back");
+    hints(l, g, PAGE, &[("A", "Choose"), ("B", "Back")]);
 }
 
 fn card_rect(i: usize, up: f64) -> [f64; 4] {
@@ -418,16 +416,11 @@ fn friends(l: &mut Layer, s: &State, v: &List, g: &Group, now: f64) {
             line(l, 2, "2.  Register a key there. Any domain name will do, such as localhost.");
             line(l, 3, "3.  Copy the key, come back here and press X, or Ctrl+V.");
             line(l, 4, "The key stays on this PC. Do not show it to anyone.");
-            let x = button(l, g, 112.0, "A", A, "Open website");
-            let x = button(l, g, x, "X", X, "Paste key");
-            button(l, g, x, "B", B, "Back");
-            return;
+            return hints(l, g, PAGE, &[("A", "Open website"), ("B", "Back"), ("X", "Paste key")]);
         }
         Stage::NotLinked => {
             line(l, 0, if s.signed_out { "Sign in to see your friends." } else { "Link your Steam account to see your own friends here." });
-            let x = button(l, g, 112.0, "A", A, if s.signed_out { "Sign In" } else { "Link account" });
-            button(l, g, x, "B", B, "Back");
-            return;
+            return hints(l, g, PAGE, &[("A", if s.signed_out { "Sign In" } else { "Link account" }), ("B", "Back")]);
         }
         Stage::Busy => line(l, 0, "Asking Steam who is online"),
         Stage::Failed(why) => line(l, 0, why),
@@ -435,10 +428,9 @@ fn friends(l: &mut Layer, s: &State, v: &List, g: &Group, now: f64) {
         Stage::Ready => {}
     }
     if f.online.is_empty() {
-        button(l, g, 112.0, "B", B, "Back");
-        return;
+        return hints(l, g, PAGE, &[("B", "Back")]);
     }
-    l.raw(g, &t!("{} online of {}", f.online.len(), f.total), 19.0, 300, WHITE, LIST_X, 106.0, Align::Left, 400.0, 1);
+    l.raw(g, &t!("{} online of {}", f.online.len(), f.total), 20.0, 300, WHITE, LIST_X, 106.0, Align::Left, 400.0, 1);
     let up = v.scroll.at(now);
     let clip = &Group { clip: g.rect([0.0, LIST_Y - 4.0, 1280.0, (CARD.1 + CARD_GAP) * FRIENDS.1 as f64]), ..*g };
     for (i, p) in f.online.iter().enumerate().skip(up as usize * FRIENDS.0).take((FRIENDS.1 + 1) * FRIENDS.0) {
@@ -450,15 +442,14 @@ fn friends(l: &mut Layer, s: &State, v: &List, g: &Group, now: f64) {
         // Green while in a game, blue online, grey away: Steam's own colours.
         let dot = if p.game.is_some() { hex(0x90BA3C) } else if p.status == "Online" { hex(0x57CBDE) } else { hex(0x9AA3A8) };
         l.fill(clip, [x + h - 10.0, y + 10.0, 3.0, h - 20.0], dot);
-        l.raw(clip, &p.name, 19.0, 600, WHITE, x + h + 4.0, y + 16.0, Align::Left, w - h - 14.0, 1);
+        l.raw(clip, &p.name, 20.0, 600, WHITE, x + h + 4.0, y + 16.0, Align::Left, w - h - 14.0, 1);
         l.raw(clip, &p.game.clone().unwrap_or_else(|| tr(p.status).into_owned()), 16.0, 400, if on { WHITE } else { dot }, x + h + 4.0, y + 46.0, Align::Left, w - h - 14.0, 1);
     }
-    let mut x = button(l, g, 112.0, "A", A, "Chat");
+    let mut list = vec![("A", "Chat"), ("B", "Back"), ("Y", "Profile")];
     if f.online.get(v.sel).is_some_and(|f| f.join.is_some()) {
-        x = button(l, g, x, "X", X, "Join game");
+        list.push(("X", "Join game"));
     }
-    x = button(l, g, x, "Y", Y, "Profile");
-    button(l, g, x, "B", B, "Back");
+    hints(l, g, PAGE, &list);
 }
 
 const ACH_ROW: f64 = 68.0;
@@ -479,7 +470,7 @@ fn cell(i: usize, up: f64) -> [f64; 4] {
 /// What stands in for achievements until Steam has told of them. Says whether that is all there is to show.
 fn waiting(l: &mut Layer, g: &Group, stage: Asked) -> bool {
     let line = |l: &mut Layer, n: usize, t: &str| l.text(g, t, 22.0, if n == 0 { 400 } else { 300 }, WHITE, LIST_X, 200.0 + n as f64 * 40.0, Align::Left, 1110.0, 1);
-    let mut x = 112.0;
+    let mut list = vec![("B", "Back")];
     match stage {
         Asked::NoKey => {
             line(l, 0, "To show achievements, Steam needs a key of your own. It is free.");
@@ -487,23 +478,22 @@ fn waiting(l: &mut Layer, g: &Group, stage: Asked) -> bool {
             line(l, 2, "2.  Register a key there. Any domain name will do, such as localhost.");
             line(l, 3, "3.  Copy the key, come back here and press X, or Ctrl+V.");
             line(l, 4, "The key stays on this PC. Do not show it to anyone.");
-            x = button(l, g, x, "A", A, "Open website");
-            x = button(l, g, x, "X", X, "Paste key");
+            list.extend([("A", "Open website"), ("X", "Paste key")]);
         }
         Asked::Busy => line(l, 0, "Asking Steam about achievements"),
         Asked::Failed(why) => {
             line(l, 0, why);
-            x = button(l, g, x, "X", X, "Try again");
+            list.push(("X", "Try again"));
         }
         Asked::Ready => return false,
     }
-    button(l, g, x, "B", B, "Back");
+    hints(l, g, PAGE, &list);
     true
 }
 
 /// How many are unlocked, over a bar that says the same.
 fn progress(l: &mut Layer, s: &State, g: &Group, [x, y, w]: [f64; 3], (got, all): (u32, u32), on: bool) {
-    l.raw(g, &t!("{} of {} unlocked", got, all), 19.0, 300, WHITE, x, y, Align::Right, w, 1);
+    l.raw(g, &t!("{} of {} unlocked", got, all), 20.0, 300, WHITE, x, y, Align::Right, w, 1);
     l.fill(g, [x, y + 30.0, w, 6.0], grey(1.0, 0.18));
     l.fill(g, [x, y + 30.0, w * got as f64 / all.max(1) as f64, 6.0], if on { WHITE } else { accent(s) });
 }
@@ -546,11 +536,10 @@ fn achievements(l: &mut Layer, s: &State, v: &List, g: &Group, now: f64) {
     let a = &s.achievements;
     l.text(g, "achievements", 44.0, 300, WHITE, LIST_X, 40.0, Align::Left, 500.0, 1);
     let score = a.score().filter(|s| s.1 > 0 && a.stage == Asked::Ready).map(|(got, all)| format!("   |   {got} / {all} G")).unwrap_or_default();
-    l.raw(g, &format!("{}{score}", a.title), 19.0, 600, grey(1.0, 0.85), LIST_X, 106.0, Align::Left, if matches!(a.of, Of::Ps3(_)) { 480.0 } else { 780.0 }, 1);
+    l.raw(g, &format!("{}{score}", a.title), 20.0, 600, grey(1.0, 0.85), LIST_X, 106.0, Align::Left, if matches!(a.of, Of::Ps3(_)) { 480.0 } else { 780.0 }, 1);
     if a.stage == Asked::Busy && !matches!(a.of, Of::Steam(_)) {
         // It is there in a moment, and Steam has nothing to do with it.
-        button(l, g, 112.0, "B", B, "Back");
-        return;
+        return hints(l, g, PAGE, &[("B", "Back")]);
     }
     if waiting(l, g, a.stage) {
         return;
@@ -563,7 +552,7 @@ fn achievements(l: &mut Layer, s: &State, v: &List, g: &Group, now: f64) {
             let x = LIST_X + LIST_W - 620.0 + i as f64 * 72.0;
             let n = a.list.iter().filter(|x| x.grade == Some(grade) && x.unlocked.is_some()).count();
             cup(l, g, [x, 104.0, 26.0, 26.0], grade);
-            l.raw(g, &n.to_string(), 19.0, 600, WHITE, x + 32.0, 104.0, Align::Left, 40.0, 1);
+            l.raw(g, &n.to_string(), 20.0, 600, WHITE, x + 32.0, 104.0, Align::Left, 40.0, 1);
         }
     }
     let up = v.scroll.at(now);
@@ -572,9 +561,8 @@ fn achievements(l: &mut Layer, s: &State, v: &List, g: &Group, now: f64) {
     } else {
         achievement_rows(l, s, v, g, up);
     }
-    let x = button(l, g, 112.0, "X", X, if s.settings.achievements_grid { "List" } else { "Grid" });
-    let x = if matches!(a.of, Of::Steam(_)) { button(l, g, x, "Y", Y, "Open in Steam") } else { x };
-    button(l, g, x, "B", B, "Back");
+    let all = [("B", "Back"), ("X", if s.settings.achievements_grid { "List" } else { "Grid" }), ("Y", "Open in Steam")];
+    hints(l, g, PAGE, &all[..if matches!(a.of, Of::Steam(_)) { 3 } else { 2 }]);
 }
 
 fn achievement_rows(l: &mut Layer, s: &State, v: &List, g: &Group, up: f64) {
@@ -593,7 +581,7 @@ fn achievement_rows(l: &mut Layer, s: &State, v: &List, g: &Group, up: f64) {
         }
         let ink = if got || on { WHITE } else { LOCKED };
         let ((name, about), (players, more)) = (words(one), facts(one));
-        l.raw(clip, &name, 19.0, 600, ink, x + h + 32.0, y + 7.0, Align::Left, w - h - 282.0, 1);
+        l.raw(clip, &name, 20.0, 600, ink, x + h + 32.0, y + 7.0, Align::Left, w - h - 282.0, 1);
         l.raw(clip, &about, 16.0, 400, ink, x + h + 32.0, y + 32.0, Align::Left, w - h - 282.0, 1);
         let mut right = x + w - 236.0;
         if let Some(grade) = one.grade {
@@ -644,7 +632,7 @@ fn achievement_grid(l: &mut Layer, s: &State, v: &List, g: &Group, up: f64) {
         cup(l, g, [x + w - 42.0, y + 17.0, 26.0, 26.0], grade);
         right -= 34.0;
     }
-    l.raw(g, &players, 19.0, 600, WHITE, right, y + 18.0, Align::Right, 230.0, 1);
+    l.raw(g, &players, 20.0, 600, WHITE, right, y + 18.0, Align::Right, 230.0, 1);
     l.raw(g, &more, 17.0, 400, WHITE, x + w - 246.0, y + 52.0, Align::Right, 230.0, 1);
 }
 
@@ -658,10 +646,9 @@ fn all_achievements(l: &mut Layer, s: &State, v: &List, g: &Group, now: f64) {
     let games = s.achievement_games();
     if games.is_empty() {
         l.text(g, "None of your games has achievements.", 22.0, 400, WHITE, LIST_X, 200.0, Align::Left, 1110.0, 1);
-        button(l, g, 112.0, "B", B, "Back");
-        return;
+        return hints(l, g, PAGE, &[("B", "Back")]);
     }
-    l.text(g, "all games", 19.0, 600, grey(1.0, 0.85), LIST_X, 106.0, Align::Left, 780.0, 1);
+    l.text(g, "all games", 20.0, 600, grey(1.0, 0.85), LIST_X, 106.0, Align::Left, 780.0, 1);
     let known = games.iter().filter_map(|(app, _)| *a.games.get(app)?);
     let sum = known.fold((0, 0), |n, p| (n.0 + p.0, n.1 + p.1));
     if sum.1 > 0 {
@@ -684,16 +671,13 @@ fn all_achievements(l: &mut Layer, s: &State, v: &List, g: &Group, now: f64) {
                 l.image(clip, [pic[0] + 38.0, pic[1] + 10.0, 30.0, 30.0], "icon:disc".into());
             }
         }
-        l.raw(clip, &game.title, 19.0, 600, WHITE, x + 128.0, y + 18.0, Align::Left, w - 460.0, 1);
+        l.raw(clip, &game.title, 20.0, 600, WHITE, x + 128.0, y + 18.0, Align::Left, w - 460.0, 1);
         if let Some(Some(p)) = a.games.get(app) {
             progress(l, s, clip, [x + w - 316.0, y + 10.0, 300.0], *p, on);
         }
     }
-    let mut x = button(l, g, 112.0, "A", A, "Open");
-    if a.without_steam() {
-        x = button(l, g, x, "X", X, "Add Steam games");
-    }
-    button(l, g, x, "B", B, "Back");
+    let all = [("A", "Open"), ("B", "Back"), ("X", "Add Steam games")];
+    hints(l, g, PAGE, &all[..if a.without_steam() { 3 } else { 2 }]);
 }
 
 /// Width of the square of a gamer picture or a folder of them, and how much is under it for a name.
@@ -722,7 +706,7 @@ fn pictures(l: &mut Layer, s: &State, at: Option<usize>, v: &List, g: &Group, no
         _ => String::new(),
     };
     l.raw(g, &about, 17.0, 400, grey(1.0, 0.8), LIST_X, 106.0, Align::Left, 700.0, 1);
-    l.raw(g, &t!("{} of {}", v.sel + 1, cells.len()), 19.0, 300, WHITE, 899.0, 104.0, Align::Right, 300.0, 1);
+    l.raw(g, &t!("{} of {}", v.sel + 1, cells.len()), 20.0, 300, WHITE, PAGE[1] - 300.0, 104.0, Align::Right, 300.0, 1);
     let ((cols, rows), (k, under)) = (crate::gamer::shape(at), cell_size(at));
     let up = v.scroll.at(now);
     let clip = &Group { clip: g.rect([0.0, LIST_Y - 6.0, 1280.0, (k + under + CARD_GAP) * rows as f64 + 2.0]), ..*g };
@@ -768,9 +752,9 @@ fn pictures(l: &mut Layer, s: &State, at: Option<usize>, v: &List, g: &Group, no
             }
         };
         if under > 0.0 {
-            l.raw(clip, &name, 15.0, 600, WHITE, x + 6.0, y + k + 3.0, Align::Centre, w - 12.0, 1);
+            l.raw(clip, &name, 16.0, 600, WHITE, x + 6.0, y + k + 2.0, Align::Centre, w - 12.0, 1);
         } else if *c == Cell::Custom {
-            l.raw(clip, &name, 13.0, 600, WHITE, x + 2.0, y + k - 24.0, Align::Centre, w - 4.0, 1);
+            l.raw(clip, &name, 16.0, 600, WHITE, x + 2.0, y + k - 26.0, Align::Centre, w - 4.0, 1);
         }
     }
     let what = match cells.get(v.sel) {
@@ -778,14 +762,11 @@ fn pictures(l: &mut Layer, s: &State, at: Option<usize>, v: &List, g: &Group, no
         Some(Cell::Custom) => "Browse",
         _ => "Use this",
     };
-    let x = button(l, g, 112.0, "A", A, what);
-    let x = button(l, g, x, "B", B, "Back");
-    if cells.len() > cols * rows && v.sel + 1 < cells.len() {
-        button(l, g, x, "RT", grey(0.35, 1.0), "Custom image");
-    }
+    let all = [("A", what), ("B", "Back"), ("RT", "Custom image")];
+    hints(l, g, PAGE, &all[..if cells.len() > cols * rows && v.sel + 1 < cells.len() { 3 } else { 2 }]);
 }
 
-const HELP: [f64; 4] = [700.0, LIST_Y, 499.0, 296.0];
+const HELP: [f64; 4] = [700.0, LIST_Y, PAGE[1] - 700.0, 296.0];
 
 fn settings(l: &mut Layer, s: &State, page: Page, v: &List, pics: Pictures, g: &Group, now: f64) {
     if matches!(page, Page::XboxGame | Page::Ps2Game | Page::Ps3Game) {
@@ -810,8 +791,8 @@ fn settings(l: &mut Layer, s: &State, page: Page, v: &List, pics: Pictures, g: &
         let shown = if on && it.steps { format!("<  {}  >", it.value) } else { it.value };
         // The value needs less room than the name in most languages, so it gets what it needs.
         let wide = ((shown.chars().count() as f64 * 10.4 + 26.0) * s.settings.text_size as f64 / 100.0).min(LOOK_W * 0.56);
-        l.text(clip, it.label, 19.0, 400, WHITE, LIST_X + 18.0, y + 10.0, Align::Left, LOOK_W - wide - 48.0, 1);
-        l.raw(clip, &shown, 19.0, 600, WHITE, LIST_X + LOOK_W - wide - 18.0, y + 10.0, Align::Right, wide, 1);
+        l.text(clip, it.label, 20.0, 400, WHITE, LIST_X + 18.0, y + 10.0, Align::Left, LOOK_W - wide - 48.0, 1);
+        l.raw(clip, &shown, 20.0, 600, WHITE, LIST_X + LOOK_W - wide - 18.0, y + 10.0, Align::Right, wide, 1);
     }
     if items.len() > ROWS {
         // How much of a long list is in view.
@@ -840,15 +821,14 @@ fn settings(l: &mut Layer, s: &State, page: Page, v: &List, pics: Pictures, g: &
         } else {
             l.image(g, art, format!("icon:{}", it.icon));
         }
-        l.text(g, it.help, 19.0, 400, WHITE, x + 32.0, y + 32.0 + k + 26.0, Align::Left, w - 64.0, ((h - k - 80.0) / 25.0) as usize);
+        l.text(g, it.help, 20.0, 400, WHITE, x + 32.0, y + 32.0 + k + 26.0, Align::Left, w - 64.0, ((h - k - 80.0) / 25.0) as usize);
     }
-    let x = button(l, g, 112.0, "A", A, if s.show_item(on).steps { "Change" } else { "Select" });
-    button(l, g, x, "B", B, "Back");
+    hints(l, g, PAGE, &[("A", if s.show_item(on).steps { "Change" } else { "Select" }), ("B", "Back")]);
 }
 
 /// The dashboard, small, so every change shows at once.
 fn preview(l: &mut Layer, s: &State, on: Item, pics: Pictures, g: &Group) {
-    let (x, y, k) = (700.0, 176.0, 0.6);
+    let (x, y, k) = (700.0, 176.0, 0.57);
     let small = Group { s: g.s * k, clip: g.rect([x, 100.0, 520.0, 560.0]), ..g.moved(x - 214.0 * k, y - 31.0 * k) };
     if on == Item::GuideColours {
         return sample(l, s, g, [780.0, 190.0, 340.0, 0.0]);
@@ -862,8 +842,9 @@ fn preview(l: &mut Layer, s: &State, on: Item, pics: Pictures, g: &Group) {
         }
     }
     if let Some(t) = s.layout.tabs.iter().find(|t| t.key == "media") {
-        let small = small.moved(-12.0, 370.0);
-        t.tiles.iter().filter(|t| t.rect[1] + t.rect[3] < 400.0).for_each(|t| tile(l, s, pics, t, &small, 0.0));
+        // Right under the other one, which is as high.
+        let small = small.moved(0.0, 417.0);
+        t.tiles.iter().filter(|t| t.rect[1] + t.rect[3] < 430.0).for_each(|t| tile(l, s, pics, t, &small, 0.0));
     }
     // Swatches of the colours on offer, in two rows.
     let spot = |i: usize, n: usize| {
@@ -891,7 +872,7 @@ fn preview(l: &mut Layer, s: &State, on: Item, pics: Pictures, g: &Group) {
     }
 }
 
-const PERSON: (f64, f64) = (178.0, 220.0);
+const PERSON: (f64, f64) = (180.0, 220.0);
 
 fn person_rect(i: usize) -> [f64; 4] {
     let (w, h) = PERSON;
@@ -931,10 +912,9 @@ fn welcome(l: &mut Layer, s: &State, v: &List, g: &Group) {
             }
         };
         l.raw(g, &name, 18.0, 600, WHITE, x + 8.0, y + h - 60.0, Align::Centre, w - 16.0, 1);
-        l.text(g, what, 14.0, 400, grey(1.0, 0.85), x + 8.0, y + h - 33.0, Align::Centre, w - 16.0, 1);
+        l.text(g, what, 16.0, 400, grey(1.0, 0.85), x + 8.0, y + h - 34.0, Align::Centre, w - 16.0, 1);
     }
-    let x = button(l, g, 112.0, "A", A, "Choose");
-    button(l, g, x, "B", B, "Skip");
+    hints(l, g, PAGE, &[("A", "Choose"), ("B", "Skip")]);
 }
 
 fn people(l: &mut Layer, s: &State, v: &List, pics: Pictures, g: &Group) {
@@ -964,14 +944,13 @@ fn people(l: &mut Layer, s: &State, v: &List, pics: Pictures, g: &Group) {
         }
         l.raw(g, &s.person_name(i), 18.0, 600, WHITE, x + 8.0, y + h - 60.0, Align::Centre, w - 16.0, 1);
         if let Some(n) = s.pad_of(&p.id) {
-            l.raw(g, &t!("Controller {}", n), 14.0, 400, grey(1.0, 0.85), x + 8.0, y + h - 33.0, Align::Centre, w - 16.0, 1);
+            l.raw(g, &t!("Controller {}", n), 16.0, 400, grey(1.0, 0.85), x + 8.0, y + h - 34.0, Align::Centre, w - 16.0, 1);
         } else if current && !s.signed_out {
-            l.text(g, "Playing now", 14.0, 400, grey(1.0, 0.85), x + 8.0, y + h - 33.0, Align::Centre, w - 16.0, 1);
+            l.text(g, "Playing now", 16.0, 400, grey(1.0, 0.85), x + 8.0, y + h - 34.0, Align::Centre, w - 16.0, 1);
         }
     }
-    let x = button(l, g, 112.0, "A", A, if v.sel < list.len() { "Choose" } else { "Add" });
-    let x = if list.get(v.sel).is_some_and(|p| !p.id.is_empty()) { button(l, g, x, "X", X, "Remove") } else { x };
-    button(l, g, x, "B", B, "Back");
+    let all = [("A", if v.sel < list.len() { "Choose" } else { "Add" }), ("B", "Back"), ("X", "Remove")];
+    hints(l, g, PAGE, &all[..if list.get(v.sel).is_some_and(|p| !p.id.is_empty()) { 3 } else { 2 }]);
 }
 
 /// What fills the screen while a game or app starts.
@@ -1015,10 +994,10 @@ pub fn starting(l: &mut Layer, s: &State, pics: Pictures, now: f64) {
     let long = now > st.opened + HINT;
     let line = if long { "This is taking a while. B goes back to the dashboard, and it opens all the same." } else { "Starting" };
     if let Some((text, parts)) = s.ps3_progress(&st.target) {
-        l.raw(g, &text, 19.0, 400, grey(1.0, 0.8), 140.0, 504.0, Align::Centre, 1000.0, 1);
+        l.raw(g, &text, 20.0, 400, grey(1.0, 0.8), 140.0, 504.0, Align::Centre, 1000.0, 1);
         l.raw(g, &parts, 17.0, 400, grey(1.0, 0.6), 140.0, 616.0, Align::Centre, 1000.0, 1);
     } else {
-        l.text(g, line, 19.0, 400, grey(1.0, 0.8), 140.0, 504.0, Align::Centre, 1000.0, 1);
+        l.text(g, line, 20.0, 400, grey(1.0, 0.8), 140.0, 504.0, Align::Centre, 1000.0, 1);
     }
     if s.settings.motion != Motion::Off {
         // A ring of dots, with a light that runs around it.
@@ -1032,7 +1011,7 @@ pub fn starting(l: &mut Layer, s: &State, pics: Pictures, now: f64) {
             l.round(g, [x - d / 2.0, y - d / 2.0, d, d], grey(1.0, (0.16 + 0.84 * light) as f32), d / 2.0);
         }
     }
-    button(l, still, 112.0, "B", B, "Back");
+    hints(l, still, PAGE, &[("B", "Back")]);
     let _ = pics;
 }
 
@@ -1086,14 +1065,15 @@ pub fn entry(l: &mut Layer, s: &State, now: f64) {
         EntryFor::Find(_) => "search",
         EntryFor::XboxName => "gamertag in xbox 360 games",
     };
-    l.text(g, title, 40.0, 300, WHITE, 315.0, 236.0, Align::Left, 650.0, 1);
-    l.fill(g, [315.0, 306.0, 650.0, 56.0], WHITE);
-    l.fill(g, [317.0, 308.0, 646.0, 52.0], [0.07, 0.08, 0.08, 1.0]);
+    let (x, w) = (KEYS[0], KEYS[1] - KEYS[0]);
+    l.text(g, title, 40.0, 300, WHITE, x, 236.0, Align::Left, w, 1);
+    l.fill(g, [x, 306.0, w, 56.0], WHITE);
+    l.fill(g, [x + 2.0, 308.0, w - 4.0, 52.0], [0.07, 0.08, 0.08, 1.0]);
     // Keep the end of a long name in view.
-    let shown: String = e.text.chars().skip(e.text.chars().count().saturating_sub(42)).collect();
-    l.raw(g, &format!("{shown}|"), 24.0, 400, WHITE, 332.0, 317.0, Align::Left, 620.0, 1);
+    let shown: String = e.text.chars().skip(e.text.chars().count().saturating_sub(60)).collect();
+    l.raw(g, &format!("{shown}|"), 24.0, 400, WHITE, x + 17.0, 317.0, Align::Left, w - 30.0, 1);
     if let (EntryFor::Accent | EntryFor::Background, Some(c)) = (&e.what, looks::from_hex(&e.text)) {
-        l.fill(g, [900.0, 312.0, 59.0, 44.0], rgb(c, 0));
+        l.fill(g, [KEYS[1] - 65.0, 312.0, 59.0, 44.0], rgb(c, 0));
     }
 }
 

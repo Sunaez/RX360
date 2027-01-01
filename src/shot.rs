@@ -288,6 +288,43 @@ pub fn run(args: &[String]) -> Res<()> {
                 }
                 continue;
             }
+            // One of the services on Video or Music was used: used:media.twitch
+            w if w.starts_with("used:") => {
+                s.book.large.insert(w[5..].split('.').next().unwrap_or_default().into(), w[5..].into());
+                s.arrange();
+                continue;
+            }
+            // Liner is here, or on its way: liner:43. With a question mark it is asked about.
+            "liner" => {
+                let mut all = s.apps.clone();
+                all.retain(|a| a.source != crate::library::Source::Web);
+                all.push(crate::library::Game { title: crate::liner::NAME.into(), target: "Liner".into(), source: crate::library::Source::Desktop, ..Default::default() });
+                s.set_apps(all);
+                continue;
+            }
+            "liner?" => {
+                s.ask_liner(t);
+                continue;
+            }
+            w if w.starts_with("liner:") => {
+                s.liner_event(w[6..].parse().map_or(crate::setup::Event::Installing, crate::setup::Event::Loading), t);
+                continue;
+            }
+            // The same for YouTube.
+            "tube?" => {
+                s.ask_youtube(t);
+                continue;
+            }
+            w if w.starts_with("tube:") => {
+                s.tube_event(crate::tube::Event::Setup(w[5..].parse().map_or(crate::setup::Event::Installing, crate::setup::Event::Loading)), t);
+                continue;
+            }
+            // YouTube is open, and was in front last.
+            "youtube" => {
+                s.live.open = vec![crate::play::Open { title: "YouTube".into(), target: Some(crate::state::YOUTUBE.into()), app: true, windows: vec![3], ..Default::default() }];
+                s.used(3);
+                continue;
+            }
             // The first game of the library is open, and an app.
             "running" => {
                 let open = |g: &Game, app| crate::play::Open { title: g.title.clone(), target: Some(g.target.clone()), app, windows: vec![1 + app as isize], ..Default::default() };
@@ -334,9 +371,10 @@ pub fn run(args: &[String]) -> Res<()> {
                 }
                 continue;
             }
-            "song" => {
+            // By Spotify, or by what is after it.
+            w if w == "song" || w.starts_with("song:") => {
                 use crate::guide::Song;
-                let song = Song { title: "Harbour Lights".into(), artist: "The Demo Tapes".into(), app: "Spotify".into(), cover: arg(6).map(|d| format!("{d}/song.png").into()), at: 83.0, length: 214.0, playing: true };
+                let song = Song { title: "Harbour Lights".into(), artist: "The Demo Tapes".into(), app: w.strip_prefix("song:").unwrap_or("Spotify").into(), cover: arg(6).map(|d| format!("{d}/song.png").into()), at: 83.0, length: 214.0, playing: true };
                 s.set_player(Some(song), Some((0.45, false)), t);
                 continue;
             }

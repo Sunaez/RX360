@@ -23,62 +23,61 @@
     {"id": "social.profile", "label": "My Profile", "rect": [224, 164, 177, 131], "icon": "person", "action": {"open": "steam://url/SteamIDMyProfile"}},
     {"id": "social.community", "label": "Community", "rect": [224, 297, 177, 131], "icon": "globe", "action": {"open": "steam://url/CommunityHome/"}},
     {"id": "social.friend1", "label": "", "rect": [403, 31, 326, 131], "action": {"friend": 0}},
-    {"id": "social.friend2", "label": "", "rect": [731, 31, 326, 131], "action": {"friend": 1}},
+    {"id": "social.friend2", "label": "", "rect": [731, 31, 327, 131], "action": {"friend": 1}},
     {"id": "social.friend3", "label": "", "rect": [403, 164, 326, 131], "action": {"friend": 2}},
-    {"id": "social.friend4", "label": "", "rect": [731, 164, 326, 131], "action": {"friend": 3}},
+    {"id": "social.friend4", "label": "", "rect": [731, 164, 327, 131], "action": {"friend": 3}},
     {"id": "social.friend5", "label": "", "rect": [403, 297, 326, 131], "action": {"friend": 4}},
-    {"id": "social.friend6", "label": "", "rect": [731, 297, 326, 131], "action": {"friend": 5}}
+    {"id": "social.friend6", "label": "", "rect": [731, 297, 327, 131], "action": {"friend": 5}}
    ]
   },
   {
    "key": "media",
    "title": "video",
    "tiles": [
-    {"id": "media.youtube", "label": "YouTube", "rect": [236, 76, 146, 148], "logo": "youtube", "action": "youtube"},
-    {"id": "media.twitch", "label": "Twitch", "rect": [236, 226, 146, 148], "logo": "twitch", "action": {"open": "https://www.twitch.tv"}},
-    {"id": "media.netflix", "label": "Netflix", "rect": [384, 76, 308, 298], "logo": "netflix", "action": {"open": "https://www.netflix.com"}},
-    {"id": "media.prime", "label": "Prime Video", "rect": [694, 76, 148, 148], "logo": "primevideo", "action": {"open": "https://www.primevideo.com"}},
-    {"id": "media.disney", "label": "Disney+", "rect": [844, 76, 198, 148], "logo": "disneyplus", "action": {"open": "https://www.disneyplus.com"}},
-    {"id": "media.plex", "label": "Plex", "rect": [694, 226, 148, 148], "logo": "plex", "action": {"open": "https://app.plex.tv"}},
-    {"id": "media.crunchyroll", "label": "Crunchyroll", "rect": [844, 226, 198, 148], "logo": "crunchyroll", "action": {"open": "https://www.crunchyroll.com"}}
+    {"id": "media.youtube", "label": "YouTube", "rect": [224, 31, 159, 198], "logo": "youtube", "action": "youtube"},
+    {"id": "media.twitch", "label": "Twitch", "rect": [224, 231, 159, 197], "logo": "twitch", "action": {"open": "https://www.twitch.tv"}},
+    {"id": "media.netflix", "label": "Netflix", "rect": [385, 31, 308, 397], "logo": "netflix", "action": {"open": "https://www.netflix.com"}},
+    {"id": "media.prime", "label": "Prime Video", "rect": [695, 31, 160, 198], "logo": "primevideo", "action": {"open": "https://www.primevideo.com"}},
+    {"id": "media.disney", "label": "Disney+", "rect": [857, 31, 201, 198], "logo": "disneyplus", "action": {"open": "https://www.disneyplus.com"}},
+    {"id": "media.plex", "label": "Plex", "rect": [695, 231, 160, 197], "logo": "plex", "action": {"open": "https://app.plex.tv"}},
+    {"id": "media.crunchyroll", "label": "Crunchyroll", "rect": [857, 231, 201, 197], "logo": "crunchyroll", "action": {"open": "https://www.crunchyroll.com"}}
    ]
   },
   {
    "key": "games",
    "title": "games",
    "tiles": [
-    {"id": "games.mine", "label": "My Games", "rect": [258, 74, 155, 151], "icon": "pad", "action": "my_games"},
-    {"id": "games.store", "label": "Game Store", "rect": [258, 227, 155, 150], "icon": "bag", "action": {"open": "steam://store"}},
-    {"id": "games.feature", "label": "", "rect": [415, 74, 400, 303], "action": {"recent_game": 0}},
-    {"id": "games.b", "label": "", "rect": [817, 74, 200, 151], "action": {"recent_game": 1}},
-    {"id": "games.c", "label": "", "rect": [817, 227, 200, 150], "action": {"recent_game": 2}}
+    {"id": "games.mine", "label": "My Games", "rect": [224, 31, 170, 198], "icon": "pad", "action": "my_games"},
+    {"id": "games.store", "label": "Game Store", "rect": [224, 231, 170, 197], "icon": "bag", "action": {"open": "steam://store"}},
+    {"id": "games.feature", "label": "", "rect": [396, 31, 440, 397], "action": {"recent_game": 0}},
+    {"id": "games.b", "label": "", "rect": [838, 31, 220, 198], "action": {"recent_game": 1}},
+    {"id": "games.c", "label": "", "rect": [838, 231, 220, 197], "action": {"recent_game": 2}}
    ]
   },
   {
    "key": "music",
    "title": "music",
    "tiles": [
-    {"id": "music.spotify", "label": "Spotify", "rect": [236, 76, 148, 148], "logo": "spotify", "action": {"open": "https://open.spotify.com"}},
-    {"id": "music.soundcloud", "label": "SoundCloud", "rect": [236, 226, 148, 148], "logo": "soundcloud", "action": {"open": "https://soundcloud.com"}},
-    {"id": "music.ytmusic", "label": "YouTube Music", "rect": [386, 76, 306, 298], "logo": "youtubemusic", "action": {"open": "https://music.youtube.com"}},
-    {"id": "music.bandcamp", "label": "Bandcamp", "rect": [694, 76, 158, 148], "logo": "bandcamp", "action": {"open": "https://bandcamp.com"}},
-    {"id": "music.apple", "label": "Apple Music", "rect": [854, 76, 188, 148], "logo": "applemusic", "action": {"open": "https://music.apple.com"}},
-    {"id": "music.tidal", "label": "Tidal", "rect": [694, 226, 348, 148], "logo": "tidal", "action": {"open": "https://listen.tidal.com"}}
+    {"id": "music.spotify", "label": "Spotify", "rect": [224, 31, 159, 198], "logo": "spotify", "action": {"open": "https://open.spotify.com"}},
+    {"id": "music.ytmusic", "label": "YouTube Music", "rect": [224, 231, 159, 197], "logo": "youtubemusic", "action": {"open": "https://music.youtube.com"}},
+    {"id": "music.liner", "label": "Liner", "rect": [385, 31, 308, 397], "icon": "note", "action": "liner"},
+    {"id": "music.apple", "label": "Apple Music", "rect": [695, 31, 363, 198], "logo": "applemusic", "action": {"open": "https://music.apple.com"}},
+    {"id": "music.soundcloud", "label": "SoundCloud", "rect": [695, 231, 363, 197], "logo": "soundcloud", "action": {"open": "https://soundcloud.com"}}
    ]
   },
   {
    "key": "apps",
    "title": "apps",
    "tiles": [
-    {"id": "apps.mine", "label": "My Apps", "rect": [236, 76, 148, 148], "icon": "grid", "action": "my_apps"},
-    {"id": "apps.discord", "label": "Discord", "rect": [236, 226, 148, 148], "logo": "discord", "action": {"open": "https://discord.com/app"}},
-    {"id": "apps.recent", "label": "", "rect": [386, 76, 306, 148], "action": {"recent_app": 0}},
-    {"id": "apps.store", "label": "Steam Store", "rect": [386, 226, 152, 148], "icon": "bag", "action": {"open": "steam://store"}},
-    {"id": "apps.downloads", "label": "Downloads", "rect": [540, 226, 152, 148], "icon": "down", "action": {"open": "steam://open/downloads"}},
-    {"id": "apps.browser", "label": "Browser", "rect": [694, 76, 158, 148], "icon": "globe", "action": "browser"},
-    {"id": "apps.screens", "label": "Screenshots", "rect": [854, 76, 188, 148], "icon": "film", "action": {"open": "steam://open/screenshots"}},
-    {"id": "apps.news", "label": "Gaming News", "rect": [694, 226, 158, 148], "icon": "info", "action": {"open": "steam://open/news"}},
-    {"id": "apps.settings", "label": "Steam Settings", "rect": [854, 226, 188, 148], "icon": "gear", "action": {"open": "steam://open/settings"}}
+    {"id": "apps.mine", "label": "My Apps", "rect": [224, 31, 159, 198], "icon": "grid", "action": "my_apps"},
+    {"id": "apps.discord", "label": "Discord", "rect": [224, 231, 159, 197], "logo": "discord", "action": {"open": "https://discord.com/app"}},
+    {"id": "apps.recent", "label": "", "rect": [385, 31, 308, 198], "action": {"recent_app": 0}},
+    {"id": "apps.b", "label": "", "rect": [385, 231, 153, 197], "action": {"recent_app": 1}},
+    {"id": "apps.c", "label": "", "rect": [540, 231, 153, 197], "action": {"recent_app": 2}},
+    {"id": "apps.browser", "label": "Browser", "rect": [695, 31, 170, 198], "icon": "globe", "action": "browser"},
+    {"id": "apps.steam", "label": "Steam", "rect": [867, 31, 191, 198], "logo": "steam", "action": {"settings": "steam"}},
+    {"id": "apps.d", "label": "", "rect": [695, 231, 170, 197], "action": {"recent_app": 3}},
+    {"id": "apps.e", "label": "", "rect": [867, 231, 191, 197], "action": {"recent_app": 4}}
    ]
   },
   {
@@ -89,15 +88,16 @@
     {"id": "settings.profile", "label": "Profile", "rect": [391, 31, 165, 131], "icon": "person", "action": {"settings": "profile"}},
     {"id": "settings.sound", "label": "Sounds", "rect": [558, 31, 165, 131], "icon": "sound", "action": {"settings": "sound"}},
     {"id": "settings.display", "label": "Display", "rect": [725, 31, 165, 131], "icon": "screen", "action": {"settings": "display"}},
-    {"id": "settings.access", "label": "Accessibility", "rect": [892, 31, 165, 131], "icon": "globe", "action": {"settings": "access"}},
+    {"id": "settings.language", "label": "Language", "rect": [892, 31, 166, 131], "icon": "globe", "action": {"settings": "language"}},
     {"id": "settings.library", "label": "Games & Apps", "rect": [224, 164, 332, 131], "icon": "pad", "action": {"settings": "library"}},
     {"id": "settings.xbox", "label": "Xbox 360", "rect": [558, 164, 165, 131], "icon": "play", "action": {"settings": "xbox"}},
     {"id": "settings.ps2", "label": "PS2", "rect": [725, 164, 165, 131], "icon": "pad", "action": {"settings": "ps2"}},
-    {"id": "settings.ps3", "label": "PS3", "rect": [892, 164, 165, 131], "icon": "pad", "action": {"settings": "ps3"}},
+    {"id": "settings.ps3", "label": "PS3", "rect": [892, 164, 166, 131], "icon": "pad", "action": {"settings": "ps3"}},
     {"id": "settings.launching", "label": "Launching", "rect": [224, 297, 165, 131], "icon": "resume", "action": {"settings": "launching"}},
     {"id": "settings.startup", "label": "Start-Up", "rect": [391, 297, 165, 131], "icon": "clock", "action": {"settings": "startup"}},
-    {"id": "settings.system", "label": "System", "rect": [558, 297, 332, 131], "icon": "gear", "action": {"settings": "system"}},
-    {"id": "settings.exit", "label": "Exit", "rect": [892, 297, 165, 131], "icon": "power", "action": "exit"}
+    {"id": "settings.access", "label": "Accessibility", "rect": [558, 297, 165, 131], "icon": "access", "action": {"settings": "access"}},
+    {"id": "settings.system", "label": "System", "rect": [725, 297, 165, 131], "icon": "gear", "action": {"settings": "system"}},
+    {"id": "settings.exit", "label": "Turn Off Launcher", "rect": [892, 297, 166, 131], "icon": "power", "action": "exit"}
    ]
   }
  ]

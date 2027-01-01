@@ -28,6 +28,8 @@ fn icon_paths(name: &str) -> &'static str {
         "circle" => r#"<circle cx="12" cy="12" r="8"/>"#,
         "square" => r#"<path d="M5 5h14v14H5z"/>"#,
         "triangle" => r#"<path d="M12 4l9 15H3z"/>"#,
+        // The button that was called Start
+        "lines" => r#"<path d="M4 6.500h16M4 12h16M4 17.500h16"/>"#,
         "exit" => r#"<path d="M14 4H5v16h9M10 12h11M17 8l4 4-4 4"/>"#,
         "moon" => r#"<path d="M20 14.500A8.500 8.500 0 1 1 9.500 4a7 7 0 0 0 10.500 10.500z"/>"#,
         "close" => r#"<circle cx="12" cy="12" r="9"/><path d="M8.500 8.500l7 7M15.500 8.500l-7 7"/>"#,
@@ -36,6 +38,7 @@ fn icon_paths(name: &str) -> &'static str {
         "people" => r#"<circle cx="9" cy="8" r="3.500"/><path d="M2.500 20c0-4 2.500-6.500 6.500-6.500s6.500 2.500 6.500 6.500M15 4.800a3.500 3.500 0 0 1 0 6.400M17.500 13.800c2.500.8 4 3 4 6.200"/>"#,
         "person" => r#"<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.500 3-7 8-7s8 2.500 8 7"/>"#,
         "globe" => r#"<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c5 5 5 13 0 18M12 3c-5 5-5 13 0 18"/>"#,
+        "access" => r#"<circle cx="12" cy="12" r="9.500"/><circle cx="12" cy="7.300" r=".9"/><path d="M7 10l5 1 5-1M12 11v3.500M12 14.500l-2.500 4M12 14.500l2.500 4"/>"#,
         "play" => r#"<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9l5 3-5 3z"/>"#,
         "film" => r#"<rect x="3" y="5" width="18" height="14"/><path d="M7.500 5v14M16.500 5v14M3 9.700h4.500M3 14.300h4.500M16.500 9.700H21M16.500 14.300H21"/>"#,
         "bag" => r#"<path d="M5 8h14l1 12H4zM8.500 10.500V7a3.500 3.500 0 0 1 7 0v3.500"/>"#,

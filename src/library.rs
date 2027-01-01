@@ -118,6 +118,8 @@ pub struct Book {
     pub cleared: BTreeMap<String, u64>,
     /// Tiles showing another app, by tile id.
     pub tiles: BTreeMap<String, Swap>,
+    /// The tile that was used last in the sections where that one is large, by section.
+    pub large: BTreeMap<String, String>,
 }
 
 pub fn unix_now() -> u64 {

@@ -48,9 +48,11 @@ The files are not signed, because that needs a paid certificate, so Windows does
 warn about them. Version 0.6.1 was stopped by Microsoft Defender as `Behavior:Win32/Execution.A!ml`, which is a
 guess by a computer model from what a program does. Versions from 0.6.2 on do not do the things most like it:
 
-- It runs an installer only to **update itself, after you choose Update now**: `RX360.msi` from this project's
-  releases, checked against the release's `SHA256SUMS.txt`, with Windows' own progress window. It never
-  starts hidden commands.
+- It runs an installer only in two cases. One is to **update itself, after you choose Update now**: `RX360.msi` from this
+  project's releases, checked against the release's `SHA256SUMS.txt`, with Windows' own progress window. The other is
+  **after you choose Get YouTube, its Update now, or Get Liner**: the installer of VacuumTube or Liner, from that project's
+  own releases on GitHub, checked against the checksum there. Their questions need a mouse, so they are left out, and a new
+  program is installed for your user only. Neither is made or checked by RX360. RX360 never starts hidden commands.
 - It **never changes what starts with Windows** unless you say so, and then only through the ordinary list
   of startup apps in Task Manager.
 - It does not read Windows' record of the programs you open, and does not make up key presses.
@@ -103,8 +105,13 @@ right past the last tile enters the next tab at its left edge, and going left do
 
 In a list, LB, RB and the right stick jump a few along, and LT and RT jump to the previous or next letter.
 
-On the on-screen keyboard X deletes, Y is space, pressing the left stick is capitals, LT or RT is
-symbols, and Start is done. A real keyboard types into the same box.
+The dashboard starts on the large tile, so A plays on, or goes back to what is open. What the buttons do is at the
+bottom of every screen, in the same order everywhere.
+
+The on-screen keyboard is in the style of the Xbox 360, with the letters in the middle and the keys that have a
+button of their own at the sides. The button is on the key: press the left stick for capitals, LT or RT for symbols, X for
+backspace, Y for a space and Start when you are done. They can be chosen and pressed with A like any other key. A real
+keyboard types into the same box.
 
 Up to four Xbox 360 or other XInput controllers work at once, plugged in at any time. Use a PlayStation controller
 with a program that makes it an Xbox one for Windows. Without an Xbox one, up to eight PlayStation, Switch and other
@@ -115,13 +122,21 @@ is. If two of the same model are on Bluetooth and one is fuller, it shows neithe
 
 ## Games, apps and pins
 
-- **Home** shows what you opened last, games and apps together. Only what you open from RX360 counts for apps.
+- **Home** shows what you opened last, games and apps together. Only what you open from RX360 counts for apps. The large
+  tile is for what you are using: the game or app that was in front last, for as long as it is open, wherever you opened it.
+- On **Video** and **Music** the large tile is the service you used last, and the one that was there takes its place. While
+  something plays, Music shows the song with its cover, on the tile of the service that plays it. X on that tile has
+  Pause, Next Song and Previous Song. Windows only says that a song is in a browser, not on which website: if one website is
+  open from RX360 it is taken for that one, and otherwise it is on the large tile, and A goes to that browser.
+- **Apps** shows the apps you opened last, without those that have a tile there anyway. Everything of Steam is behind its
+  one tile: the store, downloads, screenshots, news and its settings.
+- Tiles that have nothing to show yet offer something, such as Add a Game or Game Store.
 - **My Games**, **My Apps** and **My Pins** have three menus under the heading: Sort by; Show me, which
   filters by genre or by where the game comes from; and View, which is one row of large covers or a grid.
   Each of the three remembers its own. Genres come from Steam.
 - **Search** is above the menus: press Start, type a part of the name, and press Start again. B shows everything again.
 - Under a row of covers is what there is to know about the selected one: what kind of game it is, when you last played it,
-  and how many achievements you have.
+  and how many achievements you have. Under a grid are its whole name and when you last played it.
 - Games from **Steam, Epic Games, GOG and the EA app** are found by themselves. RX360 only reads which ones are installed;
   Epic's and EA's own programs start theirs, and GOG's start without another program. If you had added one yourself, yours
   stays.
@@ -130,7 +145,8 @@ is. If two of the same model are on Bluetooth and one is fuller, it shows neithe
 - **Add a game** or **Add an app**, next to the menus, takes any installed app or any program you browse for.
 - My Apps lists what the Start menu lists, with the apps' own icons.
 - **Use another app**: on a music, video or app tile press X, then Use Another App Here, and pick any
-  installed app. The same screen can put the original back.
+  installed app. The same screen can put the original back. Those you had in place of the Steam tiles that were in Apps
+  before 0.9.1 are still there.
 - If you have the app of a service such as Spotify or Discord installed, its tile opens the app and not
   the website.
 
@@ -251,12 +267,27 @@ the PlayStation Store are not supported yet.
 
 The YouTube tile opens [VacuumTube](https://github.com/shy1132/VacuumTube), which shows YouTube's
 television layout and works with a controller. It is a separate program by shy1132 under the MIT licence.
-RX360 does not contain it and does not install it. If you do not have it, pressing the tile asks whether to
-open its download page on GitHub in your browser, or YouTube's website. Once you have installed it, press the
-tile again.
+RX360 does not contain it. If you do not have it, pressing the tile asks whether to get it. RX360 then downloads it from
+VacuumTube's releases on GitHub, about 240 MB, checks it and installs it, with the progress on the tile, and opens it. You
+can also choose YouTube's website, or the download page to install it yourself.
 
 If you have it, RX360 looks for a newer version each time it starts. If there is one, pressing the tile offers
-its download page. You can also keep the one you have, or skip that version.
+to update it in the same way. You can also keep the one you have, or skip that version. RX360 never updates it while it is
+open, and you uninstall it in Windows Settings > Apps.
+
+## Music
+
+**Liner**, **Spotify**, **YouTube Music**, **Apple Music** and **SoundCloud** have tiles. Any of them can be another app: press
+X on it and choose Use Another App Here.
+
+[Liner](https://github.com/tryliner/desktop) is a music player with lyrics that plays from YouTube Music. It is a separate
+program by the Liner project, free for personal use, and needs a Liner account. If you do not have it, pressing its tile asks
+whether to get it. RX360 then downloads it from Liner's releases on GitHub, about 160 MB, checks it and installs it, with the
+progress on the tile, and opens it. After that Liner keeps itself up to date, and you uninstall it in Windows Settings > Apps.
+RX360 does not contain it or its logo. Its pages say nothing about working with a controller.
+
+The others open their app if it is installed, and their website in a window of its own if not. X > Get the App opens the page
+of Spotify or Apple Music in the Microsoft Store. YouTube Music has no app of its own for Windows.
 
 ## Profile
 
@@ -371,7 +402,7 @@ locked ISO file has to be started once. Some of the first PS3 games have none.
 Both are in Settings > Start-Up, and off at first.
 
 - **Start with Windows** waits in the background, so that the Guide button opens the Guide over whatever
-  you are doing. Closing the dashboard's window leaves this running; Settings > Exit ends it.
+  you are doing. Closing the dashboard's window leaves this running; Settings > Turn Off Launcher ends it.
 - **Open the dashboard at start-up** opens the dashboard after you sign in. Windows starts such programs a few
   seconds after the desktop. You may have to bring it forward yourself if something else opens over it.
 
@@ -388,12 +419,14 @@ on purpose, and RX360 cannot change that. Having fewer of them on in Task Manage
 The Guide opens over the dashboard, or over a game or any other program. Its five sections, Games & Apps,
 Profile, Home, Music and Settings, are always all in view. Left and right change section.
 
-- **Return to Game** goes back to the game you were in last, even if you have opened other programs since or
-  minimised it. Its name is on the row.
+- **Return to Game** is the first row while a game is open, so the Guide button and A are enough. It goes back to the
+  game you were in last, even if you have opened other programs since or minimised it. Its name is on the row.
 - **Music** shows what is playing with its cover, how far along it is, previous, play and next, and the
   volume. It works with players that tell Windows what they play, such as Spotify and most browsers.
 - Over a game, use Ctrl+Alt+G, or the Guide button or Back + Start on an Xbox controller. Other
   controllers can open it only while the launcher is in front.
+- RX360 listens to the controllers only while it is in front, and asks Windows about that before every press. Behind another
+  program nothing but the Guide button, or Back + Start, does anything.
 - Games listen to the controllers even when they are not in front. So an Xbox 360 game stands still while the Guide or the
   dashboard is used, for everyone who plays it, and goes on when you go back to it. Settings > Launching > Pause behind
   the Guide does the same for all games, or for none. Games played online may drop the connection, and some with
@@ -452,14 +485,15 @@ store and kept in `%APPDATA%\RX360\art`. No account or key is needed.
 | Profile | gamer picture, name, Steam account, Steam friends, switching profile |
 | Sounds | style, volume, on or off, your own sounds |
 | Display | full screen, which screen, clock, date, button names, first tab, notifications, frame rate |
-| Accessibility | language, text size, high contrast, animations |
+| Language | language, adding one |
+| Accessibility | text size, high contrast, animations |
 | Games & Apps | artwork, SteamGridDB key, adding games and apps, hidden ones, history, looking again |
 | Xbox 360 | folders with games, Xenia and its version, your profile in games, optimised settings, quality |
 | PS2 | folders with games, PCSX2 and its version, BIOS, memory cards, 60 fps, widescreen, quality |
 | PS3 | folders with games, RPCS3 and its version, the file from Sony, saved games, 60 fps, quality |
 | Launching | launch screen, whether it hides and comes back, websites |
 | Start-Up | starting with Windows |
-| System | data folder, version, log, report, exit |
+| System | data folder, version, log, report |
 
 **Themes** set everything in Personalise at once. Save as my theme writes yours to `%APPDATA%\RX360\themes` as a
 small file, and files from others work when you put them there.
@@ -579,7 +613,8 @@ Merging one of them releases a new version like any other change.
 | `joining.rs` | asking who is playing when an Xbox 360 game wants to know |
 | `accounts.rs` | whose Steam account it is, and the form for a new profile |
 | `pack.rs` | a profile as one file, for another PC |
-| `friends.rs`, `tube.rs` | Steam friends; finding VacuumTube |
+| `friends.rs` | Steam friends |
+| `setup.rs`, `tube.rs`, `liner.rs` | getting a program and running its installer; YouTube through VacuumTube; Liner |
 | `scene.rs`, `screens.rs` | state and time to quads and text |
 | `render.rs`, `common.wgsl`, `shader.wgsl`, `pattern.wgsl` | draws them with wgpu; the patterns behind them have a shader of their own |
 | `images.rs`, `brands.rs` | decodes pictures on worker threads; service logos |
@@ -612,7 +647,10 @@ Merging one of them releases a new version like any other change.
 ## Credits
 
 - [DashX360](https://github.com/ZivvoZ/dashx360) by zivvoz: the layout, timings and focus rules followed here.
-- [VacuumTube](https://github.com/shy1132/VacuumTube) by shy1132, MIT licence: YouTube.
+- [VacuumTube](https://github.com/shy1132/VacuumTube) by shy1132, MIT licence: YouTube. It is downloaded on
+  your PC if you want it.
+- [Liner](https://github.com/tryliner/desktop) by the Liner project, free for personal use under a licence of its own: music. It
+  is downloaded on your PC if you want it.
 - [Simple Icons](https://simpleicons.org), CC0: the logos of services.
 - [Tabler Icons](https://tabler.io/icons), MIT licence, copyright (c) 2020-2026 Paweł Kuna: the Disney+ logo.
 - Sounds: [KDE Ocean](https://invent.kde.org/plasma/ocean-sound-theme) (CC BY-SA 4.0), [Ubuntu Yaru](https://github.com/ubuntu/yaru) (CC BY-SA 4.0) and Android (Apache 2.0).

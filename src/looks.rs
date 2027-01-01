@@ -172,7 +172,7 @@ impl Default for Look {
             corners: Corners::Square,
             opacity: 100,
             gap: 0,
-            selected: Selected::Grow,
+            selected: Selected::Both,
             brand_colours: true,
         }
     }

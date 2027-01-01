@@ -32,6 +32,11 @@ pub struct Snap {
 }
 
 impl Snap {
+    /// Whether a button is down that a game would take for its own when it comes to the front.
+    pub fn holds(&self) -> bool {
+        self.buttons & !GUIDE != 0
+    }
+
     /// Whether anyone does anything with it that a program could take for a button.
     #[cfg(any(windows, test))]
     pub fn pressed(&self) -> bool {
@@ -119,6 +124,12 @@ impl Pad {
     /// Something is held down that will do more without the controller reporting a change.
     pub fn repeating(&self) -> bool {
         self.moving.dir.is_some() || self.paging.dir.is_some() || matches!(self.guide, Some((_, false)))
+    }
+
+    /// The Guide button is down, or what stands in for it.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn calls_guide(&self) -> bool {
+        self.guide.is_some()
     }
 
     /// `live` is false while a game has the controller. Only the Guide works then, and a button

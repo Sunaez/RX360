@@ -1365,7 +1365,7 @@ fn power_top(rows: usize) -> f64 {
 
 /// The power menu or a question, with nothing of the Guide around it.
 fn window(l: &mut Layer, s: &State, gd: &Guide, now: f64) {
-    let (t, gone) = (now - gd.opened, gd.closing.map_or(0.0, |c| now - c));
+    let (t, gone) = (now - gd.opened, gd.gone_for(now));
     let full = Group { x: 0.0, y: 0.0, s: 1.0, a: Ease::CubicOut.at(t / 0.110) * (1.0 - Ease::SineIn.at(gone / 0.165)), clip: HUGE };
     // What is behind it stays in view, as it did there.
     l.fill(&full, HUGE, [0.0, 0.0, 0.0, 0.40]);
@@ -1449,7 +1449,7 @@ fn pad_sign(l: &mut Layer, s: &State, g: &Group, x: f64, y: f64, k: f64, pad: Op
 
 /// A game asks who is playing: a card for everyone here, and one with a plus for someone new.
 fn join(l: &mut Layer, s: &State, gd: &Guide, pics: Pictures, now: f64) {
-    let (t, gone) = (now - gd.opened, gd.closing.map_or(0.0, |c| now - c));
+    let (t, gone) = (now - gd.opened, gd.gone_for(now));
     let full = Group { x: 0.0, y: 0.0, s: 1.0, a: Ease::CubicOut.at(t / 0.110) * (1.0 - Ease::SineIn.at(gone / 0.165)), clip: HUGE };
     // Xenia has a window open there that asks the same. Until that is gone it stays dark, also without the cards.
     l.fill(&full, HUGE, [0.0, 0.0, 0.0, 0.92]);
@@ -1558,7 +1558,7 @@ fn guide(l: &mut Layer, s: &State, pics: Pictures, now: f64) {
         return window(l, s, gd, now);
     }
     let u = anim::linear(now - gd.opened, OPENING);
-    let gone = gd.closing.map_or(0.0, |c| anim::linear(now - c, CLOSING));
+    let gone = anim::linear(gd.gone_for(now), CLOSING);
     let full = Group { x: 0.0, y: 0.0, s: 1.0, a: stage(u, 0.0, 0.45) * (1.0 - Ease::SineIn.at(gone / 0.9)), clip: HUGE };
     l.fill(&full, HUGE, [0.0, 0.0, 0.0, 0.90]);
     // It grows past its size a little and settles, and goes back the way it came.

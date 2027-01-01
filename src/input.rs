@@ -30,7 +30,8 @@ pub enum Event {
 static LAST: AtomicU8 = AtomicU8::new(0);
 /// A button is down on one of them.
 static TOUCHED: AtomicBool = AtomicBool::new(false);
-/// The same without the sticks and triggers, for the controllers of each thread.
+/// The same without the sticks and triggers, for the controllers of each thread. The Guide button does not count: games are
+/// not told of it, and the next press of it may come before the Guide has closed.
 static DOWN: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
 /// The controllers that were there last, a bit for each.
 #[cfg(windows)]
@@ -313,7 +314,7 @@ fn others(shared: Shared, send: impl Fn(Event) -> bool) {
         pads.retain(|id, _| gilrs.connected_gamepad(*id).is_some());
         let mut open = true;
         // Known before anyone hears what was pressed.
-        DOWN[By::Others as usize].store(gilrs.gamepads().any(|(_, p)| snapshot(&p).buttons != 0), Ordering::Relaxed);
+        DOWN[By::Others as usize].store(gilrs.gamepads().any(|(_, p)| snapshot(&p).holds()), Ordering::Relaxed);
         for (id, p) in gilrs.gamepads() {
             let taken = pads.values().fold(0, |n, p| n | 1 << (p.1 - 1));
             let (pad, number) = pads.entry(id).or_insert_with(|| (Pad::default(), free_number(taken)));
@@ -369,6 +370,8 @@ fn xinput(shared: Shared, send: impl Fn(Event) -> bool) {
     let mut batteries = Pads::default();
     let (mut look, mut check, mut active, mut came) = (0.0, 0.0, 0.0, 0.0);
     let mut seen = ([None; 4], Pads::default());
+    // When the Guide button was last down, or RX360 gave the controllers to another program.
+    let mut called = f64::MIN;
     // The controller that did something last, and one that was told to turn off, with the time it has for that.
     let mut used = None;
     let mut leaving: Option<(usize, f64)> = None;
@@ -379,6 +382,9 @@ fn xinput(shared: Shared, send: impl Fn(Event) -> bool) {
         if had.replace(live) != Some(live) {
             // installer/focus.ps1 reads this.
             crate::note!(Debug, "input", if live { "RX360 has the controllers" } else { "another program has the controllers" });
+            if !live {
+                called = now;
+            }
         }
         // Asking about an empty slot can take a millisecond or more, so do that only now and then.
         let looking = now >= look;
@@ -398,6 +404,8 @@ fn xinput(shared: Shared, send: impl Fn(Event) -> bool) {
                     }
                     if s.buttons != 0 {
                         LAST.store(i as u8 + 1, Ordering::Relaxed);
+                    }
+                    if s.holds() {
                         // Known before anyone hears what was pressed.
                         DOWN[By::XInput as usize].store(true, Ordering::Relaxed);
                     }
@@ -405,6 +413,9 @@ fn xinput(shared: Shared, send: impl Fn(Event) -> bool) {
                         used = Some(i);
                         open &= send(Event::Action(a, i as u8 + 1));
                     });
+                    if pads[i].calls_guide() {
+                        called = now;
+                    }
                 }
                 // Unplugged with a button down: do not leave it held.
                 None => pads[i] = Pad::default(),
@@ -415,7 +426,7 @@ fn xinput(shared: Shared, send: impl Fn(Event) -> bool) {
             last[i] = snap;
         }
         TOUCHED.store(last.iter().flatten().any(Snap::pressed), Ordering::Relaxed);
-        DOWN[By::XInput as usize].store(last.iter().flatten().any(|s| s.buttons != 0), Ordering::Relaxed);
+        DOWN[By::XInput as usize].store(last.iter().flatten().any(Snap::holds), Ordering::Relaxed);
         let off = shared.off.swap(0, Ordering::Relaxed);
         if off != 0 {
             // With nothing but a mouse used so far, it is the first one there is.
@@ -459,13 +470,17 @@ fn xinput(shared: Shared, send: impl Fn(Event) -> bool) {
         if !open {
             return;
         }
-        // 250 checks a second while in use, twice what the controller itself reports; far fewer
-        // when it is lying still or a game is running, when only the Guide matters.
+        // 250 checks a second while in use, twice what the controller itself reports; as many as it
+        // reports when it is lying still, so that the first press after a while does not wait either;
+        // far fewer when a game is running, when only the Guide matters. Once its button was pressed
+        // there, it may be pressed again at once, and a short press is over within 30 ms. A game that is
+        // gone back to comes once the button is up, which should not take longer to be seen either.
         std::thread::sleep(Duration::from_millis(match () {
             _ if last.iter().all(Option::is_none) => 500,
+            _ if !live && now - called < 3.0 => 8,
             _ if !live => 30,
             _ if now - active < 20.0 || pads.iter().any(Pad::repeating) => 4,
-            _ => 15,
+            _ => 8,
         }));
     }
 }
@@ -515,6 +530,9 @@ mod tests {
         // The next press has all of its time again.
         assert!(r.waits(true, 9.0) && r.waits(true, 11.9));
         assert!(!r.waits(true, 12.1), "it is stuck");
+        let snap = |buttons| Snap { buttons, ..Default::default() };
+        assert!(snap(bit::A).holds() && snap(bit::A | bit::GUIDE).holds());
+        assert!(!snap(bit::GUIDE).holds(), "no game is told of that one, and it may be pressed again at once");
     }
 
     #[test]

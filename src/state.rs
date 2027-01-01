@@ -469,6 +469,8 @@ pub enum Effect {
     UpdateInstall(PathBuf),
     /// The Guide opened: give it a window of its own if a game is in front.
     GuideShown { over_game: bool },
+    /// It was closing, and is not any more.
+    GuideBack,
     GuideGone { back_to_game: bool },
     ShowLauncher,
     Media(MediaKey),
@@ -655,7 +657,8 @@ pub struct State {
     pub found_sounds: Vec<SoundSet>,
     /// The F3 frame rate display.
     pub meter: Option<String>,
-    pub(crate) last_guide: f64,
+    /// When the button for the Guide was pressed last, and on which controller. Nothing is the keyboard.
+    pub(crate) last_guide: (f64, Option<u8>),
     /// These are kept up to date by the window code. The last is everything the window
     /// shows, in design coordinates; it is larger than 1280x720 unless the window is 16:9.
     pub clock: String,
@@ -747,7 +750,7 @@ impl State {
             sound_packs: vec![],
             found_sounds: vec![],
             meter: None,
-            last_guide: -1.0,
+            last_guide: (-1.0, None),
             clock: String::new(),
             date: String::new(),
             dark: false,

@@ -3,7 +3,7 @@
 What is under a version here is what its release says on GitHub. A version without a section here lists its commits
 there instead.
 
-## 0.9.4
+## 0.9.5
 
 - **The time of a song in the Guide no longer jumps** back and forth between two seconds. It goes as fast as the clock.
 - **The song that plays is always on the dashboard.** It stays while the next one loads, and no longer goes back and forth
@@ -14,6 +14,15 @@ there instead.
   receiver in a USB port. RX360 shows no battery for those now, as nobody knows it. It asks the GameSir Cyclone 2 itself.
 - **Going back to a game or app no longer presses something in it.** It came to the front while A was still down, and took that
   for its own. RX360 now waits until you let go of the button, for everything it opens or goes back to.
+
+## 0.9.4
+
+- **Every press of the Guide button counts**, however fast they come. Those within a third of a second of the last one, and
+  those while the Guide closed, did nothing. Now the Guide turns round where it is and opens again.
+- **The first press after a while counts sooner.** RX360 looked at a controller that had been lying still for 20 seconds every
+  15 milliseconds. Now it does so every 8, which is as often as the controller says anything. While a game is in front, it
+  does so only for three seconds after the Guide button, and otherwise every 30 as before.
+- **The newest version of wgpu**, 31, draws RX360. Everything looks the same as before.
 
 ## 0.9.3
 

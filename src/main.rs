@@ -166,7 +166,7 @@ impl View {
         let size = window.inner_size();
         let mut config =
             surface.get_default_config(&gpu.adapter, size.width.max(1), size.height.max(1)).ok_or("this GPU cannot draw to the window")?;
-        config.format = caps.formats.iter().copied().find(|f| !f.is_srgb()).ok_or("no usable window format")?;
+        config.format = caps.formats.iter().copied().find(|f| !f.has_srgb_suffix()).ok_or("no usable window format")?;
         // V-sync, strictly: every refresh gets one whole frame, at whatever rate the screen runs.
         config.present_mode = wgpu::PresentMode::Fifo;
         config.desired_maximum_frame_latency = pace::frames_in_flight(refresh_rate(&window));
@@ -939,6 +939,10 @@ impl App {
         (self.main_focus, self.overlay_focus) = (main, overlay);
         self.settled |= main;
         self.pads.tell_focus(has);
+        if !has {
+            // Nobody tells when they go up in another program.
+            self.keys.clear();
+        }
         if had != has {
             self.hold_games(has);
         }
@@ -1099,6 +1103,9 @@ impl App {
     /// Do what was decided. What gives way to another program waits until no button is down, and everything after it waits
     /// with it, unless it has to be done `at_once`.
     fn carry_out(&mut self, el: &ActiveEventLoop, mut at_once: bool) {
+        if at_once {
+            self.release = Default::default();
+        }
         let mut all = std::mem::take(&mut self.later);
         all.extend(self.state.take_effects());
         let mut all = all.into_iter();
@@ -1553,12 +1560,18 @@ impl App {
                     self.set_clock();
                     self.watch_song();
                     if over_game {
+                        platform::stop_resuming();
                         if let Err(e) = self.open_overlay(el) {
                             note!(Error, "guide", "the Guide has no window over the game"; error = e);
                             self.state.guide = None;
                             self.state.step_back();
                         }
                         self.hold_games(true);
+                    }
+                }
+                Effect::GuideBack => {
+                    if let Some(o) = self.gfx.as_ref().and_then(|g| g.overlay.as_ref()).filter(|_| !self.overlay_focus) {
+                        platform::take_front(&o.window);
                     }
                 }
                 Effect::GuideGone { back_to_game } => {
@@ -2394,8 +2407,6 @@ impl ApplicationHandler<Msg> for App {
         match key {
             Some((k, ElementState::Pressed)) => _ = self.keys.insert(k),
             Some((k, ElementState::Released)) => _ = self.keys.remove(&k),
-            // Nobody tells when they go up in another program.
-            None if matches!(ev, WindowEvent::Focused(false)) => self.keys.clear(),
             None => {}
         }
         match ev {

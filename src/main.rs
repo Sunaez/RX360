@@ -315,6 +315,8 @@ struct App {
     /// A window for the Guide was made once already.
     practised: bool,
     main_focus: bool,
+    /// The dashboard is above everything, as RPCS3 is opening a window that is not for the user yet.
+    covering: bool,
     overlay_focus: bool,
     /// When games are to stand still, or to go on.
     hold: Option<(f64, bool)>,
@@ -972,7 +974,18 @@ impl App {
         self.after(el);
     }
 
+    /// RPCS3 shows its own pages while it makes a game ready. Its window can only be hidden once RPCS3 has time for that, so
+    /// until then the dashboard stays above it, unless the user went on with another program.
+    fn cover(&mut self) {
+        let want = self.state.covers_ps3() && (self.main_focus || emu::cover::rpcs3_in_front());
+        if let Some(g) = self.gfx.as_ref().filter(|_| want != self.covering) {
+            g.main.window.set_window_level(if want { WindowLevel::AlwaysOnTop } else { WindowLevel::Normal });
+            self.covering = want;
+        }
+    }
+
     fn after(&mut self, el: &ActiveEventLoop) {
+        self.cover();
         self.effects(el);
         self.busy.store(self.state.busy(), Ordering::Relaxed);
         self.redraw();
@@ -2595,6 +2608,7 @@ fn main() {
         hz: 60.0,
         warm: false,        practised: false,
         main_focus: !background,
+        covering: false,
         overlay_focus: false,
         hold: None,
         front: None,

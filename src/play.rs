@@ -261,9 +261,11 @@ impl State {
 
     /// The PC was looked at again. `asking` is a window with a question about the game being
     /// started, and `elsewhere` whether another program is in front.
-    pub fn set_open(&mut self, open: Vec<Open>, asking: Option<isize>, elsewhere: bool, now: f64) {
+    pub fn set_open(&mut self, mut open: Vec<Open>, asking: Option<isize>, elsewhere: bool, now: f64) {
         // Nothing else keeps the time while the dashboard is out of sight.
         self.play_tick(now);
+        // RPCS3 may have a window before the game has begun.
+        open.retain(|o| !o.target.as_deref().is_some_and(|t| self.prepares_ps3(t)));
         self.live.open = open;
         self.follow_starting(asking, elsewhere, now);
         self.follow_playing(now);

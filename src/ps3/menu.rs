@@ -166,6 +166,11 @@ impl State {
         self.ps3.preparing.is_some() && self.ps3.running.as_ref().is_some_and(|r| r.0 == target)
     }
 
+    /// Whether RPCS3 may open a window that nobody should see yet.
+    pub fn covers_ps3(&self) -> bool {
+        self.ps3.preparing.is_some() && !self.away
+    }
+
     /// What the launch screen says about that, in two lines.
     pub fn ps3_progress(&self, target: &str) -> Option<(String, String)> {
         let n = self.ps3.preparing.filter(|n| *n > 0 && self.prepares_ps3(target))?;
@@ -1265,6 +1270,9 @@ pub(crate) mod tests {
         assert!(s.ps3_progress(TIDE).unwrap().1.contains("12"));
         s.play_tick(900.0);
         assert!(s.live.starting.as_ref().is_some_and(|l| l.leaving.is_none()), "however long it takes");
+        // A window that RPCS3 opens by now is not the game yet.
+        window(&mut s, &[7], 900.5);
+        assert!(s.covers_ps3() && s.live.starting.as_ref().is_some_and(|l| l.leaving.is_none()) && s.live.open.is_empty());
         // Left with B, it opens all the same.
         s.input(Action::Back, 901.0);
         s.play_tick(903.0);
@@ -1275,7 +1283,7 @@ pub(crate) mod tests {
         s.take_effects();
         s.ps3_event(Event::Ready { target: TIDE.into(), window: 7 }, 950.0);
         assert!(s.take_effects().iter().any(|f| matches!(f, Effect::Enter { window: 7, .. })));
-        assert!(s.ps3_progress(TIDE).is_none());
+        assert!(s.ps3_progress(TIDE).is_none() && !s.covers_ps3());
         window(&mut s, &[7], 951.0);
         let o = s.open_as(TIDE).unwrap().clone();
         s.close_now(o, 990.0);

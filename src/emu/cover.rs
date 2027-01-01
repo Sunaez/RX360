@@ -116,9 +116,9 @@ pub fn asks(w: &Win) -> bool {
 }
 
 #[cfg(windows)]
-pub use windows::{Alone, Veil, agree, dismiss, quiet_start, sound, title};
+pub use windows::{Alone, Veil, agree, dismiss, quiet_start, rpcs3_in_front, sound, title};
 #[cfg(not(windows))]
-pub use others::{Alone, Veil, agree, dismiss, quiet_start, sound, title};
+pub use others::{Alone, Veil, agree, dismiss, quiet_start, rpcs3_in_front, sound, title};
 
 /// Without windows there is nothing to hide.
 #[cfg(not(windows))]
@@ -153,6 +153,9 @@ mod others {
         }
     }
     pub fn dismiss(_: isize) {}
+    pub fn rpcs3_in_front() -> bool {
+        false
+    }
     pub fn title(_: isize) -> String {
         String::new()
     }
@@ -196,6 +199,13 @@ mod windows {
     pub fn sound() -> bool {
         // SAFETY: takes nothing.
         unsafe { waveOutGetNumDevs() > 0 }
+    }
+
+    /// Whether RPCS3 has come to the front. With nothing in front, something is on its way there.
+    pub fn rpcs3_in_front() -> bool {
+        // SAFETY: no pointers involved.
+        let w = unsafe { GetForegroundWindow() };
+        w.is_null() || ["FPS: ", "RPCS3"].iter().any(|t| title(w as isize).starts_with(t))
     }
 
     /// What is written on a window.

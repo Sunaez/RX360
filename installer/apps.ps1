@@ -64,7 +64,7 @@ $rx = Start-Process (Resolve-Path $New).Path '--debug' -PassThru
 try {
     $began = Get-Date
     # Until the opening is over, only Enter and Back do something.
-    while (-not (Select-String 'the buttons work now' $log -Quiet -ErrorAction Ignore) -and ((Get-Date) - $began).TotalSeconds -lt 60 -and -not $rx.HasExited) { Start-Sleep -Milliseconds 200 }
+    while (-not ((Test-Path $log) -and (Select-String 'the buttons work now' $log -Quiet)) -and ((Get-Date) - $began).TotalSeconds -lt 60 -and -not $rx.HasExited) { Start-Sleep -Milliseconds 200 }
     Say "Ready after $([int]((Get-Date) - $began).TotalSeconds) seconds"
     # It asks GitHub for the newest version at the start.
     Start-Sleep 5

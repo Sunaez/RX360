@@ -339,6 +339,8 @@ struct App {
     /// Since when the window's new place is waiting to be saved.
     placed: Option<f64>,
     media: mpsc::Sender<media::Ask>,
+    /// Whether it is asked what is playing.
+    watching: bool,
     startup: mpsc::Sender<platform::AtStart>,
     saver: saver::Saver,
     clock_due: f64,
@@ -941,6 +943,9 @@ impl App {
             let now = self.now();
             self.state.put_guide_away(false, now);
         }
+        if f && !overlay && !had {
+            self.state.arrange();
+        }
         if f && !overlay && std::mem::take(&mut self.adding) {
             self.find_own();
             self.use_sounds();
@@ -975,6 +980,15 @@ impl App {
     fn covering_window(&self) -> Option<isize> {
         let windows: Vec<isize> = self.state.live.open.iter().flat_map(|o| o.windows.iter().copied()).collect();
         platform::covered_by(self.gfx.as_ref().map_or(0, |g| platform::handle(&g.main.window)), &windows)
+    }
+
+    /// Ask what is playing only while it can be seen: in the Guide, and around the music on the dashboard.
+    fn watch_song(&mut self) {
+        let on = self.state.guide.is_some() || self.main_focus && self.state.wants_song();
+        if on != self.watching {
+            self.watching = on;
+            let _ = self.media.send(media::Ask::Watch(on));
+        }
     }
 
     /// Tell the controllers which windows they are for.
@@ -1046,6 +1060,7 @@ impl App {
         self.cover();
         self.effects(el);
         self.share_windows();
+        self.watch_song();
         self.busy.store(self.state.busy(), Ordering::Relaxed);
         self.redraw();
     }
@@ -1480,7 +1495,7 @@ impl App {
                         self.state.used(f.window);
                     }
                     self.set_clock();
-                    let _ = self.media.send(media::Ask::Watch(true));
+                    self.watch_song();
                     if over_game {
                         if let Err(e) = self.open_overlay(el) {
                             note!(Error, "guide", "the Guide has no window over the game"; error = e);
@@ -1491,7 +1506,7 @@ impl App {
                     }
                 }
                 Effect::GuideGone { back_to_game } => {
-                    let _ = self.media.send(media::Ask::Watch(false));
+                    self.watch_song();
                     let front = self.front.take();
                     if back_to_game && let Some(f) = front {
                         self.let_go();
@@ -2212,8 +2227,10 @@ impl ApplicationHandler<Msg> for App {
                     s
                 });
                 let now = self.now();
-                self.state.set_player(song, volume, now);
-                self.redraw();
+                // The Guide also shows how far it is.
+                if self.state.set_player(song, volume, now) || self.state.guide.is_some() {
+                    self.redraw();
+                }
             }
             Msg::Open(now) => {
                 self.look(now);
@@ -2628,6 +2645,7 @@ fn main() {
         Ok(book) => state.book = book,
         Err(e) => problems.push(e),
     }
+    state.arrange();
     state.people = people;
     state.xbox.seen = xbox::work::Seen::of(&dir, &kept);
     state.xbox.kept = kept;
@@ -2690,6 +2708,7 @@ fn main() {
         adding: false,
         placed: None,
         media,
+        watching: false,
         startup,
         saver,
         clock_due: 0.0,

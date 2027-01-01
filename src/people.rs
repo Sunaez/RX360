@@ -324,6 +324,7 @@ impl State {
         self.finds.clear();
         self.start_afresh();
         self.history_changed();
+        self.arrange();
         if let Some(i) = self.layout.tabs.iter().position(|t| t.key == "home") {
             self.go_tab(i, now);
         }
@@ -422,6 +423,7 @@ impl State {
         self.finds.clear();
         self.start_afresh();
         self.history_changed();
+        self.arrange();
         self.note_name();
         self.make_pending();
         self.first_friends(now);

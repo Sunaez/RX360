@@ -19,8 +19,8 @@ const COVER: ([f64; 3], f64) = ([174.0, 188.0, 306.0], 8.0);
 const CELL: ([f64; 3], f64) = ([166.0, (STRIP_W - 80.0) / 9.0, 184.0], 10.0);
 /// Covers side by side in a grid.
 pub const COLUMNS: usize = 9;
-/// How much of a grid is seen at once.
-pub const GRID_H: f64 = 474.0;
+/// How much of a grid is seen at once. Under it is the name of the selected one.
+pub const GRID_H: f64 = 430.0;
 /// Rows of an open menu that fit on the screen.
 pub const MENU_ROWS: usize = 12;
 
@@ -651,9 +651,8 @@ impl State {
         if d.tile.is_some() {
             v.push(row("Use Another App Here", "swap", Do::Swap));
         }
-        if let Some((t, w)) = d.tile.as_ref().and_then(|t| Some((t, self.book.tiles.get(t)?))) {
-            let first = self.layout.tabs.iter().flat_map(|x| &x.tiles).find(|x| x.id == *t).map_or(&w.label, |x| &x.label);
-            v.push(row(&t!("Put {} Back", crate::lang::tr(first)), "refresh", Do::SwapBack));
+        if let Some(t) = d.tile.as_ref().filter(|t| self.book.tiles.contains_key(*t)) {
+            v.push(row(&t!("Put {} Back", crate::lang::tr(self.tile_label(t))), "refresh", Do::SwapBack));
         }
         v.push(row("Change Artwork", "brush", Do::Artwork));
         if g.source == Source::Steam {

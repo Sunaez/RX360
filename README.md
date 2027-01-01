@@ -119,12 +119,18 @@ controllers work as they are. The Guide shows the battery of a wireless Xbox con
 
 - **Home** shows what you opened last, games and apps together. Only what you open from RX360 counts for apps. The large
   tile is for what you are using: the game or app that was in front last, for as long as it is open, wherever you opened it.
+- On **Video** and **Music** the large tile is the service you used last, and the one that was there takes its place. While
+  something plays, Music shows the song with its cover, on the tile of the service that plays it. If Windows only says that
+  it is in a browser, it is on the large tile.
+- **Apps** shows the apps you opened last, without those that have a tile there anyway. Everything of Steam is behind its
+  one tile: the store, downloads, screenshots, news and its settings.
+- Tiles that have nothing to show yet offer something, such as Add a Game or Game Store.
 - **My Games**, **My Apps** and **My Pins** have three menus under the heading: Sort by; Show me, which
   filters by genre or by where the game comes from; and View, which is one row of large covers or a grid.
   Each of the three remembers its own. Genres come from Steam.
 - **Search** is above the menus: press Start, type a part of the name, and press Start again. B shows everything again.
 - Under a row of covers is what there is to know about the selected one: what kind of game it is, when you last played it,
-  and how many achievements you have.
+  and how many achievements you have. Under a grid are its whole name and when you last played it.
 - Games from **Steam, Epic Games, GOG and the EA app** are found by themselves. RX360 only reads which ones are installed;
   Epic's and EA's own programs start theirs, and GOG's start without another program. If you had added one yourself, yours
   stays.
@@ -133,7 +139,8 @@ controllers work as they are. The Guide shows the battery of a wireless Xbox con
 - **Add a game** or **Add an app**, next to the menus, takes any installed app or any program you browse for.
 - My Apps lists what the Start menu lists, with the apps' own icons.
 - **Use another app**: on a music, video or app tile press X, then Use Another App Here, and pick any
-  installed app. The same screen can put the original back.
+  installed app. The same screen can put the original back. Those you had in place of the Steam tiles that were in Apps
+  before 0.9.1 are still there.
 - If you have the app of a service such as Spotify or Discord installed, its tile opens the app and not
   the website.
 
@@ -374,7 +381,7 @@ locked ISO file has to be started once. Some of the first PS3 games have none.
 Both are in Settings > Start-Up, and off at first.
 
 - **Start with Windows** waits in the background, so that the Guide button opens the Guide over whatever
-  you are doing. Closing the dashboard's window leaves this running; Settings > Exit ends it.
+  you are doing. Closing the dashboard's window leaves this running; Settings > Turn Off Launcher ends it.
 - **Open the dashboard at start-up** opens the dashboard after you sign in. Windows starts such programs a few
   seconds after the desktop. You may have to bring it forward yourself if something else opens over it.
 
@@ -457,14 +464,15 @@ store and kept in `%APPDATA%\RX360\art`. No account or key is needed.
 | Profile | gamer picture, name, Steam account, Steam friends, switching profile |
 | Sounds | style, volume, on or off, your own sounds |
 | Display | full screen, which screen, clock, date, button names, first tab, notifications, frame rate |
-| Accessibility | language, text size, high contrast, animations |
+| Language | language, adding one |
+| Accessibility | text size, high contrast, animations |
 | Games & Apps | artwork, SteamGridDB key, adding games and apps, hidden ones, history, looking again |
 | Xbox 360 | folders with games, Xenia and its version, your profile in games, optimised settings, quality |
 | PS2 | folders with games, PCSX2 and its version, BIOS, memory cards, 60 fps, widescreen, quality |
 | PS3 | folders with games, RPCS3 and its version, the file from Sony, saved games, 60 fps, quality |
 | Launching | launch screen, whether it hides and comes back, websites |
 | Start-Up | starting with Windows |
-| System | data folder, version, log, report, exit |
+| System | data folder, version, log, report |
 
 **Themes** set everything in Personalise at once. Save as my theme writes yours to `%APPDATA%\RX360\themes` as a
 small file, and files from others work when you put them there.

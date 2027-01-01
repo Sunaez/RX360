@@ -53,7 +53,6 @@ personalise	personalizar	personnaliser	anpassen	personalizza	personalizar
 profile	perfil	profil	profil	profilo	perfil
 sounds	sonidos	sons	töne	suoni	sons
 display	pantalla	affichage	anzeige	schermo	tela
-language & accessibility	idioma y accesibilidad	langue et accessibilité	sprache & barrierefreiheit	lingua e accessibilità	idioma e acessibilidade
 games & apps	juegos y apps	jeux et applis	spiele & apps	giochi e app	jogos e apps
 launching	inicio de juegos	lancement	spielstart	avvio giochi	início de jogos
 start-up	arranque	démarrage	systemstart	avvio del pc	inicialização
@@ -1127,3 +1126,18 @@ ps3 games	juegos de ps3	jeux ps3	ps3-spiele	giochi ps3	jogos de ps3
 RPCS3 needs a newer Microsoft Visual C++ Redistributable. It is free, and from Microsoft.	RPCS3 necesita un Visual C++ Redistributable de Microsoft más nuevo. Es gratuito, y de Microsoft.	RPCS3 a besoin d'un Visual C++ Redistributable de Microsoft plus récent. Il est gratuit, et de Microsoft.	RPCS3 braucht ein neueres Visual C++ Redistributable von Microsoft. Es ist kostenlos, und von Microsoft.	RPCS3 ha bisogno di un Visual C++ Redistributable di Microsoft più nuovo. È gratuito, e di Microsoft.	O RPCS3 precisa de um Visual C++ Redistributable da Microsoft mais novo. É gratuito, e da Microsoft.
 Bronze	Bronce	Bronze	Bronze	Bronzo	Bronze
 Platinum	Platino	Platine	Platin	Platino	Platina
+language	idioma	langue	sprache	lingua	idioma
+accessibility	accesibilidad	accessibilité	bedienungshilfen	accessibilità	acessibilidade
+steam	steam	steam	steam	steam	steam
+Add a Game	Añadir un juego	Ajouter un jeu	Spiel hinzufügen	Aggiungi un gioco	Adicionar um jogo
+Add an App	Añadir una app	Ajouter une appli	App hinzufügen	Aggiungi un'app	Adicionar um app
+Look Again	Buscar otra vez	Chercher à nouveau	Erneut suchen	Cerca di nuovo	Procurar de novo
+Recent Apps	Apps recientes	Applis récentes	Letzte Apps	App recenti	Apps recentes
+Playing in {}	Suena en {}	En lecture dans {}	Läuft in {}	In riproduzione su {}	Tocando em {}
+Open Steam	Abrir Steam	Ouvrir Steam	Steam öffnen	Apri Steam	Abrir a Steam
+Steam itself, with your whole library.	Steam en sí, con toda tu biblioteca.	Steam lui-même, avec toute votre bibliothèque.	Steam selbst, mit deiner ganzen Bibliothek.	Steam stesso, con tutta la tua libreria.	A própria Steam, com toda a sua biblioteca.
+Look for new games, and what is cheaper now.	Busca juegos nuevos y los que están de oferta.	Cherchez de nouveaux jeux et les promotions du moment.	Neue Spiele suchen, und was gerade günstiger ist.	Cerca nuovi giochi e quelli in offerta adesso.	Procure jogos novos e os que estão em promoção.
+What Steam is installing and updating now.	Lo que Steam está instalando y actualizando ahora.	Ce que Steam installe et met à jour en ce moment.	Was Steam gerade installiert und aktualisiert.	Ciò che Steam sta installando e aggiornando ora.	O que a Steam está instalando e atualizando agora.
+The screenshots you took in games with Steam.	Las capturas que hiciste en los juegos con Steam.	Les captures que vous avez prises en jeu avec Steam.	Die Screenshots, die du in Spielen mit Steam gemacht hast.	Gli screenshot che hai fatto nei giochi con Steam.	As capturas que você fez nos jogos com a Steam.
+What is new in the games you have.	Las novedades de los juegos que tienes.	Les nouveautés des jeux que vous avez.	Was es Neues bei deinen Spielen gibt.	Le novità dei giochi che hai.	As novidades dos jogos que você tem.
+The settings of Steam itself, such as where games are installed.	Los ajustes de Steam en sí, como dónde se instalan los juegos.	Les réglages de Steam lui-même, comme l'endroit où les jeux sont installés.	Die Einstellungen von Steam selbst, etwa wo Spiele installiert werden.	Le impostazioni di Steam stesso, ad esempio dove si installano i giochi.	As configurações da própria Steam, como onde os jogos são instalados.

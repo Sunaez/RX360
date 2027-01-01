@@ -589,8 +589,16 @@ impl State {
         (shown && self.player.song.as_ref().is_some_and(|s| s.playing)).then_some(now + 0.25)
     }
 
-    pub fn set_player(&mut self, song: Option<Song>, volume: Option<(f32, bool)>, now: f64) {
+    /// Returns whether it is another song, or plays on or stopped.
+    pub fn set_player(&mut self, song: Option<Song>, volume: Option<(f32, bool)>, now: f64) -> bool {
+        let same = |s: &Option<Song>| s.as_ref().map(|s| Song { at: 0.0, ..s.clone() });
+        let changed = same(&self.player.song) != same(&song);
         self.player = Player { song, volume, seen: now };
+        // The tiles do not move under anyone's eyes.
+        if self.layout.tabs[self.tab].key != "music" && self.view.done(now) {
+            self.arrange_tab("music");
+        }
+        changed
     }
 
     pub fn guide_page(&mut self, to: usize, now: f64) {

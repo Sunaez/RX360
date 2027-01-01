@@ -22,6 +22,17 @@ there instead.
   cut them off. LB, RB and Start are shown too.
 - **Return to Game is the first row of the Guide** while a game is open, so the Guide button and A go back to it. The game is
   not in the list again below.
+- **Music shows what is playing now**, with its cover, on the tile of the service that plays it.
+- **The large tile on Video and Music is the service you used last.** The one that was there takes its place, and the rest
+  stays where it is.
+- **One tile for Steam in Apps** has the store, downloads, screenshots, news and settings. Its other tiles are for the apps
+  you opened last. Apps that you had put in place of a Steam tile are kept.
+- **Language has a tile of its own in Settings**, and Exit is called Turn Off Launcher, as in the Guide. It is no longer in
+  System as well.
+- **Tiles with nothing to show offer something**: Add a Game, Games & Apps, Game Store or Look Again.
+- **The whole name of the selected game is under the grid**, with when you last played it.
+- **Easier to read from a sofa.** No text is under 16 high any more, and names are 20. Yellow, orange, green and light blue
+  tiles are darker, so that white shows on them. Long names go on over two lines, and the Running sign no longer covers logos.
 
 ## 0.9.0
 

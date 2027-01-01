@@ -288,6 +288,12 @@ pub fn run(args: &[String]) -> Res<()> {
                 }
                 continue;
             }
+            // One of the services on Video or Music was used: used:media.twitch
+            w if w.starts_with("used:") => {
+                s.book.large.insert(w[5..].split('.').next().unwrap_or_default().into(), w[5..].into());
+                s.arrange();
+                continue;
+            }
             // YouTube is open, and was in front last.
             "youtube" => {
                 s.live.open = vec![crate::play::Open { title: "YouTube".into(), target: Some(crate::state::YOUTUBE.into()), app: true, windows: vec![3], ..Default::default() }];

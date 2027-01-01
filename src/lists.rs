@@ -212,7 +212,8 @@ impl State {
 
     /// The label of a tile as the layout has it, whatever is in its place now.
     pub fn tile_label(&self, id: &str) -> &str {
-        self.layout.tabs.iter().flat_map(|t| &t.tiles).find(|t| t.id == id).map_or("", |t| &t.label)
+        let label = self.layout.tabs.iter().flat_map(|t| &t.tiles).find(|t| t.id == id).map_or("", |t| &t.label);
+        if label.is_empty() { "Recent Apps" } else { label }
     }
 
     pub fn choices(&self, p: &Purpose) -> Vec<Choice> {

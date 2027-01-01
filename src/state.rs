@@ -70,6 +70,8 @@ pub enum TileAction {
     MyGames,
     MyApps,
     MyPins,
+    AddGame,
+    AddApp,
     Friends,
     Achievements,
     /// Who is using the dashboard.
@@ -530,6 +532,8 @@ enum Enter {
 #[derive(Clone)]
 pub struct State {
     pub layout: Layout,
+    /// Where the layout has its tiles. Some change places, see `arrange`.
+    made: Vec<Vec<[f64; 4]>>,
     pub settings: Settings,
     pub book: Book,
     pub games: Vec<Game>,
@@ -653,6 +657,7 @@ impl State {
         let focus: Vec<usize> = layout.tabs.iter().map(default_focus).collect();
         let anchor = anchor_of(&layout.tabs[tab].tiles[focus[tab]]);
         let mut s = Self {
+            made: layout.tabs.iter().map(|t| t.tiles.iter().map(|t| t.rect).collect()).collect(),
             layout,
             settings,
             book: Book::default(),
@@ -924,6 +929,129 @@ impl State {
         active.into_iter().chain(self.recent.iter().copied().filter(|r| Some(*r) != active)).nth(n)
     }
 
+    /// What was opened last of the apps that do not have a tile of their own in Apps.
+    fn recent_app(&self, n: usize) -> Option<Ref> {
+        let apps = self.layout.tabs.iter().filter(|t| t.key == "apps").flat_map(|t| &t.tiles);
+        let own: Vec<Ref> = apps.filter(|t| self.swapped(t).is_some() || !matches!(t.action, TileAction::RecentApp(_))).filter_map(|t| self.tile_item(t)).collect();
+        self.recent.iter().copied().filter(|r| r.app && !own.contains(r)).nth(n)
+    }
+
+    /// What a tile offers instead while there are not enough games or apps to fill it: its name, its icon, and what it does.
+    pub fn offer(&self, t: &Tile) -> Option<(&'static str, &'static str, TileAction)> {
+        let (n, of): (usize, fn(usize) -> TileAction) = match t.action {
+            TileAction::Recent(n) => (n, TileAction::Recent),
+            TileAction::RecentGame(n) => (n, TileAction::RecentGame),
+            TileAction::RecentApp(n) => (n, TileAction::RecentApp),
+            _ => return None,
+        };
+        // They may be found any moment.
+        if self.scanning || self.scanning_apps || self.swapped(t).is_some() || self.tile_item(t).is_some() {
+            return None;
+        }
+        let there = (0..n).filter(|&i| self.tile_item(&Tile { action: of(i), ..t.clone() }).is_some()).count();
+        let add = if matches!(t.action, TileAction::RecentApp(_)) { ("Add an App", "plus", TileAction::AddApp) } else { ("Add a Game", "plus", TileAction::AddGame) };
+        let all = [
+            add,
+            ("Games & Apps", "folder", TileAction::Settings(Page::Library)),
+            ("Game Store", "bag", TileAction::Open("steam://store".into())),
+            ("Look Again", "refresh", TileAction::Rescan),
+            ("Achievements", "trophy", TileAction::Achievements),
+            ("Personalise", "brush", TileAction::Personalise),
+        ];
+        let tab = self.layout.tabs.iter().find(|x| x.tiles.iter().any(|x| x.id == t.id))?;
+        all.into_iter().filter(|o| !tab.tiles.iter().any(|x| x.action == o.2)).nth(n - there)
+    }
+
+    /// Put the service that was used last on the large tile of Video and of Music, and the one from there in its place.
+    /// Everything else stays where it is. Only to be called while nobody is looking at those.
+    pub fn arrange(&mut self) {
+        self.keep_changed_tiles();
+        self.arrange_tab("media");
+        self.arrange_tab("music");
+    }
+
+    pub(crate) fn arrange_tab(&mut self, key: &str) {
+        let Some(i) = self.layout.tabs.iter().position(|t| t.key == key) else { return };
+        let tab = &self.layout.tabs[i];
+        let mut to = self.made[i].clone();
+        let last = self.book.large.get(key).and_then(|id| tab.tiles.iter().position(|t| t.id == *id));
+        if let Some(n) = self.playing_tile(i).or(last) {
+            to.swap(n, largest(&self.made[i]));
+        }
+        let before = self.focused_tile().rect;
+        self.layout.tabs[i].tiles.iter_mut().zip(to).for_each(|(t, r)| t.rect = r);
+        if self.focused_tile().rect != before {
+            self.anchor = anchor_of(self.focused_tile());
+        }
+    }
+
+    /// Apps that were put in place of a tile that is no longer there get one of the others.
+    fn keep_changed_tiles(&mut self) {
+        let Some(tab) = self.layout.tabs.iter().find(|t| t.key == "apps") else { return };
+        for old in ["apps.store", "apps.downloads", "apps.screens", "apps.news", "apps.settings"] {
+            if tab.tiles.iter().any(|t| t.id == old) || !self.book.tiles.contains_key(old) {
+                continue;
+            }
+            let free = tab.tiles.iter().find(|t| matches!(t.action, TileAction::RecentApp(1..)) && !self.book.tiles.contains_key(&t.id));
+            if let Some(t) = free {
+                let app = self.book.tiles.remove(old).unwrap();
+                self.book.tiles.insert(t.id.clone(), app);
+            }
+        }
+    }
+
+    /// Remember which service was used, for `arrange`.
+    fn note_service(&mut self, tab: usize, tile: usize) {
+        let tab = &self.layout.tabs[tab];
+        let (key, id) = (&tab.key, &tab.tiles[tile].id);
+        if matches!(key.as_str(), "media" | "music") && self.book.large.get(key) != Some(id) {
+            self.book.large.insert(key.clone(), id.clone());
+            self.fx.push(Effect::SaveBook);
+        }
+    }
+
+    /// A game or app was used that was not opened from its tile.
+    pub(crate) fn note_used(&mut self, target: &str) {
+        for i in 0..self.layout.tabs.len() {
+            if matches!(self.layout.tabs[i].key.as_str(), "media" | "music")
+                && let Some(n) = self.layout.tabs[i].tiles.iter().position(|t| self.tile_item(t).is_some_and(|r| self.item(r).target == target))
+            {
+                self.note_service(i, n);
+            }
+        }
+    }
+
+    /// The song that is playing now.
+    fn song_now(&self) -> Option<&crate::guide::Song> {
+        self.player.song.as_ref().filter(|s| s.playing && !s.title.is_empty())
+    }
+
+    /// The tile of the service that is playing, if it has one in this section.
+    fn playing_tile(&self, tab: usize) -> Option<usize> {
+        let plain = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+        let tab = Some(&self.layout.tabs[tab]).filter(|t| t.key == "music")?;
+        let app = Some(plain(&self.song_now()?.app)).filter(|a| !a.is_empty())?;
+        tab.tiles.iter().position(|t| match (self.tile_item(t), self.swapped(t)) {
+            (Some(r), _) => plain(&self.item(r).title) == app,
+            (None, Some(w)) => plain(&w.label) == app,
+            _ => plain(&t.label) == app,
+        })
+    }
+
+    /// The song a tile shows. It is on the service that plays it, or on the large tile if that is not there.
+    pub fn song_on(&self, t: &Tile) -> Option<&crate::guide::Song> {
+        let song = self.song_now()?;
+        let i = self.layout.tabs.iter().position(|x| x.key == "music" && x.tiles.iter().any(|x| x.id == t.id))?;
+        let tiles = &self.layout.tabs[i].tiles;
+        let n = self.playing_tile(i).unwrap_or_else(|| largest(&tiles.iter().map(|t| t.rect).collect::<Vec<_>>()));
+        (tiles[n].id == t.id).then_some(song)
+    }
+
+    /// Whether what is playing can be seen on the dashboard, or is one step away.
+    pub fn wants_song(&self) -> bool {
+        self.screens.is_empty() && self.layout.tabs.iter().position(|t| t.key == "music").is_some_and(|i| i.abs_diff(self.tab) <= 1)
+    }
+
     /// The game or app a tile stands for.
     pub fn tile_item(&self, t: &Tile) -> Option<Ref> {
         if let Some(w) = self.book.tiles.get(&t.id) {
@@ -932,7 +1060,7 @@ impl State {
         match &t.action {
             TileAction::Recent(n) => self.home_item(*n),
             TileAction::RecentGame(n) => self.recent_of(false, *n),
-            TileAction::RecentApp(n) => self.recent_of(true, *n),
+            TileAction::RecentApp(n) => self.recent_app(*n),
             TileAction::Youtube => self.find(YOUTUBE),
             // The app itself, if it is installed, rather than its website.
             TileAction::Open(u) => self.find(u).or_else(|| {
@@ -949,7 +1077,7 @@ impl State {
 
     /// Whether another app can take this tile's place.
     pub fn can_swap(&self, tab: usize, t: &Tile) -> bool {
-        matches!(self.layout.tabs[tab].key.as_str(), "media" | "music" | "apps") && matches!(t.action, TileAction::Open(_) | TileAction::Youtube | TileAction::Browser)
+        matches!(self.layout.tabs[tab].key.as_str(), "media" | "music" | "apps") && matches!(t.action, TileAction::Open(_) | TileAction::Youtube | TileAction::Browser | TileAction::RecentApp(1..))
     }
 
     /// Tiles for friends are only there while there is a friend to show.
@@ -1045,6 +1173,14 @@ impl State {
 
     /// Where the focus starts in a tab: on what was played last if that is there, so that A plays on.
     fn start_focus(&self, tab: usize) -> usize {
+        // The same goes for the service that was used last.
+        let used = self.playing_tile(tab).or_else(|| {
+            let id = self.book.large.get(&self.layout.tabs[tab].key)?;
+            self.layout.tabs[tab].tiles.iter().position(|t| t.id == *id)
+        });
+        if let Some(n) = used {
+            return n;
+        }
         let tab = &self.layout.tabs[tab];
         tab.tiles.iter().position(|t| shows_last(t) && (self.scanning || self.tile_item(t).is_some())).unwrap_or_else(|| default_focus(tab))
     }
@@ -1241,7 +1377,11 @@ impl State {
 
     pub(crate) fn activate(&mut self, now: f64) {
         self.play(Sound::Select);
+        self.note_service(self.tab, self.focus[self.tab]);
         let t = self.focused_tile();
+        if let Some((.., a)) = self.offer(t) {
+            return self.run(a, now);
+        }
         if let Some(w) = self.swapped(t).cloned() {
             return match self.find(&w.target) {
                 Some(r) => self.launch(r, now),
@@ -1284,9 +1424,11 @@ impl State {
             TileAction::MyGames => self.open_shelf(Which::Games, now),
             TileAction::MyApps => self.open_shelf(Which::Apps, now),
             TileAction::MyPins => self.open_shelf(Which::Pins, now),
+            TileAction::AddGame => self.open_chooser(crate::lists::Purpose::AddGame, now),
+            TileAction::AddApp => self.open_chooser(crate::lists::Purpose::AddApp, now),
             TileAction::Recent(n) => self.launch_recent(self.home_item(n), now),
             TileAction::RecentGame(n) => self.launch_recent(self.recent_of(false, n), now),
-            TileAction::RecentApp(n) => self.launch_recent(self.recent_of(true, n), now),
+            TileAction::RecentApp(n) => self.launch_recent(self.recent_app(n), now),
             TileAction::Friends => self.open_friends(now),
             TileAction::Achievements => self.open_all_achievements(now),
             TileAction::Friend(n) => self.chat(n),
@@ -1568,6 +1710,12 @@ fn shows_last(t: &Tile) -> bool {
 }
 
 /// The tile at the top left.
+/// The first of the largest.
+fn largest(rects: &[[f64; 4]]) -> usize {
+    let size = |i: usize| rects[i][2] * rects[i][3];
+    (0..rects.len()).rev().max_by(|a, b| size(*a).total_cmp(&size(*b))).unwrap_or(0)
+}
+
 fn default_focus(tab: &Tab) -> usize {
     let left = tab.tiles.iter().map(|t| t.rect[0]).fold(f64::MAX, f64::min);
     let key = |i: &usize| {
@@ -1788,6 +1936,115 @@ pub(crate) mod tests {
         assert!(!s.bar);
         s.input(Action::Down, 3.2);
         assert_eq!(id(&s), "apps.discord");
+    }
+
+    fn at<'a>(s: &'a State, id: &str) -> &'a Tile {
+        s.layout.tabs.iter().flat_map(|t| &t.tiles).find(|t| t.id == id).unwrap()
+    }
+
+    #[test]
+    fn tiles_with_nothing_to_show_offer_something() {
+        let mut s = state();
+        let offers = |s: &State, tab: &str| -> Vec<String> {
+            let t = s.layout.tabs.iter().find(|t| t.key == tab).unwrap();
+            t.tiles.iter().filter_map(|t| s.offer(t)).map(|o| o.0.to_string()).collect()
+        };
+        assert!(offers(&s, "home").is_empty(), "games may be found any moment");
+        s.set_games(vec![]);
+        s.set_apps(vec![]);
+        assert_eq!(offers(&s, "home"), ["Add a Game", "Games & Apps", "Game Store", "Look Again", "Achievements", "Personalise"]);
+        assert_eq!(offers(&s, "games"), ["Add a Game", "Games & Apps", "Look Again"], "the store is there already");
+        assert_eq!(offers(&s, "apps")[0], "Add an App");
+        // Each does what it says.
+        s.set_focus(s.layout.tabs[0].tiles.iter().position(|t| t.id == "home.feature").unwrap(), 1.0);
+        s.input(Action::Activate, 1.0);
+        assert!(matches!(s.screens.last(), Some(Screen::Chooser(crate::lists::Purpose::AddGame, _))));
+        s.input(Action::Back, 2.0);
+        for (name, does) in [("Game Store", Effect::Open { target: "steam://store".into(), args: String::new(), what: What::Link }), ("Look Again", Effect::Rescan)] {
+            s.take_effects();
+            s.set_focus(s.layout.tabs[0].tiles.iter().position(|t| s.offer(t).is_some_and(|o| o.0 == name)).unwrap(), 3.0);
+            s.input(Action::Activate, 3.0);
+            assert!(s.take_effects().contains(&does), "{name}");
+            (s.scanning, s.scanning_apps) = (false, false);
+        }
+        // With two games there are two fewer, in the same order.
+        s.set_games(games(2));
+        assert_eq!(offers(&s, "home"), ["Add a Game", "Games & Apps", "Game Store", "Look Again"]);
+        assert_eq!(offers(&s, "games"), ["Add a Game"]);
+    }
+
+    #[test]
+    fn the_service_used_last_is_on_the_large_tile() {
+        let mut s = state();
+        let (big, small) = (at(&s, "media.netflix").rect, at(&s, "media.twitch").rect);
+        let tab = s.layout.tabs.iter().position(|t| t.key == "media").unwrap();
+        s.go_tab(tab, 1.0);
+        s.set_focus(s.layout.tabs[tab].tiles.iter().position(|t| t.id == "media.twitch").unwrap(), 1.0);
+        s.take_effects();
+        s.input(Action::Activate, 1.0);
+        assert!(s.take_effects().contains(&Effect::SaveBook));
+        assert_eq!(at(&s, "media.twitch").rect, small, "nothing moves while it is being looked at");
+        s.arrange();
+        assert_eq!((at(&s, "media.twitch").rect, at(&s, "media.netflix").rect), (big, small), "the two change places");
+        assert_eq!(id(&s), "media.twitch", "and it is still the one that is selected");
+        // Another one takes its place, and the first goes back to where it was.
+        let plex = at(&s, "media.plex").rect;
+        s.book.large.insert("media".into(), "media.plex".into());
+        s.arrange();
+        assert_eq!((at(&s, "media.plex").rect, at(&s, "media.netflix").rect, at(&s, "media.twitch").rect), (big, plex, small));
+        s.go_tab(0, 5.0);
+        s.go_tab(tab, 9.0);
+        assert_eq!(id(&s), "media.plex", "it is also where one starts");
+        s.book.large.insert("media".into(), "gone".into());
+        s.arrange();
+        assert_eq!(at(&s, "media.netflix").rect, big);
+        // An app counts when it was opened in another way, too.
+        s.set_apps(vec![app("Spotify", 0)]);
+        s.note_used("Spotify.exe");
+        assert_eq!(s.book.large["music"], "music.spotify");
+    }
+
+    #[test]
+    fn a_song_is_on_the_tile_of_who_plays_it() {
+        use crate::guide::Song;
+        let mut s = state();
+        let song = |app: &str, playing| Some(Song { title: "One".into(), app: app.into(), playing, ..Default::default() });
+        let shown = |s: &State| -> Vec<String> { s.layout.tabs.iter().flat_map(|t| &t.tiles).filter(|t| s.song_on(t).is_some()).map(|t| t.id.clone()).collect() };
+        let big = at(&s, "music.ytmusic").rect;
+        assert!(s.set_player(song("Apple Music", true), None, 1.0) && !s.set_player(song("Apple Music", true), None, 1.5), "the same song plays on");
+        assert_eq!((shown(&s), at(&s, "music.apple").rect), (vec!["music.apple".to_string()], big));
+        // Browsers and the like do not say which service it is.
+        s.set_player(song("Chrome", true), None, 2.0);
+        assert_eq!(shown(&s), ["music.ytmusic"]);
+        // While the section is in view it only shows the song, and nothing moves.
+        let tab = s.layout.tabs.iter().position(|t| t.key == "music").unwrap();
+        s.go_tab(tab, 3.0);
+        s.set_player(song("TIDAL", true), None, 9.0);
+        assert_eq!((shown(&s), at(&s, "music.ytmusic").rect), (vec!["music.tidal".to_string()], big));
+        s.set_player(song("TIDAL", false), None, 10.0);
+        assert!(shown(&s).is_empty(), "only what is playing now");
+        assert!(s.wants_song());
+        s.go_tab(0, 11.0);
+        assert!(!s.wants_song(), "nobody can see it from here");
+    }
+
+    #[test]
+    fn apps_in_place_of_tiles_that_are_gone_are_kept() {
+        let mut s = state();
+        for (i, id) in ["apps.store", "apps.screens", "apps.settings", "apps.discord"].iter().enumerate() {
+            s.book.tiles.insert(id.to_string(), Swap { label: i.to_string(), ..Default::default() });
+        }
+        s.arrange();
+        let now: Vec<(&str, &str)> = s.book.tiles.iter().map(|(id, w)| (id.as_str(), w.label.as_str())).collect();
+        assert_eq!(now, [("apps.b", "0"), ("apps.c", "1"), ("apps.d", "2"), ("apps.discord", "3")]);
+        // Recent ones are not there twice, and can be replaced and put back.
+        let mut s = state();
+        s.set_apps(vec![app("Discord", 9), app("Paint", 5), app("Notes", 2)]);
+        let title = |s: &State, id: &str| s.tile_item(at(s, id)).map(|r| s.item(r).title.clone()).unwrap_or_default();
+        assert_eq!(["apps.discord", "apps.recent", "apps.b", "apps.c"].map(|id| title(&s, id)), ["Discord", "Paint", "Notes", ""]);
+        let tab = s.layout.tabs.iter().position(|t| t.key == "apps").unwrap();
+        assert!(s.can_swap(tab, at(&s, "apps.b")) && !s.can_swap(tab, at(&s, "apps.recent")));
+        assert_eq!(s.tile_label("apps.b"), "Recent Apps");
     }
 
     #[test]

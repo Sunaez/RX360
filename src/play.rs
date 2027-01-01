@@ -98,6 +98,7 @@ impl State {
         let Some(t) = self.live.open.iter().find(|o| o.windows.contains(&window)).and_then(|o| o.target.clone()) else { return };
         if self.live.used.first() != Some(&t) {
             self.live.used.retain(|u| *u != t);
+            self.note_used(&t);
             self.live.used.insert(0, t);
             self.live.used.truncate(20);
         }

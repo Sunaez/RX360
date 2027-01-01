@@ -73,12 +73,12 @@
     {"id": "apps.mine", "label": "My Apps", "rect": [224, 31, 159, 198], "icon": "grid", "action": "my_apps"},
     {"id": "apps.discord", "label": "Discord", "rect": [224, 231, 159, 197], "logo": "discord", "action": {"open": "https://discord.com/app"}},
     {"id": "apps.recent", "label": "", "rect": [385, 31, 308, 198], "action": {"recent_app": 0}},
-    {"id": "apps.store", "label": "Steam Store", "rect": [385, 231, 153, 197], "icon": "bag", "action": {"open": "steam://store"}},
-    {"id": "apps.downloads", "label": "Downloads", "rect": [540, 231, 153, 197], "icon": "down", "action": {"open": "steam://open/downloads"}},
+    {"id": "apps.b", "label": "", "rect": [385, 231, 153, 197], "action": {"recent_app": 1}},
+    {"id": "apps.c", "label": "", "rect": [540, 231, 153, 197], "action": {"recent_app": 2}},
     {"id": "apps.browser", "label": "Browser", "rect": [695, 31, 170, 198], "icon": "globe", "action": "browser"},
-    {"id": "apps.screens", "label": "Screenshots", "rect": [867, 31, 191, 198], "icon": "film", "action": {"open": "steam://open/screenshots"}},
-    {"id": "apps.news", "label": "Gaming News", "rect": [695, 231, 170, 197], "icon": "info", "action": {"open": "steam://open/news"}},
-    {"id": "apps.settings", "label": "Steam Settings", "rect": [867, 231, 191, 197], "icon": "gear", "action": {"open": "steam://open/settings"}}
+    {"id": "apps.steam", "label": "Steam", "rect": [867, 31, 191, 198], "logo": "steam", "action": {"settings": "steam"}},
+    {"id": "apps.d", "label": "", "rect": [695, 231, 170, 197], "action": {"recent_app": 3}},
+    {"id": "apps.e", "label": "", "rect": [867, 231, 191, 197], "action": {"recent_app": 4}}
    ]
   },
   {
@@ -89,15 +89,16 @@
     {"id": "settings.profile", "label": "Profile", "rect": [391, 31, 165, 131], "icon": "person", "action": {"settings": "profile"}},
     {"id": "settings.sound", "label": "Sounds", "rect": [558, 31, 165, 131], "icon": "sound", "action": {"settings": "sound"}},
     {"id": "settings.display", "label": "Display", "rect": [725, 31, 165, 131], "icon": "screen", "action": {"settings": "display"}},
-    {"id": "settings.access", "label": "Accessibility", "rect": [892, 31, 166, 131], "icon": "globe", "action": {"settings": "access"}},
+    {"id": "settings.language", "label": "Language", "rect": [892, 31, 166, 131], "icon": "globe", "action": {"settings": "language"}},
     {"id": "settings.library", "label": "Games & Apps", "rect": [224, 164, 332, 131], "icon": "pad", "action": {"settings": "library"}},
     {"id": "settings.xbox", "label": "Xbox 360", "rect": [558, 164, 165, 131], "icon": "play", "action": {"settings": "xbox"}},
     {"id": "settings.ps2", "label": "PS2", "rect": [725, 164, 165, 131], "icon": "pad", "action": {"settings": "ps2"}},
     {"id": "settings.ps3", "label": "PS3", "rect": [892, 164, 166, 131], "icon": "pad", "action": {"settings": "ps3"}},
     {"id": "settings.launching", "label": "Launching", "rect": [224, 297, 165, 131], "icon": "resume", "action": {"settings": "launching"}},
     {"id": "settings.startup", "label": "Start-Up", "rect": [391, 297, 165, 131], "icon": "clock", "action": {"settings": "startup"}},
-    {"id": "settings.system", "label": "System", "rect": [558, 297, 332, 131], "icon": "gear", "action": {"settings": "system"}},
-    {"id": "settings.exit", "label": "Exit", "rect": [892, 297, 166, 131], "icon": "power", "action": "exit"}
+    {"id": "settings.access", "label": "Accessibility", "rect": [558, 297, 165, 131], "icon": "access", "action": {"settings": "access"}},
+    {"id": "settings.system", "label": "System", "rect": [725, 297, 165, 131], "icon": "gear", "action": {"settings": "system"}},
+    {"id": "settings.exit", "label": "Turn Off Launcher", "rect": [892, 297, 166, 131], "icon": "power", "action": "exit"}
    ]
   }
  ]

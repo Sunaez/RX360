@@ -64,8 +64,9 @@ fn target(e: &Entry) -> String {
     if !e.serial.is_empty() {
         return format!("{PREFIX}{}", e.serial);
     }
+    // Its size too, as other games may have the same name. Not its folder, so that it can be moved.
     let name = e.path.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
-    let h = name.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
+    let h = name.bytes().chain(e.size.to_le_bytes()).fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
     format!("{PREFIX}file-{:08x}", (h ^ (h >> 32)) as u32)
 }
 
@@ -255,6 +256,20 @@ mod tests {
         assert_eq!(before(&cache, std::slice::from_ref(&d)), found);
         assert_eq!(found.iter().filter(|e| e.not).count(), 1);
         assert!(before(&cache, &[]).is_empty(), "a folder that is off the list takes its games with it");
+    }
+
+    #[test]
+    fn packed_games_with_the_same_name_are_told_apart() {
+        let (d, data) = (dir("ps2-packed"), dir("ps2-packed-data"));
+        put(d.join("One/disc.iso.gz"), "one");
+        put(d.join("Two/disc.iso.gz"), "the other");
+        put(d.join("Copy/disc.iso.gz"), "one");
+        let targets = || games(&data, None, &scan(std::slice::from_ref(&d), &[])).0.into_iter().map(|g| g.target).collect::<Vec<_>>();
+        let all = targets();
+        assert_eq!(all.len(), 2, "a copy is no game of its own");
+        fs::remove_dir_all(d.join("Copy")).unwrap();
+        fs::rename(d.join("One"), d.join("Zero")).unwrap();
+        assert!(targets().iter().all(|t| all.contains(t)), "it stays the same game in another folder");
     }
 
     #[test]

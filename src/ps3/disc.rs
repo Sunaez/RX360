@@ -30,7 +30,8 @@ pub struct Found {
 
 /// It becomes a part of names of files.
 pub fn is_serial(s: &str) -> bool {
-    s.len() == 9 && s[..4].bytes().all(|b| b.is_ascii_uppercase()) && s[4..].bytes().all(|b| b.is_ascii_digit())
+    let b = s.as_bytes();
+    b.len() == 9 && b[..4].iter().all(u8::is_ascii_uppercase) && b[4..].iter().all(u8::is_ascii_digit)
 }
 
 /// The words in a PARAM.SFO, which every game has.
@@ -258,6 +259,9 @@ pub(crate) mod tests {
         fs::write(sign(&d), b"\0PSF\0\0").unwrap();
         assert_eq!(folder(&d).unwrap(), None);
         assert!(Sfo::read(&[b"\0PSF".as_slice(), &[255; 40]].concat()).is_none());
+        // Nine bytes, with a letter of two across the place where the digits begin.
+        fs::write(sign(&d), sfo(&[("TITLE_ID", "BLUé3044")])).unwrap();
+        assert_eq!(folder(&d).unwrap(), None);
     }
 
     #[test]

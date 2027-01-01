@@ -43,6 +43,7 @@ pub enum Show {
     Hidden,
 }
 
+#[derive(Clone)]
 pub struct Shelf {
     pub which: Which,
     pub grid: bool,
@@ -58,6 +59,7 @@ pub struct Shelf {
     pub opened: f64,
 }
 
+#[derive(Clone)]
 pub struct Menu {
     pub of: Drop,
     pub sel: usize,
@@ -76,6 +78,7 @@ pub enum Drop {
     Find,
 }
 
+#[derive(Clone)]
 pub struct Details {
     pub target: String,
     /// The dashboard tile this was opened from, if another app can take its place.
@@ -107,6 +110,7 @@ pub enum Do {
     SwapBack,
 }
 
+#[derive(Clone)]
 pub enum Screen {
     Shelf(Shelf),
     Details(Details),

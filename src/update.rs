@@ -17,7 +17,7 @@ const SUMS: &str = "SHA256SUMS.txt";
 /// Opening the dashboard does not ask GitHub again within this many seconds.
 const AGAIN: f64 = 3600.0;
 
-#[derive(Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub enum Stage {
     #[default]
     Unknown,
@@ -31,7 +31,7 @@ pub enum Stage {
     Failed,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Update {
     pub stage: Stage,
     /// The newest version there is, if it is newer than this one.

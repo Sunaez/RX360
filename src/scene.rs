@@ -4,6 +4,7 @@ use crate::{
     anim::{self, Ease},
     brands::brand,
     guide::{CLOSING, Control, Guide, Inner, MUSIC, OPENING, PAGES, ROWS as GUIDE_ROWS},
+    joining::COLUMNS,
     lang::tr,
     library::Game,
     looks::{self, Buttons, Corners, GuideColours, Names, Pattern, Selected},
@@ -108,10 +109,23 @@ impl Default for Style {
     }
 }
 
-fn layers(s: &State) -> Layers {
+fn style(s: &State) -> Style {
     let s = &s.settings;
-    let style = Style { larger: s.text_size.clamp(100, 130) as f64 / 100.0, contrast: s.high_contrast, buttons: s.buttons };
+    Style { larger: s.text_size.clamp(100, 130) as f64 / 100.0, contrast: s.high_contrast, buttons: s.buttons }
+}
+
+fn layers(s: &State) -> Layers {
+    let style = style(s);
     std::array::from_fn(|_| Layer { style, ..Default::default() })
+}
+
+/// The gamer picture of whoever has the Guide.
+fn guide_picture(s: &State, pics: Pictures) -> Option<String> {
+    if s.behind.is_none() {
+        return pics("gamer");
+    }
+    let p = s.people.list.iter().find(|p| Some(&*p.id) == s.here())?;
+    Some(p.picture.as_ref()?.to_string_lossy().into_owned())
 }
 
 /// What is drawn over one another. Within a layer, letters are over everything that is not one. So what
@@ -727,8 +741,21 @@ pub fn upcoming(s: &State, pics: Pictures) -> Vec<Layers> {
             }
             out
         })
-        .chain([next_screens(s)])
+        .chain([next_screens(s), people(s, pics)])
         .collect()
+}
+
+/// Everyone's pictures, as they are on the cards when a game asks who is playing.
+fn people(s: &State, pics: Pictures) -> Layers {
+    let mut out = layers(s);
+    let g = Group { x: 0.0, y: 0.0, s: 1.0, a: 1.0, clip: HUGE };
+    for p in &s.people.list {
+        let own = (p.id == s.people.current).then(|| pics("gamer")).flatten();
+        gamer(&mut out[0], s, &g, [0.0, 0.0, JOIN.0, JOIN.0], own.or_else(|| p.picture.as_ref().map(|p| p.to_string_lossy().into_owned())));
+    }
+    out[0].image(&g, [0.0, 0.0, 24.0, 24.0], "logo:steam".into());
+    out[0].image(&g, [0.0, 0.0, JOIN.0 * 0.42, JOIN.0 * 0.42], "icon:plus".into());
+    out
 }
 
 fn next_screens(s: &State) -> Layers {
@@ -763,17 +790,20 @@ const TAB_FAINT: f32 = 0.7;
 
 /// The dashboard, raised tiles, what asks for something, and then the Guide and messages on top.
 pub fn build(s: &State, pics: Pictures, now: f64) -> Layers {
+    // The Guide may be that of somebody else.
+    let (me, s) = (s, s.behind.as_deref().unwrap_or(s));
     let mut out = layers(s);
+    out[3].style = style(me);
     let [base, top, over, last, front] = &mut out;
     let full = Group { x: 0.0, y: 0.0, s: 1.0, a: 1.0, clip: HUGE };
     // Behind the launch screen nothing has to be drawn. The game needs the graphics card now.
     if s.live.starting.as_ref().is_some_and(|x| x.leaving.is_none() && now >= x.opened + crate::play::STARTING_IN) {
         screens::starting(base, s, pics, now);
-        if s.guide.as_ref().is_some_and(|g| !g.over_game) {
-            guide(last, s, pics("gamer"), now);
+        if me.guide.as_ref().is_some_and(|g| !g.over_game) {
+            guide(last, me, pics, now);
         }
-        toast(last, s, now);
-        crate::interlude::draw(front, s, pics("gamer"), now);
+        toast(last, me, now);
+        crate::interlude::draw(front, me, pics("gamer"), now);
         return out;
     }
 
@@ -907,12 +937,12 @@ pub fn build(s: &State, pics: Pictures, now: f64) -> Layers {
         screens::question(over, s, now);
     }
     screens::starting(over, s, pics, now);
-    if s.guide.as_ref().is_some_and(|g| !g.over_game) {
-        guide(last, s, pics("gamer"), now);
+    if me.guide.as_ref().is_some_and(|g| !g.over_game) {
+        guide(last, me, pics, now);
     }
-    toast(last, s, now);
-    crate::interlude::draw(front, s, pics("gamer"), now);
-    if let Some(m) = &s.meter {
+    toast(last, me, now);
+    crate::interlude::draw(front, me, pics("gamer"), now);
+    if let Some(m) = &me.meter {
         last.fill(&full, [8.0, 8.0, 620.0, 26.0], [0.0, 0.0, 0.0, 0.75]);
         last.raw(&full, m, 14.0, 400, WHITE, 16.0, 11.0, Align::Left, 604.0, 1);
     }
@@ -940,7 +970,12 @@ fn lights(l: &mut Layer, s: &State, g: &Group, c: Rgba) {
 /// The Guide alone, for its own see-through window over a game.
 pub fn build_overlay(s: &State, pics: Pictures, now: f64) -> Layers {
     let mut out = layers(s);
-    guide(&mut out[0], s, pics("gamer"), now);
+    guide(&mut out[0], s, pics, now);
+    // The name of someone new who joins a game.
+    if let Some(o) = s.osk.as_ref().filter(|_| s.join_typing()) {
+        screens::entry(&mut out[2], s, now);
+        keyboard(&mut out[2], s, o, now);
+    }
     toast(&mut out[3], s, now);
     out
 }
@@ -1193,13 +1228,21 @@ fn window(l: &mut Layer, s: &State, gd: &Guide, now: f64) {
     l.text(g, s.guide_heading(), 23.0, 400, WHITE, x + 52.0, y + 9.0, Align::Left, w - 70.0, 1);
     let all = s.guide_rows();
     l.raw(g, &s.power_note(), 21.0, 400, soft, x + 26.0, y + POWER_HEAD + 22.0, Align::Left, w - 52.0, 5);
-    for (i, r) in all.iter().enumerate() {
-        let (y, on) = (power_top(all.len()) + i as f64 * POWER_ROW, i == gd.row());
+    let shown = all.len().min(GUIDE_ROWS);
+    for (i, r) in all.iter().enumerate().skip(gd.top).take(GUIDE_ROWS) {
+        let (y, on) = (power_top(shown) + (i - gd.top) as f64 * POWER_ROW, i == gd.row());
         l.fill(g, [x, y, w, 1.0], line);
         if on {
             l.fill(g, [x, y, w, POWER_ROW], rgb(accent(s), 0));
         }
-        l.raw(g, &r.label, 20.0, 400, if on { WHITE } else { ink }, x + 26.0, y + 4.0, Align::Left, w - 52.0, 1);
+        let side = if r.value.is_empty() { 0.0 } else { 170.0 };
+        l.raw(g, &r.label, 20.0, 400, if on { WHITE } else { ink }, x + 26.0, y + 4.0, Align::Left, w - 52.0 - side, 1);
+        l.raw(g, &r.value, 16.0, 400, if on { WHITE } else { soft }, x + w - 26.0 - side, y + 7.0, Align::Right, side, 1);
+    }
+    if all.len() > GUIDE_ROWS {
+        // There are more than fit.
+        let (h, n) = (GUIDE_ROWS as f64 * POWER_ROW, all.len() as f64);
+        l.fill(g, [x + w - 6.0, power_top(GUIDE_ROWS) + h * gd.top as f64 / n, 4.0, h * GUIDE_ROWS as f64 / n], soft);
     }
     if strong {
         l.ring(g, POWER, WHITE, 0.0, 2.0);
@@ -1209,6 +1252,125 @@ fn window(l: &mut Layer, s: &State, gd: &Guide, now: f64) {
     l.fill(g, [x, y + h, w, 32.0], if strong { hex(0) } else { [0.10, 0.11, 0.12, 0.92] });
     let next = button(l, foot, x + 26.0, "A", A, "Select");
     button(l, foot, next, "B", B, if matches!(gd.inner, Some(Inner::Sure(_) | Inner::SignOut | Inner::Close)) { "Back" } else { "Close" });
+}
+
+/// A card with someone to sign in as: their picture, and their name below it.
+const JOIN: (f64, f64) = (150.0, 200.0);
+const JOIN_GAP: f64 = 14.0;
+const JOIN_EDGE: f64 = 28.0;
+
+/// The window that `n` cards are in. It is as wide as they need, but never narrow.
+fn join_window(n: usize) -> [f64; 4] {
+    let (cols, rows) = (n.clamp(3, COLUMNS) as f64, n.div_ceil(COLUMNS).max(1) as f64);
+    let (w, h) = (cols * (JOIN.0 + JOIN_GAP) - JOIN_GAP + 2.0 * JOIN_EDGE, POWER_HEAD + rows * (JOIN.1 + JOIN_GAP) - JOIN_GAP + 2.0 * JOIN_EDGE);
+    [640.0 - w / 2.0, 320.0 - h / 2.0, w, h]
+}
+
+/// Where one of the `n` cards is. Fewer than fill the window are in the middle of it.
+fn join_card(i: usize, n: usize) -> [f64; 4] {
+    let [x, y, w, _] = join_window(n);
+    let used = n.min(COLUMNS) as f64 * (JOIN.0 + JOIN_GAP) - JOIN_GAP;
+    [x + (w - used) / 2.0 + (i % COLUMNS) as f64 * (JOIN.0 + JOIN_GAP), y + POWER_HEAD + JOIN_EDGE + (i / COLUMNS) as f64 * (JOIN.1 + JOIN_GAP), JOIN.0, JOIN.1]
+}
+
+/// Which controller it is about, as in the Guide. Without one it is the keyboard, and whoever is at it.
+fn pad_sign(l: &mut Layer, s: &State, g: &Group, x: f64, y: f64, k: f64, pad: Option<u8>) {
+    if pad.is_some() {
+        return ring_of_light(l, s, g, (x + k / 2.0, y + k / 2.0), k / 2.0, pad, 1.0);
+    }
+    l.round(g, [x, y, k, k], hex(0x4F8A12), k / 2.0);
+    l.round(g, [x + k * 0.054, y + k * 0.036, k * 0.89, k * 0.86], hex(0x6FAE20), k * 0.43);
+    l.tinted(g, [x + k * 0.2, y + k * 0.18, k * 0.6, k * 0.6], "icon:person".into(), WHITE);
+}
+
+/// A game asks who is playing: a card for everyone here, and one with a plus for someone new.
+fn join(l: &mut Layer, s: &State, gd: &Guide, pics: Pictures, now: f64) {
+    let (t, gone) = (now - gd.opened, gd.closing.map_or(0.0, |c| now - c));
+    let full = Group { x: 0.0, y: 0.0, s: 1.0, a: Ease::CubicOut.at(t / 0.110) * (1.0 - Ease::SineIn.at(gone / 0.165)), clip: HUGE };
+    // Xenia has a window open there that asks the same. Until that is gone it stays dark, also without the cards.
+    l.fill(&full, HUGE, [0.0, 0.0, 0.0, 0.92]);
+    let (came, left) = s.join_times();
+    let (t, left) = (now - came.max(gd.opened), left.map_or(0.0, |t| now - t));
+    let cards = Ease::CubicOut.at(t / 0.110) * (1.0 - Ease::SineIn.at(left / 0.140));
+    let g = &Group { a: full.a * cards, ..full.zoomed(0.95 + 0.05 * Ease::CubicOut.at(t / 0.2) - 0.03 * Ease::SineIn.at(left / 0.140), 640.0, 320.0) };
+    let strong = s.settings.high_contrast;
+    let (page, card, ink, soft, edge) = if strong { (hex(0), hex(0), WHITE, WHITE, grey(1.0, 0.6)) } else { (hex(0xEEF1F2), WHITE, hex(0x33383C), hex(0x667076), hex(0xCBD2D6)) };
+    let cards = s.join_cards();
+    let r = join_window(cards.len());
+    let [x, y, w, h] = r;
+    l.shadow(g, [x + 5.0, y + 5.0, w, h], 16.0, 0.5);
+    l.fill(g, r, page);
+    if strong {
+        l.fill(g, [x, y + POWER_HEAD - 2.0, w, 2.0], WHITE);
+        l.ring(g, r, WHITE, 0.0, 2.0);
+    } else {
+        l.grad(g, [x, y, w, POWER_HEAD], hex(0xA3ABBD), hex(0x5F687E), [0.0, 1.0]);
+        l.fill(g, [x, y, w, 1.0], grey(1.0, 0.5));
+    }
+    pad_sign(l, s, g, x + 11.0, y + 6.0, 38.0, s.join_pad());
+    l.text(g, "Sign In", 23.0, 400, WHITE, x + 56.0, y + 9.0, Align::Left, w - 74.0, 1);
+
+    // When nobody signs in, they go the way they are.
+    let busy = s.join_waits() && s.join_times().1.is_none();
+    // With the next controller, they come in from the side.
+    let body = &g.moved(gd.shift.at(now), 0.0);
+    // The one that is selected comes last, as it is over the others.
+    let order = (0..cards.len()).filter(|&i| i != gd.row()).chain([gd.row()]);
+    for (i, c) in order.filter_map(|i| Some((i, cards.get(i)?))) {
+        let on = i == gd.row() && (!busy || s.join_chosen());
+        let [x, y, w, h] = join_card(i, cards.len());
+        // It grows while the frame of the last one is on its way out.
+        let focus = if on { 1.0 - gd.nudge.at(now) / 5.0 } else { 0.0 };
+        let g = &body.zoomed(1.0 + 0.045 * focus, x + w / 2.0, y + h / 2.0);
+        l.shadow(g, [x + 2.0, y + 3.0, w, h], if on { 14.0 } else { 6.0 }, if on { 0.45 } else { 0.18 });
+        l.fill(g, [x, y, w, h], if on { rgb(accent(s), 0) } else { card });
+        let art = [x, y, w, w];
+        let person = c.person.map(|i| (i, &s.people.list[i]));
+        match person {
+            Some((_, p)) => {
+                let own = (p.id == s.people.current).then(|| pics("gamer")).flatten();
+                gamer(l, s, g, art, own.or_else(|| p.picture.as_ref().map(|p| p.to_string_lossy().into_owned())));
+                if p.linked().is_some() {
+                    l.round(g, [x + w - 35.0, y + w - 35.0, 29.0, 29.0], hex(0x171D25), 14.5);
+                    l.image(g, [x + w - 32.5, y + w - 32.5, 24.0, 24.0], "logo:steam".into());
+                }
+            }
+            None => {
+                l.fill(g, art, if strong { hex(0) } else { hex(0xDDE3E6) });
+                l.tinted(g, [x + w * 0.29, y + w * 0.29, w * 0.42, w * 0.42], "icon:plus".into(), if on { rgb(accent(s), 0) } else { soft });
+            }
+        }
+        // Whoever cannot be chosen steps back, and so does everyone else once somebody is.
+        if c.held.is_some() || busy && !on {
+            let c = if strong { hex(0) } else { page };
+            l.fill(g, art, [c[0], c[1], c[2], 0.62]);
+        }
+        if c.held.is_some() {
+            pad_sign(l, s, g, x + 5.0, y + 5.0, 36.0, c.held);
+        }
+        let name = person.map_or_else(|| t!("Create Profile"), |(i, _)| s.person_name(i));
+        let quiet = c.held.is_some() || busy;
+        let colour = if on { WHITE } else if quiet { soft } else { ink };
+        l.raw(g, &name, 17.0, 600, colour, x + 6.0, y + w + if c.here { 6.0 } else { 13.0 }, Align::Centre, w - 12.0, 1);
+        if c.here {
+            l.text(g, "Signed in", 13.0, 400, if on { WHITE } else { soft }, x + 6.0, y + w + 27.0, Align::Centre, w - 12.0, 1);
+        }
+        if on {
+            let c = if strong { YELLOW } else { rgb(accent(s), 0) };
+            l.ring(&Group { a: g.a * focus, ..*g }, [x - 3.0, y - 3.0, w + 6.0, h + 6.0], c, 0.0, 3.0);
+        } else {
+            l.ring(g, [x, y, w, h], edge, 0.0, 1.0);
+        }
+    }
+
+    let foot = &g.moved(0.0, y + h + 6.0 - 675.0);
+    // It is written on whatever is behind, which may be a bright game.
+    l.fill(g, [x, y + h, w, 32.0], if strong { hex(0) } else { [0.10, 0.11, 0.12, 0.92] });
+    if busy {
+        return l.text(g, "One moment", 16.0, 400, WHITE, x + JOIN_EDGE, y + h + 5.0, Align::Left, w - 2.0 * JOIN_EDGE, 1);
+    }
+    let next = button(l, foot, x + JOIN_EDGE, "A", A, "Select");
+    button(l, foot, next, "B", B, s.join_back());
 }
 
 /// How far through the part from `a` to `b` this is, easing out.
@@ -1223,8 +1385,12 @@ pub(crate) fn settle(t: f64) -> f64 {
     1.0 + 2.4 * t.powi(3) + 1.4 * t.powi(2)
 }
 
-fn guide(l: &mut Layer, s: &State, picture: Option<String>, now: f64) {
+fn guide(l: &mut Layer, s: &State, pics: Pictures, now: f64) {
     let Some(gd) = &s.guide else { return };
+    if s.joins() {
+        return join(l, s, gd, pics, now);
+    }
+    let picture = guide_picture(s, pics);
     if gd.is_window() {
         return window(l, s, gd, now);
     }
@@ -1472,13 +1638,30 @@ fn ring_of_light(l: &mut Layer, s: &State, g: &Group, (x, y): (f64, f64), r: f64
     mark(l, 0.0, [0.20 + 0.10 * on, 0.36 + 0.24 * on, 0.05, 1.0]);
 }
 
+/// The key of the on-screen keyboard at this point.
+fn key_hit(x: f64, y: f64) -> Option<Hit> {
+    let (c, r) = ((x - KEYS_X) / KEY.0, (y - KEYS_Y) / KEY.1);
+    (c >= 0.0 && r >= 0.0 && c < crate::osk::COLS as f64 && r < 5.0).then_some(Hit::Key(r as usize, c as usize))
+}
+
 /// What is under a point given in design coordinates.
 pub fn hit(s: &State, x: f64, y: f64, now: f64) -> Option<Hit> {
+    if s.join_typing() {
+        return key_hit(x, y);
+    }
+    if s.joins() {
+        // While Xenia is told, it is decided.
+        let n = if s.join_busy() { 0 } else { s.join_cards().len() };
+        return (0..n).find(|&i| {
+            let r = join_card(i, n);
+            (r[0]..r[0] + r[2]).contains(&x) && (r[1]..r[1] + r[3]).contains(&y)
+        }).map(Hit::GuideRow);
+    }
     if let Some(g) = &s.guide {
         if g.is_window() {
-            let n = s.guide_rows().len();
+            let n = s.guide_rows().len().min(GUIDE_ROWS);
             let i = (y - power_top(n)) / POWER_ROW;
-            return (x >= POWER[0] && x < POWER[0] + POWER[2] && i >= 0.0 && i < n as f64).then_some(Hit::GuideRow(i as usize));
+            return (x >= POWER[0] && x < POWER[0] + POWER[2] && i >= 0.0 && i < n as f64).then_some(Hit::GuideRow(i as usize + g.top));
         }
         if !(GUIDE_Y..GUIDE_Y + GUIDE_H).contains(&y) {
             return None;
@@ -1507,8 +1690,7 @@ pub fn hit(s: &State, x: f64, y: f64, now: f64) -> Option<Hit> {
         return screens::question_hit(s, x, y);
     }
     if s.osk.is_some() {
-        let (c, r) = ((x - KEYS_X) / KEY.0, (y - KEYS_Y) / KEY.1);
-        return (c >= 0.0 && r >= 0.0 && c < crate::osk::COLS as f64 && r < 5.0).then_some(Hit::Key(r as usize, c as usize));
+        return key_hit(x, y);
     }
     if let Some(p) = &s.picker {
         let (x, y, up) = (x - PICK_X, y - PICK_Y, p.scroll.at(now));

@@ -7,7 +7,7 @@ use crate::{
     guide::{Control, Guide, MediaKey, Player, Power},
     library::{Book, Game, Problem, Source, Swap, unix_now},
     lists::{Answer, Entry, Keys, Question},
-    looks::{ACCENTS, Buttons, Corners, DateStyle, GuideColours, Look, Motion, Names, Pattern, Selected, Sites},
+    looks::{ACCENTS, Buttons, Corners, DateStyle, GuideColours, Look, Motion, Names, Pattern, Pause, Selected, Sites},
     osk::Osk,
     notice::Notice,
     pad::{Battery, Pads},
@@ -271,6 +271,8 @@ pub struct Settings {
     /// The name of the screen to be on. Empty: the main one.
     pub screen: String,
     pub place: Option<Place>,
+    /// Which games stand still while the Guide or the dashboard is being used.
+    pub pause: Pause,
 }
 
 impl Default for Settings {
@@ -328,6 +330,7 @@ impl Default for Settings {
             notices: true,
             screen: String::new(),
             place: None,
+            pause: Pause::Xbox,
         }
     }
 }
@@ -376,7 +379,13 @@ pub enum Effect {
     SaveLook(Box<Look>),
     /// Someone else is going to use the dashboard.
     Switch(String),
+    /// The dashboard is again that of whoever had it before somebody else opened their Guide.
+    SteppedBack,
     AddPerson(Box<crate::accounts::Newcomer>),
+    /// The same with only a name, for a game that asks who is playing. The dashboard stays whose it is.
+    AddPlayer(String),
+    /// The dashboard goes to this one, as their controller did.
+    Come(String),
     RemovePerson(String),
     SavePeople,
     /// Go to the screen that is set, and look which screens there are.
@@ -498,6 +507,7 @@ enum Enter {
     Usual,
 }
 
+#[derive(Clone)]
 pub struct State {
     pub layout: Layout,
     pub settings: Settings,
@@ -570,10 +580,27 @@ pub struct State {
     pub steam_now: Option<u64>,
     /// Goes up when someone else, or another Steam account, is there.
     pub turn: u64,
+    pub(crate) last_turn: u64,
+    /// The dashboard of whoever had it, while somebody else has their Guide over it.
+    pub behind: Option<Box<State>>,
+    /// A game that is running asks who is playing.
+    pub joining: Option<crate::joining::Joining>,
+    /// The last time that was so, for as long as it is still going away.
+    pub(crate) joined_last: Option<crate::joining::Joining>,
+    /// The same, until the game is in front: how many players, and the controller that was used last.
+    pub(crate) asked: Option<(usize, Option<u8>)>,
+    /// When somebody last said that nobody signs in.
+    pub(crate) join_cancelled: f64,
+    /// Until then, that is about a window of Xenia that the player answers in it.
+    pub(crate) left_to_xenia: f64,
     /// The profile that is being made.
     pub newcomer: Option<crate::accounts::Newcomer>,
     /// The number, from 1 to 8, of the controller that did something last.
     pub pad_used: Option<u8>,
+    /// They are not ones that Windows gives a number, such as those of a PlayStation.
+    pub pads_elsewhere: bool,
+    /// Who has signed in on which controller.
+    pub seats: crate::seats::Seats,
     /// The screens of this PC: the name Windows has for each, and one for people.
     pub monitors: Vec<(String, String)>,
     /// The user's own languages, themes and folders of sounds.
@@ -654,8 +681,17 @@ impl State {
             accounts: vec![],
             steam_now: None,
             turn: 0,
+            last_turn: 0,
+            behind: None,
+            joining: None,
+            joined_last: None,
+            asked: None,
+            join_cancelled: f64::MIN,
+            left_to_xenia: 0.0,
             newcomer: None,
             pad_used: None,
+            pads_elsewhere: false,
+            seats: Default::default(),
             monitors: vec![],
             languages: vec![],
             looks: vec![],
@@ -831,8 +867,10 @@ impl State {
         }
         // Controllers that were there from the start need no announcement.
         if let Some(old) = self.pads.replace(pads) {
+            let back = self.pads_changed(&old, &pads, now);
             for (i, (a, b)) in old.into_iter().zip(pads).enumerate() {
                 match (a, b) {
+                    (None, Some(_)) if back.as_ref().is_some_and(|b| b.0 == i) => {}
                     (None, Some(_)) => self.announce(Notice::pad(i + 1, t!("Controller {} connected", i + 1)), now),
                     (Some(_), None) => self.announce(Notice::pad(i + 1, t!("Controller {} disconnected", i + 1)), now),
                     (Some(a), Some(b)) if a != b && matches!(b, Battery::Level(0 | 1)) => {
@@ -840,6 +878,12 @@ impl State {
                     }
                     _ => {}
                 }
+            }
+            // Who it is says more than that it is there. Without notifications it is still told on the dashboard.
+            match back {
+                Some((i, words)) if self.settings.notices => self.announce(Notice::pad(i + 1, words), now),
+                Some((_, words)) => self.say(words, now),
+                None => {}
             }
         }
     }
@@ -883,7 +927,7 @@ impl State {
 
     /// True while letters should go to a text box.
     pub fn typing(&self) -> bool {
-        self.guide.is_none() && self.osk.is_some()
+        (self.guide.is_none() || self.join_typing()) && self.osk.is_some()
     }
 
     pub fn focused_tile(&self) -> &Tile {
@@ -1329,8 +1373,47 @@ impl State {
         }
     }
 
+    /// Somebody else opens their Guide. The dashboard stays the way it is, behind it.
+    pub fn step_aside(&mut self) {
+        (self.osk, self.entry) = (None, None);
+        let mut b = self.clone();
+        b.fx.clear();
+        self.behind = Some(Box::new(b));
+    }
+
+    /// Whoever has the Guide goes on to something on the dashboard, which is theirs from now on.
+    pub(crate) fn keep_dashboard(&mut self) {
+        if self.behind.take().is_some() {
+            self.fx.push(Effect::Pictures);
+        }
+    }
+
+    /// The Guide that somebody else had is closed, so the dashboard is as it was before. What happened to
+    /// the PC in the meantime stays.
+    pub(crate) fn step_back(&mut self) {
+        let Some(b) = self.behind.take() else { return };
+        self.note_name();
+        let b = *b;
+        self.settings = crate::people::shared(&self.settings, b.settings);
+        (self.book, self.signed_out, self.people.current, self.seats.guest) = (b.book, b.signed_out, b.people.current, b.seats.guest);
+        (self.tab, self.focus, self.anchor, self.bar, self.bar_glow, self.view, self.scales) = (b.tab, b.focus, b.anchor, b.bar, b.bar_glow, b.view, b.scales);
+        (self.screens, self.leaving, self.screens_anim, self.entrance) = (b.screens, b.leaving, b.screens_anim, b.entrance);
+        (self.shows, self.finds, self.kept) = (b.shows, b.finds, b.kept);
+        (self.friends, self.achievements, self.turn, self.profile) = (b.friends, b.achievements, b.turn, b.profile);
+        (self.gamer, self.picker, self.newcomer) = (b.gamer, b.picker, b.newcomer);
+        // Something may have been asked since.
+        self.question = self.question.take().or(b.question);
+        self.history_changed();
+        self.fx.push(Effect::SteppedBack);
+        self.fx.extend(b.fx);
+    }
+
     /// Finish anything whose time is up.
     pub fn tick(&mut self, now: f64) {
+        if let Some(b) = &mut self.behind {
+            (b.live, b.window, b.toast) = (self.live.clone(), self.window, None);
+            b.clock.clone_from(&self.clock);
+        }
         self.guide_tick(now);
         self.interlude_tick(now);
         self.friends_tick(now);

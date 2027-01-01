@@ -58,6 +58,8 @@ pub struct Kept {
     /// The user went back from this one, so it is not put in again.
     pub skip: Option<String>,
     pub auto_update: bool,
+    /// Ask in the way of the Guide who is playing when a game wants to know, and not in Xenia's window.
+    pub ask: bool,
     /// When a newer one was last looked for, in Unix seconds.
     pub checked: u64,
     pub every: super::config::Every,
@@ -67,7 +69,7 @@ pub struct Kept {
 
 impl Default for Kept {
     fn default() -> Self {
-        Self { folders: vec![], own: None, build: None, before: None, skip: None, auto_update: true, checked: 0, every: Default::default(), games: BTreeMap::new() }
+        Self { folders: vec![], own: None, build: None, before: None, skip: None, auto_update: true, ask: true, checked: 0, every: Default::default(), games: BTreeMap::new() }
     }
 }
 
@@ -131,18 +133,6 @@ fn documents() -> Option<PathBuf> {
 
 /// Where Xenia writes its own settings down.
 const CONFIG: &str = "xenia-canary.config.toml";
-
-impl Here {
-    /// Who was signed in as the second, third and fourth player when Xenia was closed. They are again the
-    /// next time.
-    pub fn others(&self) -> [Option<super::profile::Xuid>; 3] {
-        let file = fs::read_to_string(self.storage.join(CONFIG)).unwrap_or_default();
-        [1, 2, 3].map(|slot| match super::config::in_file(&file, &format!("logged_profile_slot_{slot}_xuid")) {
-            Some(super::config::Value::Text(t)) => super::profile::Xuid::parse(&t),
-            _ => None,
-        })
-    }
-}
 
 /// Where a Xenia that the user has set up keeps its things. That is beside it, unless its settings say
 /// otherwise; older ones used the documents folder.
@@ -405,7 +395,7 @@ struct Looked {
     size: u64,
     time: u64,
     known: Known,
-    /// How many were looked for. A newer RX360 may know more of them.
+    /// How many settings were looked for, as an older RX360 did not know of all of them.
     #[serde(default)]
     of: usize,
 }
@@ -416,12 +406,12 @@ pub fn known(cache: &Path, exe: &Path) -> Result<Known, String> {
     let m = fs::metadata(exe).map_err(|e| e.to_string())?;
     let time = m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
     let old: Option<Looked> = fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok());
-    if let Some(o) = old.filter(|o| o.path == exe && (o.size, o.time, o.of) == (m.len(), time, super::config::COUNT) && o.known.len() > 0) {
+    if let Some(o) = old.filter(|o| o.path == exe && (o.size, o.time, o.of) == (m.len(), time, super::config::KNOWN) && o.known.len() > 0) {
         return Ok(o.known);
     }
     let known = Known::of(&fs::read(exe).map_err(|e| e.to_string())?);
     note!(Info, "xenia.settings", "looked at which settings this Xenia has"; program = exe.display(), bytes = m.len(), settings = known.len());
-    let looked = Looked { path: exe.into(), size: m.len(), time, known, of: super::config::COUNT };
+    let looked = Looked { path: exe.into(), size: m.len(), time, known, of: super::config::KNOWN };
     let _ = fs::create_dir_all(cache);
     if let Err(e) = crate::library::save(&file, &looked) {
         note!(Warn, "xenia.settings", "that could not be kept"; error = e);
@@ -490,9 +480,14 @@ pub(crate) mod tests {
         assert!(!kept.wants(&r));
         let here = find(&d, &kept).unwrap();
         assert_eq!((here.storage.clone(), here.content.clone(), here.ours), (d.join("xenia/data"), d.join("xenia/data/content"), true));
-        // This sample is from before RX360 knew of achievements and of other players.
-        let k = known(&cache(&d), &here.exe).unwrap();
-        assert!(k.len() == super::super::config::COUNT - 4 && !k.has("show_achievement_notification") && !k.has("logged_profile_slot_1_xuid"), "{k:?}");
+        assert_eq!(known(&cache(&d), &here.exe).unwrap(), Known::built_in());
+        // An older RX360 looked for fewer of them, so what it wrote down is not enough.
+        let file = cache(&d).join("settings.json");
+        let mut old: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        old.as_object_mut().unwrap().remove("of");
+        old["known"] = serde_json::json!(["vsync"]);
+        fs::write(&file, old.to_string()).unwrap();
+        assert_eq!(known(&cache(&d), &here.exe).unwrap(), Known::built_in());
         assert!(is_xenia(&here.exe) && here.exe.with_file_name("LICENSE").is_file());
         assert!(said().iter().any(|l| l.contains(r#""downloaded Xenia" version=9f27f98"#) && l.contains("compared=true")));
     }

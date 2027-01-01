@@ -6,6 +6,7 @@ pub mod menu;
 pub mod names;
 pub mod pages;
 pub mod profile;
+pub mod signin;
 pub mod title;
 pub mod wiki;
 pub mod work;

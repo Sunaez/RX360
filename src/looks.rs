@@ -106,6 +106,10 @@ choices!(
     /// Light or dark, as Windows shows apps, or always one of them.
     GuideColours { System = "As in Windows", Light = "Light", Dark = "Dark" }
 );
+choices!(
+    /// Games go on listening to the controllers behind the Guide and the dashboard, unless they stand still.
+    Pause { Xbox = "Xbox 360 games", All = "All games", Off = "Off" }
+);
 choices!(Motion { Full = "Full", Fast = "Fast", Off = "Off" });
 choices!(DateStyle { Short = "Short", Long = "Long", Numbers = "Numbers", Off = "Off" });
 choices!(

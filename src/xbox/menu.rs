@@ -45,7 +45,7 @@ pub enum Stage {
 }
 
 /// Everything about Xbox 360 games that the dashboard knows.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Xbox {
     pub kept: Kept,
     pub seen: Seen,
@@ -54,6 +54,8 @@ pub struct Xbox {
     pub stage: Stage,
     /// The game that is being played, by its target, and its title.
     pub running: Option<(String, String)>,
+    /// Which of the profiles here are signed in in it.
+    pub players: Vec<String>,
     /// To be started as soon as there is a Xenia, and a profile for it.
     pub next: Option<String>,
     /// The game whose settings are open.
@@ -101,6 +103,7 @@ pub enum Row {
     Sharpening,
     Vsync,
     Graphics,
+    SignIn,
     AutoUpdate,
     GoBack,
     OwnXenia,
@@ -123,7 +126,7 @@ pub enum Row {
 
 pub const ALL_GAMES: &[Item] = &[
     Item::Xbox(Row::Folders), Item::Xbox(Row::Xenia), Item::Xbox(Row::Profile), Item::Xbox(Row::Optimised), Item::Xbox(Row::Quality), Item::Xbox(Row::Sharpening),
-    Item::Xbox(Row::Vsync), Item::Xbox(Row::Graphics), Item::Xbox(Row::AutoUpdate), Item::Xbox(Row::GoBack), Item::Xbox(Row::OwnXenia),
+    Item::Xbox(Row::Vsync), Item::Xbox(Row::Graphics), Item::Xbox(Row::SignIn), Item::Xbox(Row::AutoUpdate), Item::Xbox(Row::GoBack), Item::Xbox(Row::OwnXenia),
 ];
 pub const ONE_GAME: &[Item] = &[
     Item::Xbox(Row::GameOptimised), Item::Xbox(Row::GameFrames), Item::Xbox(Row::GameQuality), Item::Xbox(Row::GameSharpening), Item::Xbox(Row::GameVsync),
@@ -158,14 +161,22 @@ impl State {
 
     /// Write the profile into Xenia, if there is one that is not there yet, and a Xenia.
     pub(crate) fn make_pending(&mut self) {
-        if self.xbox.making.is_some() || self.xbox.seen.xenia.is_none() {
+        // A Xenia that is running would not know a profile that is made beside it.
+        if self.xbox.making.is_some() || self.xbox.running.is_some() || self.xbox.seen.xenia.is_none() {
             return;
         }
-        if let Some(id) = self.xbox_id().filter(|i| i.xuid.is_empty()).cloned() {
-            let who = self.people.current.clone();
+        // Whoever has the dashboard comes first, then the others who are signed in.
+        let new = |who: &str| self.people.list.iter().find(|p| p.id == who)?.xbox.clone().filter(|i| i.xuid.is_empty());
+        let next = self.here().into_iter().chain(self.players().into_iter().flatten()).find_map(|w| Some((w.to_string(), new(w)?)));
+        if let Some((who, id)) = next {
             self.xbox.making = Some(who.clone());
             self.fx.push(Effect::Xbox(Ask::Make { who, id }));
         }
+    }
+
+    /// Whether the game that is running has the one with the dashboard signed in.
+    pub(crate) fn plays(&self) -> bool {
+        self.xbox.running.is_some() && (self.xbox.players.is_empty() || self.here().is_some_and(|me| self.xbox.players.iter().any(|p| p == me)))
     }
 
     /// Let go of the game that is running, whatever it is doing.
@@ -176,6 +187,11 @@ impl State {
             self.fx.push(Effect::Xbox(Ask::Stop(target.clone())));
             self.stop_following();
         }
+    }
+
+    /// Whether that game is on its way out already.
+    pub(crate) fn xbox_ending(&self) -> bool {
+        self.xbox.stopped
     }
 
     /// The user wants this closed, or does not want that any more.
@@ -195,7 +211,7 @@ impl State {
         self.set_xbox_of(&self.people.current.clone(), id);
     }
 
-    fn set_xbox_of(&mut self, who: &str, id: Id) {
+    pub(crate) fn set_xbox_of(&mut self, who: &str, id: Id) {
         if let Some(p) = self.people.list.iter_mut().find(|p| p.id == who) {
             p.xbox = Some(id);
             self.fx.push(Effect::SavePeople);
@@ -240,12 +256,28 @@ impl State {
             // The game starts once it is there.
             return self.make_pending();
         }
+        // The others who are signed in play as themselves too.
+        let players: Vec<String> = self.players().into_iter().flatten().map(String::from).collect();
+        for who in &players {
+            match self.people.list.iter().find(|p| p.id == *who).map(|p| &p.xbox) {
+                Some(None) => {
+                    let id = self.default_xbox(&self.name_of(who));
+                    self.set_xbox_of(who, id);
+                    return self.make_pending();
+                }
+                Some(Some(i)) if i.xuid.is_empty() => return self.make_pending(),
+                _ => {}
+            }
+        }
+        let slots = self.players().map(|who| self.people.list.iter().find(|p| Some(&*p.id) == who)?.xbox.clone());
         self.xbox.next = None;
         let Some(file) = g.place.clone() else { return self.say("Could not open that", now) };
         self.remember(&g.target);
         self.xbox.running = Some((g.target.clone(), g.title.clone()));
+        self.xbox.players = players;
+        let xinput = !self.pads_elsewhere && self.pads.is_some_and(|p| p.iter().any(Option::is_some));
         self.xbox.stopped = false;
-        self.fx.push(Effect::Xbox(Ask::Start(Box::new(Start { title: g.title.clone(), target: g.target.clone(), file, id, notices: self.settings.notices }))));
+        self.fx.push(Effect::Xbox(Ask::Start(Box::new(Start { title: g.title.clone(), target: g.target.clone(), file, id, players: slots, everyone: self.known_to_xenia(), xinput, notices: self.settings.notices }))));
         self.begin(&g.title, &g.target, false, now);
     }
 
@@ -435,6 +467,9 @@ impl State {
                     self.leave_form(now);
                     self.say("Your Xbox 360 profile is ready", now);
                     self.start_next(now);
+                } else if self.pad_of(&who).is_some() {
+                    // Theirs was all that was missing.
+                    self.start_next(now);
                 }
                 // Someone else may have come in the meantime.
                 self.make_pending();
@@ -453,13 +488,21 @@ impl State {
                 self.say("Your gamertag is changed", now);
             }
             Event::Renamed { renamed: Err(why), .. } => self.say(t!("The gamertag was not changed: {}", why), now),
+            // The window code knows which controller it was, and has asked already.
+            Event::Asks(_) => {}
+            Event::Answered { target, now: r } => self.joined(target, r, now),
             Event::NotStarted { target, why } => {
                 self.over(&target);
                 self.say(why, now);
             }
-            Event::Unlocked { game, player, new, progress } => {
-                if progress.is_some() {
-                    self.achievements_reply(Reply::Progress(Of::Xbox(game), progress), now);
+            Event::Unlocked { game, who, player, new, progress } => {
+                // How far along a game is belongs to whoever plays it, also while somebody else has their Guide open.
+                let theirs = |s: &State| s.here().is_some_and(|me| s.people.list.iter().any(|p| p.id == me && p.xbox.as_ref().is_some_and(|x| super::profile::Xuid::parse(&x.xuid) == Some(who))));
+                if theirs(self) {
+                    self.achievements_reply(Reply::Progress(Of::Xbox(game), Some(progress)), now);
+                }
+                if let Some(b) = self.behind.as_deref_mut().filter(|b| theirs(b)) {
+                    b.achievements_reply(Reply::Progress(Of::Xbox(game), Some(progress)), now);
                 }
                 for (name, score) in new {
                     self.announce(Notice::achievement(player, &name, score), now);
@@ -483,6 +526,7 @@ impl State {
     /// It is not being played any more. Whether it ever had a window.
     fn over(&mut self, target: &str) -> bool {
         self.xbox.running = None;
+        self.xbox.players.clear();
         self.fx.extend(self.xbox.renames.drain().map(|(xuid, gamertag)| Effect::Xbox(Ask::Rename { xuid, gamertag })));
         let seen = self.was_seen(target);
         if !seen {
@@ -497,6 +541,7 @@ impl State {
         // ends with an error. When it breaks, its window goes together with it.
         let closed = self.gone_for(&target, now).is_some_and(|t| t > ORDERLY);
         let meant_to = std::mem::take(&mut self.xbox.stopped) || closed;
+        self.stop_joining(now);
         let seen = self.over(&target);
         let failed = !meant_to && seconds < EARLY && (!seen || code != Some(0));
         note!(Info, "xbox.play", "what the end of the game means"; game = target, asked_to = meant_to, window_closed_first = closed, had_window = seen, ask_about_it = failed);
@@ -654,6 +699,7 @@ impl State {
             Row::Sharpening => ("brush", "Sharpening", tr(k.every.sharpening.name()), "Sharpen makes edges clearer. Upscale also makes up for a low resolution, and costs a little speed."),
             Row::Vsync => ("resume", "V-Sync", tr(k.every.vsync.name()), "On never shows two pictures at once. Off reacts faster, and suits screens with a changing refresh rate."),
             Row::Graphics => ("grid", "Graphics", tr(k.every.graphics.name()), "How Xenia talks to the graphics card. If games look wrong with one of them, try the other."),
+            Row::SignIn => ("person", "Ask who is playing like the Guide", on(k.ask), "When a game wants someone to sign in, RX360 asks in a window of its own, and tells Xenia. Turn this off if a game runs slower with it. It counts from the next start of a game."),
             Row::AutoUpdate => ("globe", "Update Xenia automatically", on(k.auto_update), "Looks for a newer Xenia once a day, and puts it in place while no game is open."),
             Row::GoBack => ("refresh", "Go back to the version before", k.before.clone().filter(|_| x.seen.can_go_back).unwrap_or_else(|| tr("None")), "If games run worse after an update. Choose it again to undo it. Saved games are not touched."),
             Row::OwnXenia => ("pencil", "Use my own Xenia", on(k.own.is_some()), "Plays with a Xenia Canary you have set up yourself, with its profiles and saved games. RX360 does not update it, or change its settings."),
@@ -688,7 +734,7 @@ impl State {
         };
         let steps = matches!(
             r,
-            Row::Optimised | Row::Quality | Row::Sharpening | Row::Vsync | Row::Graphics | Row::AutoUpdate | Row::GameOptimised | Row::GameFrames | Row::GameQuality | Row::GameSharpening | Row::GameVsync
+            Row::Optimised | Row::Quality | Row::Sharpening | Row::Vsync | Row::Graphics | Row::SignIn | Row::AutoUpdate | Row::GameOptimised | Row::GameFrames | Row::GameQuality | Row::GameSharpening | Row::GameVsync
                 | Row::GameGraphics | Row::GameSafer
         );
         Shown { label, value, help, steps, icon }
@@ -705,6 +751,7 @@ impl State {
             Row::Sharpening => every.sharpening = every.sharpening.next(!forward),
             Row::Vsync => every.vsync = every.vsync.next(!forward),
             Row::Graphics => every.graphics = every.graphics.next(!forward),
+            Row::SignIn => self.xbox.kept.ask ^= true,
             Row::AutoUpdate => self.xbox.kept.auto_update ^= true,
             _ => {
                 let Some(target) = self.xbox.at.clone() else { return };

@@ -5,6 +5,7 @@ use super::{
     gpd, library, names,
     pages::{Pages, Read},
     profile::{self, Found, Xuid},
+    signin::{self, Answers, Pick},
     title::Entry,
     wiki,
     xenia::{self, Here, Kept, Sites},
@@ -17,7 +18,7 @@ use std::{
     io::{BufRead, BufReader, Read as _, Seek, SeekFrom},
     path::{Path, PathBuf},
     process::{Child, ExitStatus},
-    sync::Mutex,
+    sync::{Mutex, mpsc},
     time::{Duration, Instant},
 };
 
@@ -56,9 +57,16 @@ pub struct Start {
     pub title: String,
     pub target: String,
     pub file: PathBuf,
+    /// Who starts it. The console speaks their language.
     pub id: Id,
     /// RX360 tells of achievements, so Xenia does not have to.
     pub notices: bool,
+    /// Everyone who is signed in, by the controllers of the console.
+    pub players: [Option<Id>; crate::seats::SLOTS],
+    /// Everyone who has a profile, as they may join in the middle of the game.
+    pub everyone: Vec<Id>,
+    /// There are controllers that Windows itself numbers.
+    pub xinput: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -73,6 +81,8 @@ pub enum Ask {
     Make { who: String, id: Id },
     Rename { xuid: String, gamertag: String },
     Start(Box<Start>),
+    /// Tell Xenia who is playing, as its game wants to know.
+    Answer(Box<Answers>),
     /// End the Xenia that plays this, whatever it is doing.
     Stop(String),
 }
@@ -115,11 +125,15 @@ pub enum Event {
     Pages(HashMap<String, Read>),
     Made { who: String, made: Result<Id, String> },
     Renamed { xuid: String, renamed: Result<String, String> },
+    /// The game wants so many players to sign in.
+    Asks(usize),
+    /// Who is signed in in it now, or why that is not known.
+    Answered { target: String, now: Result<Vec<Pick>, String> },
     /// The game could not even be started.
     NotStarted { target: String, why: String },
     /// A player unlocked these just now, each with what it is worth. If it is the one who is signed in to
     /// RX360, then also how many of all they have.
-    Unlocked { game: u32, player: Option<u8>, new: Vec<(String, Option<u32>)>, progress: Option<(u32, u32)> },
+    Unlocked { game: u32, who: Xuid, player: Option<u8>, new: Vec<(String, Option<u32>)>, progress: (u32, u32) },
     Ended { target: String, code: Option<i32>, seconds: u64 },
 }
 
@@ -153,6 +167,14 @@ pub fn run(sites: &Sites, dir: &Path, kept: &Kept, ask: Ask, send: impl Fn(Event
         }
         // That is noted already.
         Ask::Stop(_) => {}
+        Ask::Answer(a) => {
+            let now = answer(dir, kept, &a);
+            match &now {
+                Ok(p) => note!(Info, "xbox.signin", "signed in"; game = a.target, wanted = a.wanted, controllers = p.iter().map(|p| (p.slot + 1).to_string()).collect::<Vec<_>>().join(",")),
+                Err(why) => note!(Warn, "xbox.signin", "Xenia could not be answered"; game = a.target, wanted = a.wanted, why = why),
+            }
+            send(Event::Answered { target: a.target, now });
+        }
         Ask::Start(s) => {
             let target = s.target.clone();
             send(play(dir, kept, *s, &send).unwrap_or_else(|why| {
@@ -224,6 +246,27 @@ fn rename(dir: &Path, kept: &Kept, xuid: &str, gamertag: &str) -> Result<String,
     Ok(gamertag.into())
 }
 
+/// Fill in Xenia's window for the players.
+fn answer(dir: &Path, kept: &Kept, a: &Answers) -> Result<Vec<Pick>, String> {
+    let x = place(dir, kept)?;
+    // The window of Xenia listens to controllers as well, so whoever chose has to have let go of the button.
+    let since = Instant::now();
+    while crate::input::touched() && since.elapsed().as_secs() < 3 {
+        std::thread::sleep(Duration::from_millis(4));
+    }
+    signin::goes_on(&x.content);
+    crate::platform::let_go();
+    signin::answer(&x.content, a, signin::PATIENCE, &mut crate::platform::Keys(a.window))
+}
+
+/// Whether what this Xenia says is listened to.
+fn listens(kept: &Kept, known: &Known) -> bool {
+    kept.ask && ["log_file", "log_level", "log_to_stdout"].iter().all(|k| known.has(k))
+}
+
+/// A file that keeps nothing.
+const NOWHERE: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
+
 /// The options a game is started with, the file last.
 fn arguments(dir: &Path, kept: &Kept, x: &Here, known: &Known, s: &Start, id: Xuid) -> Vec<String> {
     let page = Pages::open(&xenia::cache(dir)).read(&s.target);
@@ -234,15 +277,33 @@ fn arguments(dir: &Path, kept: &Kept, x: &Here, known: &Known, s: &Start, id: Xu
     if x.ours {
         plan.need(known, "storage_root", text(&x.storage));
     }
-    plan.need(known, "log_file", text(&log_file(dir)));
+    if listens(kept, known) {
+        // It only says that a game asks who is playing when it says nearly everything. That would be a large
+        // file, so RX360 writes the usual part of it down itself.
+        plan.need(known, "log_file", Value::Text(NOWHERE.into()));
+        plan.need(known, "log_to_stdout", Value::Bool(true));
+        plan.need(known, "log_level", Value::Int(3));
+        // Without what it would add about sound (2) and graphics (8), as that costs time.
+        plan.need(known, "log_mask", Value::Int(2 | 8));
+    } else {
+        plan.need(known, "log_file", text(&log_file(dir)));
+    }
     plan.need(known, "fullscreen", Value::Bool(true));
     // That button belongs to the Guide of RX360, which works over games as well.
     plan.need(known, "guide_button", Value::Bool(false));
-    plan.need(known, "logged_profile_slot_0_xuid", Value::Text(id.to_string()));
-    // Xenia signs in the other players of last time as well. With the same person among them, it would move
-    // that person there, and the first player would be nobody.
-    for (key, _) in ["logged_profile_slot_1_xuid", "logged_profile_slot_2_xuid", "logged_profile_slot_3_xuid"].iter().zip(x.others()).filter(|o| o.1 == Some(id)) {
-        plan.need(known, key, Value::Text(Xuid(0).to_string()));
+    // Left to itself, Xenia numbers the controllers in the order it finds them, which need not be that of Windows.
+    if s.xinput {
+        plan.need(known, "hid", Value::Text("xinput".into()));
+    }
+    // Every slot is given, as Xenia would sign in whoever was there the last time. No number is that of nobody.
+    if config::PLAYERS.iter().all(|k| known.has(k)) {
+        for (key, who) in config::PLAYERS.iter().zip(&s.players) {
+            let who = who.as_ref().and_then(|p| Xuid::parse(&p.xuid)).unwrap_or_default();
+            plan.need(known, key, Value::Text(who.to_string()));
+        }
+    } else {
+        note!(Warn, "xbox.play", "this Xenia only takes one profile"; game = s.target, signed_in = s.players.iter().flatten().count());
+        plan.need(known, config::PLAYERS[0], Value::Text(id.to_string()));
     }
     if s.notices {
         plan.need(known, "show_achievement_notification", Value::Bool(false));
@@ -268,9 +329,9 @@ struct Players {
 }
 
 impl Players {
-    fn new(log: &Path, first: Xuid, others: [Option<Xuid>; 3]) -> Self {
-        // In case the log says nothing. The first player is that one, whatever was before.
-        let of = (2..).zip(others).filter_map(|(n, id)| Some((id?, n))).chain([(first, 1)]).collect();
+    /// `slots` is who the game starts with, in case the log says nothing.
+    fn new(log: &Path, slots: impl IntoIterator<Item = Option<Xuid>>) -> Self {
+        let of = (1..).zip(slots).filter_map(|(n, id)| Some((id?, n))).collect();
         Self { log: log.into(), read: 0, of }
     }
 
@@ -336,13 +397,12 @@ impl Everyone {
 /// How often to look for new achievements while a game is played.
 const LOOK: Duration = Duration::from_secs(5);
 
-/// Wait until the game is over, or until the user has had enough of it. `look` is called now and then,
-/// and once more at the end.
-fn wait(child: &mut Child, target: &str, mut look: impl FnMut()) -> std::io::Result<ExitStatus> {
+/// Wait until the game is over, or until the user has had enough of it. Meanwhile, pass on how many players it
+/// asks for. `look` is called now and then.
+fn wait(child: &mut Child, target: &str, asked: &mpsc::Receiver<usize>, asks: impl Fn(usize), mut look: impl FnMut()) -> std::io::Result<ExitStatus> {
     let mut last = Instant::now();
     loop {
         if let Some(s) = child.try_wait()? {
-            look();
             return Ok(s);
         }
         if last.elapsed() >= LOOK {
@@ -352,7 +412,18 @@ fn wait(child: &mut Child, target: &str, mut look: impl FnMut()) -> std::io::Res
         if stopped(target) {
             child.kill()?;
         }
-        std::thread::sleep(Duration::from_millis(200));
+        let step = Duration::from_millis(200);
+        match asked.recv_timeout(step) {
+            Ok(n) => {
+                note!(Info, "xbox.signin", "the game asks who is playing"; game = target, players = n);
+                // What was pressed for it may have got to the game sooner than to RX360. It has to be known who it was.
+                crate::input::look();
+                asks(n);
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            // It is not listened to, or has said its last.
+            Err(mpsc::RecvTimeoutError::Disconnected) => std::thread::sleep(step),
+        }
     }
 }
 
@@ -365,8 +436,11 @@ fn play(dir: &Path, kept: &Kept, s: Start, send: &impl Fn(Event) -> bool) -> Res
     let known = xenia::known(&xenia::cache(dir), &x.exe)?;
     let id = Xuid::parse(&s.id.xuid).ok_or("no profile")?;
     // The same person in every Xenia: also in one that was just chosen, or whose folder was emptied.
-    if !profile::exists(&x.content, id) {
-        profile::put(&x.content, id, &s.id.gamertag, s.id.country)?;
+    for p in s.players.iter().flatten().chain([&s.id]).chain(&s.everyone) {
+        let id = Xuid::parse(&p.xuid).ok_or("no profile")?;
+        if !profile::exists(&x.content, id) {
+            profile::put(&x.content, id, &p.gamertag, p.country)?;
+        }
     }
     fs::create_dir_all(&x.storage).map_err(|e| e.to_string())?;
     profile::console::set(&x.storage, s.id.language, s.id.country);
@@ -380,18 +454,35 @@ fn play(dir: &Path, kept: &Kept, s: Start, send: &impl Fn(Event) -> bool) -> Res
         return Ok(Event::Ended { target: s.target, code: None, seconds: 0 });
     }
     note!(Info, "xbox.play", "starting Xenia"; game = s.target, program = x.exe.display(), arguments = config::line(&args));
-    let mut everyone = library::id_of(&s.target).map(|game| Everyone::new(game, &x.content, Players::new(&log, id, x.others())));
-    let look = || {
+    let slots: Vec<Option<Xuid>> = if config::PLAYERS.iter().all(|k| known.has(k)) { s.players.iter().map(|p| Xuid::parse(&p.as_ref()?.xuid)).collect() } else { vec![Some(id)] };
+    let mut everyone = library::id_of(&s.target).map(|game| Everyone::new(game, &x.content, Players::new(&log, slots)));
+    let mut look = || {
         let Some(e) = &mut everyone else { return };
         for (who, player, new, progress) in e.look() {
             note!(Info, "xbox.achievements", "unlocked"; game = s.target, player = player.unwrap_or(0), new = new.len(), unlocked = progress.0, all = progress.1);
-            send(Event::Unlocked { game: e.game, player, new: new.into_iter().map(|a| (a.name, a.score)).collect(), progress: (who == id).then_some(progress) });
+            send(Event::Unlocked { game: e.game, player, new: new.into_iter().map(|a| (a.name, a.score)).collect(), who, progress });
         }
     };
     let since = Instant::now();
-    let mut child = crate::platform::run(&x.exe, &args).map_err(|e| e.to_string())?;
+    let hears = listens(kept, &known);
+    signin::begin(&x.content);
+    let mut child = crate::platform::run(&x.exe, &args, hears).map_err(|e| e.to_string())?;
     let pid = child.id();
-    let code = wait(&mut child, &s.target, look).map_err(|e| e.to_string())?.code();
+    let ((tell, asked), (done, over)) = (mpsc::channel(), mpsc::channel::<()>());
+    if let Some(out) = child.stdout.take() {
+        let (content, log) = (x.content.clone(), log.clone());
+        std::thread::spawn(move || {
+            signin::listen(out, &content, &log, &tell);
+            drop(done);
+        });
+    } else {
+        drop((tell, done));
+    }
+    let code = wait(&mut child, &s.target, &asked, |n| _ = send(Event::Asks(n)), &mut look).map_err(|e| e.to_string())?.code();
+    // The end of what it said is still on its way into the log.
+    let _ = over.recv_timeout(Duration::from_secs(2));
+    // What was unlocked in the last seconds, now that it is known who everyone was.
+    look();
     let seconds = since.elapsed().as_secs();
     let errors = errors_in(&log);
     let odd = code != Some(0) || seconds < 20;
@@ -533,10 +624,13 @@ mod tests {
         fs::set_permissions(&exe, fs::Permissions::from_mode(0o755)).unwrap();
         Kept { own: Some(exe), ..Default::default() }
     }
+
+    #[cfg(unix)]
     fn game(d: &Path) -> Start {
         let file = d.join("Some Game.iso");
         fs::write(&file, title::tests::iso(0, "default.xex", &title::tests::xex(0x4D53_07E6, 1, 1))).unwrap();
-        Start { title: "Some Game 3".into(), target: "xenia:4D5307E6".into(), file, id: Id { xuid: "E0300000ABCDEF01".into(), ..me() }, notices: true }
+        let id = Id { xuid: "E0300000ABCDEF01".into(), ..me() };
+        Start { title: "Some Game 3".into(), target: "xenia:4D5307E6".into(), file, players: [Some(id.clone()), None, None, None], id, everyone: vec![], xinput: true, notices: true }
     }
 
     #[cfg(unix)]
@@ -556,8 +650,8 @@ mod tests {
         assert!(matches!(&got[..], [Event::Ended { code: Some(0), seconds: 0, .. }, Event::Seen(seen), Event::Known(_)] if seen.profiles.len() == 1), "{got:?}");
         let args = fs::read_to_string(d.join("own/said.txt")).unwrap();
         let args: Vec<&str> = args.lines().collect();
-        let log = format!("--log_file={}", log_file(&d).display());
-        for want in ["--protect_zero=false", "--occlusion_query=fast", "--fullscreen=true", "--guide_button=false", "--show_achievement_notification=false", "--logged_profile_slot_0_xuid=E0300000ABCDEF01", &log] {
+        let log = format!("--log_file={NOWHERE}");
+        for want in ["--protect_zero=false", "--occlusion_query=fast", "--fullscreen=true", "--guide_button=false", "--show_achievement_notification=false", "--hid=xinput", "--logged_profile_slot_0_xuid=E0300000ABCDEF01", "--logged_profile_slot_1_xuid=0000000000000000", "--log_level=3", "--log_to_stdout=true", &log] {
             assert!(args.contains(&want), "{want}: {args:#?}");
         }
         assert_eq!(args.last().copied(), s.file.to_str());
@@ -566,6 +660,11 @@ mod tests {
         let lines = said();
         assert!(lines.iter().any(|l| l.contains(r#""starting Xenia" game=xenia:4D5307E6"#) && l.contains("--protect_zero=false")));
         assert!(lines.iter().any(|l| l.contains(r#""chose the settings""#) && l.contains("page=true from_wiki=8")), "{lines:#?}");
+
+        // Without listening to it, it writes everything down itself.
+        ask(&nowhere(), &d, &Kept { ask: false, ..kept.clone() }, Ask::Start(Box::new(s.clone())));
+        let args = fs::read_to_string(d.join("own/said.txt")).unwrap();
+        assert!(args.contains(&format!("--log_file={}\n", log_file(&d).display())) && !args.contains("log_level"));
 
         // RX360's own keeps everything in one place, whichever version it is.
         let exe = kept.own.clone().unwrap();
@@ -606,25 +705,8 @@ for f in after/*; do cp "$f" "content/${{f#after/}}/FFFE07D1/00010000/${{f#after
             fs::write(d.join("own/after").join(id.to_string()), file(if id == eve { 0xB } else { 0x2_000B })).unwrap();
         }
         let got = ask(&nowhere(), &d, &kept, Ask::Start(Box::new(s)));
-        let [Event::Unlocked { game: 0x4D53_07E6, player: Some(1), new: a, progress: Some((2, 2)) }, Event::Unlocked { player: Some(3), new: b, progress: None, .. }, Event::Ended { .. }, ..] = &got[..] else { panic!("{got:?}") };
+        let [Event::Unlocked { game: 0x4D53_07E6, who: Xuid(0xE030_0000_ABCD_EF01), player: Some(1), new: a, progress: (2, 2) }, Event::Unlocked { who: Xuid(0xE030_0000_ABCD_EF02), player: Some(3), new: b, progress: (2, 2), .. }, Event::Ended { .. }, ..] = &got[..] else { panic!("{got:?}") };
         assert!(a == b && a[..] == [("Marathon".into(), Some(20))], "each has it for themselves: {got:?}");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn nobody_is_two_players_at_once() {
-        let d = dir("work-twice");
-        let kept = pretend(&d, r#"printf '%s\n' "$@" > "$(dirname "$0")/said.txt""#);
-        let config = "logged_profile_slot_0_xuid = \"\"\nlogged_profile_slot_1_xuid = \"E0300000ABCDEF01\" # who\nlogged_profile_slot_2_xuid = \"E0300000ABCDEF02\"\nlogged_profile_slot_3_xuid = \"0000000000000000\"\n";
-        fs::write(d.join("own/xenia-canary.config.toml"), config).unwrap();
-        let others = place(&d, &kept).unwrap().others();
-        assert_eq!((others[0], others[1]), (Some(Xuid(0xE030_0000_ABCD_EF01)), Some(Xuid(0xE030_0000_ABCD_EF02))));
-        ask(&nowhere(), &d, &kept, Ask::Start(Box::new(game(&d))));
-        let said = fs::read_to_string(d.join("own/said.txt")).unwrap();
-        let slots: Vec<_> = said.lines().filter(|l| l.contains("slot_")).collect();
-        assert_eq!(slots, ["--logged_profile_slot_0_xuid=E0300000ABCDEF01", "--logged_profile_slot_1_xuid=0000000000000000"], "the other players stay who they are");
-        let p = Players::new(Path::new("none"), Xuid(0xE030_0000_ABCD_EF01), others);
-        assert_eq!((p.of[&Xuid(0xE030_0000_ABCD_EF01)], p.of[&Xuid(0xE030_0000_ABCD_EF02)]), (1, 3));
     }
 
     #[test]
@@ -634,8 +716,8 @@ for f in after/*; do cp "$f" "content/${{f#after/}}/FFFE07D1/00010000/${{f#after
         assert_eq!(at("i> 0000A1B4 Loaded Bob (GUID: E0300000ABCDEF02) to slot 7"), None);
         assert_eq!(at("!> 0000A1B4 Cannot login account"), None);
         // It is read bit by bit, and never half a line.
-        let f = dir("work-players").join("xenia.log");
-        let mut p = Players::new(&f, Xuid(0xE030_0000_ABCD_EF01), [None; 3]);
+        let f = dir("work-log").join("xenia.log");
+        let mut p = Players::new(&f, [Some(Xuid(0xE030_0000_ABCD_EF01))]);
         p.look();
         for (add, player) in [("i> 1 Loaded B (GUID: E0300000ABCDEF02) to sl", None), ("ot 1\ni> 1 x\n", Some(2)), ("i> 1 Loaded B (GUID: E0300000ABCDEF02) to slot 3\n", Some(4))] {
             fs::write(&f, fs::read_to_string(&f).unwrap_or_default() + add).unwrap();
@@ -646,13 +728,44 @@ for f in after/*; do cp "$f" "content/${{f#after/}}/FFFE07D1/00010000/${{f#after
 
     #[cfg(unix)]
     #[test]
+    fn everyone_is_signed_in_on_the_slot_of_their_controller() {
+        let d = dir("work-players");
+        let kept = pretend(&d, r#"printf '%s\n' "$@" > "$(dirname "$0")/said.txt""#);
+        let slots = |kept: &Kept, s: &Start| {
+            ask(&nowhere(), &d, kept, Ask::Start(Box::new(s.clone())));
+            let all = fs::read_to_string(d.join("own/said.txt")).unwrap();
+            let of = |start: &str| all.lines().filter(|l| l.starts_with(start)).map(|l| l["--".len()..].to_string()).collect::<Vec<_>>();
+            (of("--logged_profile_slot_"), of("--hid"))
+        };
+        // Ann starts it on controller 2, and Ben is on controller 4.
+        let ben = Id { xuid: "E0300000ABCDEF02".into(), gamertag: "Ben".into(), ..me() };
+        let mut s = game(&d);
+        s.players = [None, Some(s.id.clone()), None, Some(ben)];
+        let all = ["0000000000000000", "E0300000ABCDEF01", "0000000000000000", "E0300000ABCDEF02"];
+        let want: Vec<String> = all.iter().enumerate().map(|(i, x)| format!("logged_profile_slot_{i}_xuid={x}")).collect();
+        assert_eq!(slots(&kept, &s), (want, vec!["hid=xinput".to_string()]));
+        let there = profile::list(&d.join("own/content"));
+        assert_eq!(there.iter().map(|f| f.gamertag.as_str()).collect::<Vec<_>>(), ["Ben", "Tester"], "both have a profile in it");
+        // Without a controller that Windows knows, Xenia looks for others by itself.
+        s.xinput = false;
+        assert!(slots(&kept, &s).1.is_empty());
+        // One that is too old for that has whoever starts the game.
+        let exe = kept.own.clone().unwrap();
+        let old = fs::read_to_string(&exe).unwrap().replace("logged_profile_slot_3_xuid", "x");
+        fs::write(&exe, old).unwrap();
+        assert_eq!(slots(&kept, &s).0, ["logged_profile_slot_0_xuid=E0300000ABCDEF01"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn what_went_wrong_in_xenia_ends_up_in_the_log() {
         let d = dir("work-crash");
         let log = log_file(&d);
         let script = format!("cat > '{}' <<END\ni> 00000001 Starting\n!> 0000A1B4 Failed to launch target\n!> 0000A1B5 Failed to launch target\n!> 0000A1B4 No module\nEND\nexit 57", log.display());
         fs::create_dir_all(log.parent().unwrap()).unwrap();
         fs::write(&log, "!> 00000001 From another time").unwrap();
-        let kept = pretend(&d, &script);
+        // It writes this down itself.
+        let kept = Kept { ask: false, ..pretend(&d, &script) };
         let got = ask(&nowhere(), &d, &kept, Ask::Start(Box::new(game(&d))));
         assert!(matches!(&got[0], Event::Ended { code: Some(57), .. }));
         let lines = said();
@@ -664,6 +777,70 @@ for f in after/*; do cp "$f" "content/${{f#after/}}/FFFE07D1/00010000/${{f#after
         s.file = d.join("gone.iso");
         assert!(matches!(&ask(&nowhere(), &d, &kept, Ask::Start(Box::new(s)))[0], Event::NotStarted { why, .. } if why.contains("not there")));
         assert!(matches!(&ask(&nowhere(), &d, &Kept::default(), Ask::Start(Box::new(game(&d))))[0], Event::NotStarted { why, .. } if why.contains("Xenia")));
+    }
+
+    /// The game asks for someone, and gets them, in the words of the real one.
+    #[cfg(unix)]
+    #[test]
+    fn a_game_that_asks_who_is_playing_is_heard() {
+        let d = dir("work-asks");
+        let script = "cat <<END\ni> 00000001 Starting\nd> F8000008 XamShowSigninUI(00000002, 00000000)\nd> F8000008 XamShowSigninUI(00000002, 00000000)\ni> 00000002 Playing\nEND\nsleep 0.5";
+        let kept = pretend(&d, script);
+        let got = ask(&nowhere(), &d, &kept, Ask::Start(Box::new(game(&d))));
+        assert!(matches!(&got[..], [Event::Asks(2), Event::Ended { code: Some(0), .. }, ..]), "{got:?}");
+        assert_eq!(fs::read_to_string(log_file(&d)).unwrap(), "i> 00000001 Starting\ni> 00000002 Playing\n");
+        // Its window cannot be reached from here.
+        let a = Answers { target: game(&d).target, window: 1, wanted: 1, slot: 0, picks: vec![] };
+        let got = ask(&nowhere(), &d, &kept, Ask::Answer(Box::new(a)));
+        assert!(matches!(&got[..], [Event::Answered { now: Err(_), .. }]), "{got:?}");
+    }
+
+    /// A real Xenia is answered. `RX360_REAL` is a folder with `xenia\builds\real` and `game.xex`, which asks for
+    /// as many players as `RX360_WHO` has: each the slot and the number of a profile, or a new name, as in
+    /// `0=E030000012EEC33D,1=Dora`.
+    #[cfg(windows)]
+    #[test]
+    #[ignore]
+    fn a_real_xenia_is_answered() {
+        let d = PathBuf::from(std::env::var("RX360_REAL").unwrap());
+        let who = std::env::var("RX360_WHO").unwrap();
+        let picks: Vec<Pick> = who.split(',').filter_map(|w| w.split_once('=')).map(|(slot, w)| {
+            let id = if Xuid::parse(w).is_some() { Id { xuid: w.into(), ..me() } } else { Id { gamertag: w.into(), ..me() } };
+            Pick { slot: slot.parse().unwrap(), who: w.into(), id }
+        }).collect();
+        let mut kept = Kept::default();
+        kept.switch("real");
+        kept.every.graphics = config::Graphics::Vulkan;
+        let id = Id { xuid: "E030000012EEC33D".into(), ..me() };
+        let target = "xenia:4D5307E6".to_string();
+        let s = Start { title: "Game".into(), target: target.clone(), file: d.join("game.xex"), players: [Some(id.clone()), None, None, None], id, everyone: vec![], xinput: false, notices: true };
+        let (tx, rx) = mpsc::channel();
+        let (k, d2) = (kept.clone(), d.clone());
+        let playing = std::thread::spawn(move || run(&nowhere(), &d2, &k, Ask::Start(Box::new(s)), &|e| tx.send(e).is_ok()));
+        let wanted = loop {
+            match rx.recv_timeout(Duration::from_secs(60)).unwrap() {
+                Event::Asks(n) => break n,
+                Event::Ended { code, .. } => panic!("it ended: {code:?}"),
+                _ => {}
+            }
+        };
+        let since = Instant::now();
+        let window = loop {
+            let all = crate::recall::now().windows;
+            match all.iter().find(|w| Path::new(&w.program).starts_with(&d)) {
+                Some(w) => break w.window,
+                None => assert!(since.elapsed().as_secs() < 10, "no window of it among {all:?}"),
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        let since = Instant::now();
+        let got = ask(&nowhere(), &d, &kept, Ask::Answer(Box::new(Answers { target: target.clone(), window, wanted, slot: 0, picks: picks.clone() })));
+        println!("{wanted} players, {:?}: {got:#?}", since.elapsed());
+        ask(&nowhere(), &d, &kept, Ask::Stop(target));
+        playing.join().unwrap();
+        let [Event::Answered { now: Ok(now), .. }] = &got[..] else { panic!("not answered") };
+        assert_eq!(now.iter().map(|p| (p.slot, &p.who)).collect::<Vec<_>>(), picks.iter().map(|p| (p.slot, &p.who)).collect::<Vec<_>>());
+        println!("{}", fs::read_to_string(log_file(&d)).unwrap().lines().filter(|l| l.contains("to slot")).collect::<Vec<_>>().join("\n"));
     }
 
     /// Someone signs out while the game is still being got ready.

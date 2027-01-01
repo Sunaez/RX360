@@ -170,8 +170,10 @@ impl State {
         self.toast.as_ref().is_some_and(Notice::is_news)
     }
 
-    /// Whether anyone could see a message. News that nobody saw is old by the time they are back.
+    /// Whether anyone could see a message. News that nobody saw is old by the time they are back, and nobody
+    /// wants any once it is turned off.
     pub fn set_noticed(&mut self, yes: bool) {
+        let yes = yes && self.settings.notices;
         self.noticed = yes;
         if !yes {
             self.waiting.retain(|n| !n.is_news());
@@ -313,5 +315,15 @@ mod tests {
         assert!(!s.has_news() && title(&s) == "still answers");
         s.announce(Notice::pad(1, "x".into()), 2.0);
         assert!(!s.has_news() && chimes(&mut s) == 0);
+    }
+
+    #[test]
+    fn turning_it_off_also_ends_what_is_there_already() {
+        let mut s = state();
+        s.announce(Notice::pad(1, "seen".into()), 1.0);
+        s.announce(Notice::pad(2, "waiting".into()), 1.0);
+        s.settings.notices = false;
+        s.set_noticed(true);
+        assert!(!s.has_news() && s.toast.is_none());
     }
 }

@@ -276,6 +276,27 @@ pub fn front() -> Option<Front> {
     }
 }
 
+/// Whether the program of a window is in front. With nothing in front, Windows is on the way from one to another.
+#[cfg(windows)]
+pub fn in_front(window: isize) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    // A game may have more windows than are known, or a new one since.
+    let program = |w| {
+        let mut pid = 0;
+        // SAFETY: Windows checks the handle, and the number is ours.
+        unsafe { GetWindowThreadProcessId(w, &mut pid) };
+        pid
+    };
+    // SAFETY: no pointers involved.
+    let front = unsafe { GetForegroundWindow() };
+    front.is_null() || front as isize == window || program(front) != 0 && program(front) == program(window as _)
+}
+
+#[cfg(not(windows))]
+pub fn in_front(_: isize) -> bool {
+    true
+}
+
 /// Whether Windows animates this window when it opens, closes or is minimised.
 #[cfg(windows)]
 pub fn animate(w: &winit::window::Window, on: bool) {

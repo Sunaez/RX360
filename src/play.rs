@@ -100,6 +100,13 @@ impl State {
         self.xbox.running.is_some() || self.open_game().is_some() || self.live.playing.as_ref().is_some_and(|p| !p.app)
     }
 
+    /// Whether the game being played is also in front, and not a browser for example. `in_front` tells that of
+    /// a window. As long as no window of a game is known, it is taken to be.
+    pub fn playing_in_front(&self, in_front: impl Fn(isize) -> bool) -> bool {
+        let mut windows = self.live.open.iter().filter(|o| !o.app).flat_map(|o| &o.windows).peekable();
+        self.playing_game() && (windows.peek().is_none() || windows.any(|&w| in_front(w)))
+    }
+
     /// The app the Guide is over, or the last one that was opened from here.
     pub fn open_app(&self) -> Option<&Open> {
         let mine = |o: &&Open| self.live.playing.as_ref().is_some_and(|p| o.is(&p.title, p.target.as_deref()));
@@ -406,6 +413,18 @@ mod tests {
     /// Only what has to do with windows.
     fn did(s: &mut State) -> Vec<Effect> {
         s.take_effects().into_iter().filter(|e| matches!(e, Effect::Open { .. } | Effect::Enter { .. } | Effect::ShowLauncher | Effect::Close(_) | Effect::End(_) | Effect::Hide)).collect()
+    }
+
+    #[test]
+    fn a_game_behind_another_program_is_not_in_front() {
+        let mut s = ready();
+        assert!(!s.playing_in_front(|_| true), "nothing is being played");
+        s.xbox.running = Some(("xenia:4D5307E6".into(), String::new()));
+        s.set_open(vec![paint(&[7])], None, true, 1.0);
+        assert!(s.playing_in_front(|w| w == 7), "its window is not known yet");
+        s.set_open(vec![paint(&[7]), hades(&[4, 5])], None, true, 2.0);
+        assert!(s.playing_in_front(|w| w == 5));
+        assert!(!s.playing_in_front(|w| w == 7), "Paint is in front");
     }
 
     #[test]

@@ -1280,14 +1280,14 @@ impl App {
 
     /// Whether news needs a window of its own: a game is in front of the dashboard, and not the Guide.
     fn wants_notice(&self) -> bool {
-        !self.main_focus && !self.booting && self.state.shows_news() && self.state.playing_game() && self.gfx.as_ref().is_some_and(|g| g.overlay.is_none())
+        !self.main_focus && !self.booting && self.state.shows_news() && self.state.playing_in_front(platform::in_front) && self.gfx.as_ref().is_some_and(|g| g.overlay.is_none())
     }
 
     /// Open or close that window, and go on to the next message, also while nothing else is being drawn.
     fn look_after_notices(&mut self, el: &ActiveEventLoop) {
         let now = self.now();
         let guide = self.gfx.as_ref().is_some_and(|g| g.overlay.is_some());
-        self.state.set_noticed(guide || !self.hidden || self.state.playing_game());
+        self.state.set_noticed(guide || !self.hidden || self.state.playing_in_front(platform::in_front));
         if self.state.has_news() && self.state.notices_tick(now) {
             self.after(el);
         }

@@ -12,8 +12,9 @@ Two to four people, one PC, one screen, from RX360 with controllers. Written 31 
   window. A small starter program of our own can use it directly. That is read from its code, and has to be proven first.
 - **Only your own games.** RX360 looks through the library it already shows and marks the covers that can be split. Nobody sees a
   list of every game there is.
-- **A person has read or played every game that gets a mark.** The hub has 600, and many of those stop for a mouse.
-- **Valheim and PEAK come first**, as they are there to test with.
+- **No hand-picked games.** A script reads what Nucleus can do and finds **437 games** today. RX360 then tries the ones somebody owns
+  by itself, on their PC, and remembers what worked.
+- **Valheim is the first test of the machinery**, not a special case.
 - **What stays outside RX360:** one question from Windows for each game, perhaps a virus warning, and the menus of the game itself.
 
 ## What it takes today, and with RX360
@@ -25,7 +26,7 @@ Two to four people, one PC, one screen, from RX360 with controllers. Written 31 
 | Point to the game's program file | Nothing. RX360 knows where the game is |
 | Drag controller pictures onto a drawing of the screen, with a mouse | Everyone presses A |
 | Fill in options, press Play | Nothing. Good choices are made already |
-| Read a wall of text about how to find each other in the game | Three short steps for each player |
+| Read a wall of text about how to find each other in the game | The few sentences that matter |
 | Close with Ctrl+Q | *Close for Everyone* in the Guide |
 
 | | Presses |
@@ -59,14 +60,8 @@ X on a game with the mark shows *Split Screen*, right under *Play Now*.
 | Top left | *Running*. It is at the bottom left today and moves up to make room |
 | Top right | Pinned, as now |
 
-**How RX360 knows.** It comes with a small list of games that can be split, and compares it with the library it has already found.
-
-- Nothing to press, and no second scan. It happens whenever the library is read, so a game that was just installed has its mark.
-- Games from Steam are matched by Steam's number, so names cannot be mixed up. Of the 80 handlers that were read, 73 have that number.
-- Games from Epic, GOG, EA or added by hand are matched by their program file and the folder beside it.
-- It all happens on the PC. The list of someone's games is not sent anywhere.
-- New games come to the list with updates of RX360.
-- No mark means it is not known to work. X says nothing about it either.
+The mark is **dark when a game should work** and **in the colour of the theme when it has worked on this PC**. How RX360 knows both is
+under [Finding out what works](#finding-out-what-works).
 
 ### 2. Setting it up, once
 
@@ -83,15 +78,15 @@ Then one page shows where things are. All of it goes by itself, except for the g
 
 ![Setting up](img/split/setup.jpg)
 
+This is the one place where a controller is not enough. **Say it before it happens, and say what to choose.** RX360 keeps what was
+made, so Windows asks again only for a new game, or after a game was updated.
+
 Some games have a question of their own. They come one at a time, before the players join, and only for games that need them. Each is
 asked once. After that RX360 does the same again by itself.
 
 ![Close Steam first?](img/split/steam.jpg)
 
 ![Bring your worlds?](img/split/saves.jpg)
-
-This is the one place where a controller is not enough. **Say it before it happens, and say what to choose.** RX360 keeps what was
-made, so Windows asks again only for a new game, or after a game was updated.
 
 ### 3. Who is playing
 
@@ -106,15 +101,24 @@ This is where people get stuck, and no program can do it for them: both copies s
 
 ![How to meet in Valheim](img/split/meet.jpg)
 
-![How to meet in PEAK](img/split/meet-peak.jpg)
+That is for games RX360 has steps of its own for. **All others show what the handler's maker wrote**, with everything about mice,
+keyboards and Nucleus taken out by the script:
 
-The steps are written by us for each checked game, after trying them. RX360 never presses buttons in the game.
+![From their notes](img/split/notes.jpg)
+
+Of the 441 handlers, 299 have such a text. For the other 142 RX360 says "One of you starts a game for several players, and the others
+join it", which is what nearly all of them come down to. These texts are in English only. RX360 never presses buttons in the game.
 
 ### 5. Opening
 
 ![Opening](img/split/opening.jpg)
 
-This covers the windows that jump around meanwhile. It takes as long as it takes: Nucleus waits 30 seconds between copies of
+Some games must not open the second copy too early. Nucleus then shows a box that wants a mouse. The starter takes its words, and
+RX360 asks with a button instead. This is what lets 79 more games in:
+
+![Wait, then open the next](img/split/wait.jpg)
+
+The opening screen covers the windows that jump around meanwhile. It takes as long as it takes: Nucleus waits 30 seconds between copies of
 Valheim and of PEAK.
 
 ### 6. Playing
@@ -148,87 +152,133 @@ says to turn protection off. Doing without is a good answer too, so it comes fir
 | Steam Input is in the way | "Two controllers move the same player?" with three steps for Steam | |
 | The PC is too weak | "Two copies of this game need a lot of memory. It may be slow." | Play / Not now |
 
-## Which games
+## Finding out what works
 
-Reading the settings of the 80 most downloaded handlers that work with controllers:
+Four steps. The first two need nobody, the third needs only the PC to be on, and the fourth is playing.
 
-- **22** stop and wait for a click between the copies.
-- **24** seem to run other programs or scripts first.
-- **38** ask for nothing, need no other programs and no administrator. Of these, one removes copy protection.
-- **Even that is not enough.** The one for *Content Warning* passed all of this, and its notes then say that it uses a bypass and
-  opens a website. A person has to read each one.
-
-**A stand-in for Steam is fine.** So that one bought game can be open twice, many handlers put another file in the place of Steam's.
-45 of the 80 use the one that comes with Nucleus; a few bring their own. RX360 puts it in by itself, so it is no extra work for anybody.
-It goes only into the copies, never into the game you own.
-
-So there are three kinds:
-
-| | Mark | Condition |
-|---|---|---|
-| **Checked** | Yes | Played with RX360 on a real PC. Steps to meet written. Handler version fixed |
-| **Read** | Yes, and it asks first | A person read the handler and found nothing wrong, but has not played it. Programs it brings are named in the list |
-| **All others** | No | Among them anything that gets around anti-cheat or removes copy protection, needs Windows accounts, or needs a mouse |
-
-![Not checked yet](img/split/unchecked.jpg)
-
-## The first two
-
-Both are on the PC that will be used for testing. This is what their handlers say and do, read on this day. Nothing was run.
-
-| | Valheim | PEAK |
-|---|---|---|
-| Players | Up to 10, so 4 here | 4 |
-| Handler | Version 27, April 2026 | Version 11, November 2026 |
-| **Controllers** | **Yes** | **Not certain.** The hub says keyboard and mouse only. Its script does have the part for controllers, and the game itself supports them fully |
-| Steam | Has to be closed first. RX360 asks, closes it, and opens it again afterwards | Nothing said. Its stand-in comes with the handler |
-| Brings its own programs | Three files for the copies | A small server, `luxon.exe`, that joins the copies. Its window opens first, and Nucleus closes it at the end |
-| Questions it has | Vulkan or not. RX360 answers *No* | DirectX 11 or 12. RX360 answers *11*, to be compared |
-| Saved games | Starts with new characters and worlds. Offer to copy them over once | Starts with new progress. Offer the same, if it turns out to be possible |
-| Meeting | One starts a world with *Start Server* on and *Crossplay* off; others find it in the list | One hosts and uses the invite kiosk; the others join by themselves |
-
-**To find out with Valheim**
-
-- Does it ask for a password for the world? If so, it has to be written with a controller, in both copies.
-- Where are the worlds: on the PC, or in Steam's cloud? That decides whether *Copy mine* can be offered.
-- Does closing Steam get in the way of what RX360 takes from Steam, such as achievements and friends?
-
-**To find out with PEAK**
-
-- Do two controllers work, one for each copy? **If not, PEAK gets no mark** until they do.
-- Does Windows ask about its firewall, because of the small server? If so, say it beforehand, like the other question from Windows.
-- Can the window of that server be kept out of sight?
-- The handler is changed often. After an update of the game it may stop working until there is a new one.
-
-**Valheim is tried first**, as its handler is made for controllers. PEAK is second.
-
-## After that
-
-What to do in the game is from the handlers' own notes and still has to be tried.
-
-| Game | Players | Meeting | Look out for |
+| | Who does it | Answers | When |
 |---|---|---|---|
-| **Don't Starve Together** | 6 | Everyone *Play Offline*. One hosts a local game, others *Browse Games* | Nothing known |
-| Terraria | 8 | One hosts without Steam, others *Join via IP*, `localhost` | Writing with a controller; Steam Input off |
-| Remnant: From the Ashes | 4 | One starts a public game, others *Quickplay* | Heavy for three or four |
-| Borderlands GOTY Enhanced | 4 | One starts a public game, others *Quick Play* | Has split screen of its own: say so first |
-| Green Hell | 4 | One starts a public game, others join | Controller has to be turned on in its settings |
-| Human: Fall Flat | 4 | One hosts online, others join | Two can play without Nucleus: say so first |
-| Deep Rock Galactic | 4 | One starts, friends only; others are asked to join | Needs a saved game first |
-| RV There Yet? | 8 | One hosts, others use the join menu | Start it once first |
-| Schedule I | 4 | *+* invites everybody | Side by side only; windowed once first |
-| Lethal Company | 4 | One hosts a public game, others join | Windowed once first; leave the offered mods out |
+| 1. **Read** | A script, for everybody | Which games *can* be split, and what each one needs | Every day |
+| 2. **Scan** | RX360 | Which of those are on this PC | Whenever the library is read |
+| 3. **Try** | RX360 | Which of those *open* in split screen here | Once for each game, all in one go if wanted |
+| 4. **Play** | The players | Which are good | By itself |
 
-"Say so first" is a rule: if a game can do it alone, RX360 says that instead of offering Nucleus.
+### 1. Read: every handler, every day
+
+[split-games.py](split-games.py) does this today. It reads all handlers on the hub as text, runs none of them, and writes
+[split-games.tsv](split-games.tsv), one line for each game. You can look up your own games there. On 1 January 2027:
+
+| | Handlers |
+|---|---|
+| On the hub | 600 |
+| No controllers | 53 |
+| Removes copy protection | 43 |
+| Needs a mod that somebody has to get first | 37 |
+| Needs a mouse or keyboard | 34 |
+| Administrator, or other Windows accounts | 11 |
+| Has to do with anti-cheat | 9 |
+| Fetches something by itself | 1 |
+| **Left: can be offered** (some others have several reasons) | **441**, for 437 games |
+
+Of the 441, 419 have Steam's number, 325 use a stand-in for Steam, 166 have choices, 79 ask in between, 49 bring programs, 19 want
+Steam open and 17 want it closed. RX360 handles each of these **as a kind, not as a game**: once it can answer the box in between for
+one game, it can for all 79.
+
+**How good is it?** I read the notes of 30 of them, picked at random. 27 looked right. Three need more than RX360 would do: *Mirage* wants files
+of its server, *Super Mario 64* an emulator, and *Titanfall 2* the EA app signed in. So about one in ten is wrong, and step 3 finds most of those.
+
+**Many are old.** 313 of the 441 were last changed before 2023, and games have been updated since. Nobody can tell from reading which
+of them still work, so the mark says *should* until step 3 has looked. **Expect some of them to fail.**
+
+It errs the other way too: *Halo: The Master Chief Collection* is left out because its notes have a word about anti-cheat.
+A short list of corrections by hand goes on top.
+
+**Every day, for everybody.** The same script runs on GitHub and puts its list online when something changed. RX360 fetches the whole
+list with its own check for updates. So a game that Nucleus learns today has its mark tomorrow, without a new RX360.
+
+### 2. Scan: the games on this PC
+
+- Nothing to press. A game that was just installed has its mark.
+- Games from Steam are matched by Steam's number, so names cannot be mixed up. Others are matched by their program file.
+- **It happens on the PC.** RX360 fetches the same list for everybody, and the names of someone's games are not sent anywhere.
+- **Games with split screen of their own get the mark too.** Steam says which ones have it, in an answer RX360 already asks for and
+  only has to read further. They need no Nucleus: X says "Has its own. Start it, then press Start on the second controller."
+  If a game can do both, its own comes first.
+
+### 3. Try: RX360 checks by itself
+
+![Check your games?](img/split/checkask.jpg)
+
+![Check my games](img/split/check.jpg)
+
+For each game RX360 opens two copies, looks, and closes them. No one has to sit there. It looks for what a program can see:
+
+| Looks at | Fails if |
+|---|---|
+| Windows | There are not two, or one is not in its half, after the time the handler needs and a minute more |
+| Picture | One side is one single colour |
+| Life | One closes or stops answering within half a minute |
+| Controllers | The part that gives each copy its own controller is not in both |
+| Boxes | Windows or Nucleus shows one that RX360 does not know. Its words are kept for *What to check* |
+
+- **Two games or twenty:** *Check all* does one after the other and can be stopped. It leaves out games that need Steam open, as
+  Steam would say you are playing.
+- **Or never:** *Only when I play one* does the same check as part of the first start.
+- **One question from Windows for all**, if it works as it reads: a helper with permission makes the links for every game at once. **To test.**
+- **Updates:** if the game or its handler is newer than the last check, the mark goes dark again and the next start checks again.
+- If a game did not work, its mark goes, X still has *Split Screen*, and it says what happened:
+
+![It did not open twice](img/split/failed.jpg)
+
+**What this cannot see:** whether the controllers go to the right side, and whether the players can meet. That takes people.
+
+### 4. Play: the last word
+
+When the first two copies are open, each player presses A, and RX360 asks once: "Did only your own side move?" After that it asks
+nothing. Ten minutes with every copy open counts as *works*. If everybody closes it after two minutes, twice, RX360 asks what was wrong.
+
+Results stay on the PC. Sharing them, so that one person's check helps the next, would be much better for everybody, but needs a place to
+send them and a clear yes from the user. Not at first.
+
+### What stays out
+
+- **A game nobody made a handler for.** There is no general way: nearly every game refuses to be open twice in a way of its own. No
+  handler means no mark, until there is one.
+- **Anything that gets around anti-cheat or removes copy protection.** A stand-in for Steam is fine, goes only into the copies and is
+  no work for the user.
+- **A handler is a program.** Reading it as text shows what it says it does, not that it is harmless. RX360 relies on the
+  hub, where each of the 600 is marked as verified, and fetches exactly the version that was read.
+
+## What to test
+
+Not every game, but **every kind once**. If one of a kind works, the rest of it goes the same way.
+
+| Kind | Games | Try it with |
+|---|---|---|
+| Steam closed, stand-in, choices | 17 | **Valheim** |
+| Stand-in, nothing else | Most | Don't Starve Together, or any other you have |
+| Brings programs | 49 | PEAK |
+| Asks in between | 79 | Deep Rock Galactic |
+| Steam open | 19 | One you have |
+| Not from Steam | | One from Epic or GOG |
+| Split screen of its own | | One you have |
+
+**What is known about Valheim**, from its handler: it is made for controllers, wants Steam closed, and starts with new characters and
+worlds. One player starts a world with *Start Server* on and *Crossplay* off, and the others find it in the list. To find out: whether it asks for
+a password, which has to be written with a controller, and whether the worlds are on the PC, so that *Copy mine* can be offered.
+
+**PEAK** is less certain. The hub says keyboard and mouse only, though its handler has the part for controllers. It also opens
+a small server, so Windows may ask about its firewall. It is a good test of whether the check finds such things by itself.
 
 ## Keeping it simple
 
 - **No word of theirs.** Not handler, instance, hook, symlink or input lock.
-- **No options.** A handler's choices get the best answer in our list. Only layout is left to the players.
+- **No options.** A handler's choices get its first answer, as in Nucleus, unless the corrections say otherwise. Only layout is left to
+  the players.
 - **Controllers only, at first.** Keyboard and mouse beside a controller need a key to lock them, which is one more thing to
   explain. Later.
 - **One screen, four players.** Nucleus can do more; a living room rarely does.
-- **Settings has one page**, *Split screen*: *Layout*, *Show how to meet*, *Games with their own copies* (with their size),
+- **Settings has one page**, *Split screen*: *Check my games*, *Layout*, *Show how to meet*, *Games with their own copies* (with their size),
   *Remove split screen*. No update row: RX360 brings the version it was checked with.
 
 ## How it is built
@@ -258,17 +308,23 @@ window makes. The starter has to provide both, unseen.
 
 **Other parts**
 
-- **Fixed versions.** The starter uses Nucleus from inside, so it fits one version. RX360 gets that one, never "the newest". The list
-  has each game's Steam number and program file, and its handler's ID, version and SHA-256. If the hub has
-  a newer one, the game goes back to *Not checked yet*.
+- **Fixed versions.** The starter uses Nucleus from inside, so it fits one version. RX360 gets that one, never "the newest". Handlers are
+  different: the daily list names the version that was read, with its SHA-256, and RX360 takes exactly that one.
+- **The list** is built by a daily job on GitHub and kept outside `main`, as every push there becomes a release. If the hub cannot be
+  reached, the last list stays.
+- **The check** is the starter with one more order, `check`, and the same answers. RX360 keeps game version, handler version, result and
+  reason for each game.
+- **Own split screen:** `IStoreBrowseService/GetItems`, which `art.rs` already asks, answers with `categories`. 24 is shared or split
+  screen, 37 and 39 are against each other and together, 28 is full controller support. Checked live with Cuphead and Portal 2, which
+  have it, and Valheim, PEAK and Terraria, which do not.
 - **The mark** is one field on a game, filled in where the library is put together (`library.rs`, `stores.rs`), drawn in `cover()` in
   `screens.rs`, and one more `Show` in `shelf.rs`. It can be built and tested without Nucleus.
 - **Handlers** come from `hub.splitscreen.me/cdn/storage/packages/...`. This is not documented. Ask its makers before RX360 uses it
   for everybody, and do not put handlers into RX360 without the leave of those who wrote them.
 - **Where:** a folder such as `C:\RX360 Split Screen`. Nucleus warns about Program Files and C:\Users, and does not work on exFAT.
 - **Missing parts of Windows:** .NET Framework 4.7.2 and both Visual C++ packages. Use the question RX360 has for Xenia.
-- **Pop-ups that slip through:** if a window of Nucleus opens, the launch screen steps aside and says "Nucleus asks something".
-  Such a game is no longer *Checked*.
+- **Boxes:** Nucleus has about a dozen fixed ones, such as "Press OK when ready to launch instance 2". The starter knows them, gives RX360
+  our words for them, and presses OK when somebody presses A. For one it does not know, the launch screen steps aside.
 - **Copies of saved games** before the first start, as for Xenia.
 - **RX360 while it runs:** controllers must not reach the dashboard. `recall.rs` takes several windows of one game as one. The copies
   stay on top of others, so **to test:** that the launch screen and the Guide can be above them.
@@ -276,38 +332,33 @@ window makes. The starter has to provide both, unseen.
 **Licence.** Nucleus is GPL-3, and so must the starter be: a folder and licence of its own, its source published, a separate program
 that RX360 talks to through files. RX360 stays MIT. Name it in THIRD-PARTY.md and in "Is it safe?" in the README.
 
-**What to be honest about.** Makers of games may not like a stand-in for Steam, even among friends in one room. RX360 only offers games that are installed, and leaves out what removes copy
-protection. Virus scanners flag Nucleus, and RX360 was itself blocked in version 0.6.1. So nothing of Nucleus is ever in RX360's own
-download; it is fetched only after *Set it up*.
+**What to be honest about.** Makers of games may not like a stand-in for Steam, even among friends in one room. RX360 only offers
+games that are installed, and leaves out what removes copy protection. Virus scanners flag Nucleus, and RX360 was itself blocked in
+version 0.6.1. So nothing of Nucleus is ever in RX360's own download; it is fetched only after *Set it up*.
 
 ## Order
 
 | | What | Done when |
 |---|---|---|
-| 1 | **Proof.** Only the starter, no screens | Valheim opens twice on a real PC, one controller each, and closes cleanly. Then PEAK. If not: the two other ways |
-| 2 | **Marks**: the list, the corner of the cover, *Show me: Split screen* | Valheim has the mark and games that cannot be split have none |
-| 3 | Valheim all the way: set up, join, meet, open, Guide, close | Somebody who has never heard of Nucleus plays with nothing but the screen to help them |
-| 4 | What goes wrong: every row of the table above, tried on purpose | Each one ends in a sentence and a choice, not on the desktop |
-| 5 | PEAK, then the others, beginning with games you own | Each played for half an hour by two people |
-| 6 | Games that were read but not played | |
+| 1 | **Proof.** Only the starter, no screens | Valheim opens twice on a real PC, one controller each, and closes cleanly. If not: the two other ways |
+| 2 | **The check**, still without screens | It gives the right answer for one game of each kind, and for one that is known to fail |
+| 3 | **List and marks**: the daily job, the scan, the corner of the cover, *Show me: Split screen* | Your own library shows what can be split, with nothing typed in by hand |
+| 4 | The whole way: set up, join, meet, open, Guide, close | Somebody who has never heard of Nucleus plays with nothing but the screen to help them |
+| 5 | *Check my games*, and what goes wrong | Twenty games checked in one go. Every failure ends in a sentence and a choice |
 
 Step 1 decides everything, and is small. It needs a Windows PC with two controllers, which only you have. Marks could come
 first, but would then point to something that may not work.
 
 ## Decided
 
-- **First games:** Valheim and PEAK.
+- **Any game that can**, not a chosen few. Found by reading, scanning and trying.
 - **Stand-ins for Steam:** fine, as long as it is no work for the user.
-- **Finding games:** marks on your own library, no list of everything.
-
-## To decide
-
-- **Read but not played:** these get the mark too, and ask first. The other way is to mark only what was played, which is safer but
-  starts with two games.
+- **Marks on your own library**, no list of everything.
+- **Valheim** is the first game to test with.
 
 ## Sources
 
 [Nucleus Co-op's code](https://github.com/SplitScreen-Me/splitscreenme-nucleus) (GameProfile.cs, GenericGameHandler.cs, StartGameUtil.cs,
-MainForm.cs, StartChecks.cs), read on this day. The hub's list, and the 80 most downloaded handlers for controllers, read as text and
-never run. The counts come from a search through their settings and may be off by a few.
+MainForm.cs, StartChecks.cs), read on this day. All 600 handlers on the hub, read as text by
+[split-games.py](split-games.py) and never run.
 [ESET on Nucleus](https://forum.eset.com/topic/41250-nucleus-co-op-false-positive-and-efi-variations).

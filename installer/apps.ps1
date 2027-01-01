@@ -71,7 +71,18 @@ try {
     foreach ($key in $what.Ask) { Save-Screen "1-tile"; [Keys]::Press($key); Start-Sleep 2 }
     Save-Screen '2-question'
     $opened = @(Get-Content $log | Where-Object { $_ -match '"opening something"' })
-    if ($opened -or [Keys]::Front() -ne $rx.Id) { throw "Something was opened without a question, and $(Front-Name) is in front" }
+    if ($opened -or [Keys]::Front() -ne $rx.Id) {
+        # Who started it, and when.
+        $all = Get-CimInstance Win32_Process
+        $it = $all | Where-Object ProcessId -eq ([Keys]::Front())
+        for ($i = 0; $it -and $i -lt 4; $i++) {
+            Say "In front: $($it.Name) since $($it.CreationDate.ToString('HH:mm:ss')), with $($it.CommandLine)"
+            $it = $all | Where-Object ProcessId -eq $it.ParentProcessId
+        }
+        Say "RX360 is $($rx.Id) since $($rx.StartTime.ToString('HH:mm:ss')), and opened $($opened.Count)"
+        Get-Content $log | Select-Object -Last 60 | ForEach-Object { Write-Host $_ }
+        throw "Something was opened without a question, and $(Front-Name) is in front"
+    }
     foreach ($key in $what.Yes) { [Keys]::Press($key); Start-Sleep 1 }
     $start = Get-Date
     Start-Sleep 2

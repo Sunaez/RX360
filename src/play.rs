@@ -60,6 +60,8 @@ struct Closing {
 #[derive(Clone, Debug, Default)]
 pub struct Play {
     pub open: Vec<Open>,
+    /// The windows of browsers, with their titles.
+    pub titles: Vec<(isize, String)>,
     pub starting: Option<Starting>,
     playing: Option<Playing>,
     closing: Option<Closing>,

@@ -999,7 +999,9 @@ impl State {
         let tab = &self.layout.tabs[i];
         let mut to = self.made[i].clone();
         let last = self.book.large.get(key).and_then(|id| tab.tiles.iter().position(|t| t.id == *id));
-        if let Some(n) = self.playing_tile(i).or(last) {
+        let plays = key == "music" && self.song_now().is_some_and(|s| s.playing);
+        let song = plays.then(|| self.playing_tile(i).unwrap_or_else(|| self.host(i, last.unwrap_or_else(|| largest(&self.made[i])))));
+        if let Some(n) = song.or(last) {
             to.swap(n, largest(&self.made[i]));
         }
         let before = self.focused_tile().rect;
@@ -1045,12 +1047,12 @@ impl State {
         }
     }
 
-    /// The song that is playing now.
+    /// The song that is playing, or was paused.
     fn song_now(&self) -> Option<&crate::guide::Song> {
-        self.player.song.as_ref().filter(|s| s.playing && !s.title.is_empty())
+        self.player.song.as_ref().filter(|s| !s.title.is_empty())
     }
 
-    /// The tile of the service that is playing, if it has one in this section.
+    /// The tile of the service whose song it is, if it has one in this section.
     fn playing_tile(&self, tab: usize) -> Option<usize> {
         let tab = Some(&self.layout.tabs[tab]).filter(|t| t.key == "music")?;
         let app = &self.song_now()?.app;
@@ -1061,40 +1063,64 @@ impl State {
         })
     }
 
-    /// Whether the song that is playing, or that was stopped, is from this app or website. A browser does not say from
-    /// which website it is, so that is only known while a single one is open.
+    /// Whether the song that is playing, or was paused, is from this app or website.
     pub fn has_song(&self, g: &Game) -> bool {
-        let Some(song) = self.player.song.as_ref().filter(|s| !s.title.is_empty()) else { return false };
-        let only = || {
-            let mut sites = self.live.open.iter().filter(|o| o.app && o.target.as_deref().is_some_and(|t| t.starts_with("http")));
-            sites.next().is_some_and(|o| o.target.as_ref() == Some(&g.target)) && sites.next().is_none()
-        };
-        same_name(&g.title, &song.app) || g.source == Source::Web && crate::recall::is_browser(&song.app) && only()
+        let Some(song) = self.song_now() else { return false };
+        same_name(&g.title, &song.app) || g.source == Source::Web && self.site_of(song).is_some_and(|t| t == g.target)
     }
 
-    /// The song a tile shows. It is on the service that plays it, or on the large tile if that is not there.
+    /// The website a song is from. A browser does not say that, but the titles of its windows may. If they do not, it is
+    /// the only one that is open.
+    fn site_of(&self, song: &crate::guide::Song) -> Option<&str> {
+        if !crate::recall::is_browser(&song.app) {
+            return None;
+        }
+        let sites = || self.live.open.iter().filter(|o| o.app).filter_map(|o| Some((o.target.as_deref().filter(|t| t.starts_with("http"))?, &o.windows)));
+        // "One - YouTube Music", or only the name of the song, as on Spotify
+        let named = |t: &str| self.layout.tabs.iter().filter(|x| x.key == "music").flat_map(|x| &x.tiles).find_map(|x| match &x.action {
+            TileAction::Open(url) if says(t, &x.label) => Some(url.as_str()),
+            _ => None,
+        });
+        let titles = || self.live.titles.iter().filter(|(_, t)| says(t, &song.title));
+        if titles().next().is_some() {
+            return titles().find_map(|(w, t)| sites().find(|s| s.1.contains(w)).map(|s| s.0).or_else(|| named(t)));
+        }
+        Some(sites().next()?.0).filter(|_| sites().count() == 1)
+    }
+
+    /// Where in Music a song goes if it is from something without a tile: the one that is `large`. While that is the offer to
+    /// get Liner it is YouTube Music, as Liner could not be got otherwise.
+    fn host(&self, tab: usize, large: usize) -> usize {
+        let tiles = &self.layout.tabs[tab].tiles;
+        let offer = |t: &Tile| t.action == TileAction::Liner && self.tile_item(t).is_none() && self.swapped(t).is_none();
+        if !offer(&tiles[large]) {
+            return large;
+        }
+        let other = |id: Option<&str>| tiles.iter().position(|t| !offer(t) && id.is_none_or(|id| t.id == id));
+        other(Some("music.ytmusic")).or_else(|| other(None)).unwrap_or(large)
+    }
+
+    /// The song a tile shows. It is on the service whose song it is, also while it is paused. While anything else plays,
+    /// such as a browser, it is on the large tile.
     pub fn song_on(&self, t: &Tile) -> Option<&crate::guide::Song> {
         let song = self.song_now()?;
         let i = self.layout.tabs.iter().position(|x| x.key == "music" && x.tiles.iter().any(|x| x.id == t.id))?;
         let tiles = &self.layout.tabs[i].tiles;
-        let n = self.playing_tile(i).or_else(|| {
-            let n = largest(&tiles.iter().map(|t| t.rect).collect::<Vec<_>>());
-            // Liner could not be got if something else was on its tile.
-            (tiles[n].action != TileAction::Liner || self.tile_item(&tiles[n]).is_some() || self.swapped(&tiles[n]).is_some()).then_some(n)
-        })?;
+        let n = self.playing_tile(i).or_else(|| song.playing.then(|| self.host(i, largest(&tiles.iter().map(|t| t.rect).collect::<Vec<_>>()))))?;
         (tiles[n].id == t.id).then_some(song)
     }
 
     /// The song a tile shows though something else plays it, such as a browser, which does not say for which service.
-    /// If the service of the tile is open, it is most likely that one.
+    /// If the website of the tile is open, it is most likely that one.
     pub fn song_of_others(&self, t: &Tile) -> Option<&crate::guide::Song> {
         let song = self.song_on(t)?;
         let tab = self.layout.tabs.iter().position(|x| x.key == "music")?;
         let open = self.tile_item(t).is_some_and(|r| self.open_as(&self.item(r).target).is_some());
-        (!open && self.playing_tile(tab).is_none()).then_some(song)
+        let likely = open && crate::recall::is_browser(&song.app) && !self.live.titles.iter().any(|(_, t)| says(t, &song.title));
+        (!likely && self.playing_tile(tab).is_none()).then_some(song)
     }
 
-    /// Whether what is playing can be seen on the dashboard, or is one step away.
+    /// Whether what is playing can be seen on the dashboard, or is one step away. Otherwise it is enough to know it soon.
     pub fn wants_song(&self) -> bool {
         if let Some(s) = self.screens.last() {
             // Its buttons are there.
@@ -1782,6 +1808,11 @@ fn same_name(a: &str, b: &str) -> bool {
     !a.is_empty() && a == plain(b)
 }
 
+/// Whether the title of a window has this in it.
+fn says(title: &str, what: &str) -> bool {
+    what.chars().count() > 2 && title.to_lowercase().contains(&what.to_lowercase())
+}
+
 /// The first of the largest.
 fn largest(rects: &[[f64; 4]]) -> usize {
     let size = |i: usize| rects[i][2] * rects[i][3];
@@ -2109,14 +2140,23 @@ pub(crate) mod tests {
         s.set_player(song("SOUNDCLOUD", true), None, 9.0);
         assert_eq!((shown(&s), at(&s, "music.liner").rect), (vec!["music.soundcloud".to_string()], big));
         s.set_player(song("SOUNDCLOUD", false), None, 10.0);
-        assert!(shown(&s).is_empty(), "only what is playing now");
+        assert_eq!(shown(&s), ["music.soundcloud"], "it is paused, and can go on from there");
+        s.set_player(song("Chrome", false), None, 10.5);
+        assert!(shown(&s).is_empty(), "nobody knows whose it is, so it does not stay in the way");
         assert!(s.wants_song());
         s.go_tab(0, 11.0);
         assert!(!s.wants_song(), "nobody can see it from here");
-        // Before Liner is here, its tile stays free, as it could not be got otherwise.
+        // Before Liner is here, its tile stays free, as it could not be got otherwise. The song is large all the same.
         s.set_apps(vec![]);
         s.set_player(song("Chrome", true), None, 12.0);
-        assert!(shown(&s).is_empty());
+        assert_eq!((shown(&s), at(&s, "music.ytmusic").rect), (vec!["music.ytmusic".to_string()], big));
+        assert_ne!(at(&s, "music.liner").rect, big);
+        s.set_player(None, None, 13.0);
+        assert_eq!((shown(&s).len(), at(&s, "music.liner").rect), (0, big));
+        // It starts while the section is in view.
+        s.go_tab(tab, 14.0);
+        s.set_player(song("Chrome", true), None, 20.0);
+        assert_eq!((shown(&s), at(&s, "music.liner").rect), (vec!["music.ytmusic".to_string()], big));
     }
 
     #[test]
@@ -2133,12 +2173,24 @@ pub(crate) mod tests {
             assert_eq!(tile(&s).as_deref(), Some("music.ytmusic"), "{browser}");
         }
         assert_eq!(at(&s, "music.ytmusic").rect, s.made[4][2], "it has the large tile");
+        let of = |s: &State| s.layout.tabs.iter().flat_map(|t| &t.tiles).find(|t| s.song_on(t).is_some()).is_some_and(|t| s.song_of_others(t).is_none());
         play(&mut s, "VLC");
-        assert_eq!(tile(&s), None, "that is no browser");
-        // With a second one it could be either.
-        s.set_open(vec![site("https://music.youtube.com", 6), site("https://www.twitch.tv", 7)], None, false, 2.0);
+        assert!(!of(&s), "that is no browser");
+        // With a second one it could be either, unless the title of a window says it.
+        let soundcloud = "https://soundcloud.com";
+        s.set_open(vec![site(soundcloud, 6), site("https://www.twitch.tv", 7)], None, false, 2.0);
         play(&mut s, "Firefox");
-        assert_eq!(tile(&s), None);
+        assert!(!of(&s));
+        s.live.titles = vec![(7, "Somebody - Twitch".into()), (6, "Stream ONE by Somebody".into())];
+        assert_eq!((tile(&s).as_deref(), of(&s)), (Some("music.soundcloud"), true));
+        // It was not opened from here.
+        s.set_open(vec![], None, false, 3.0);
+        s.live.titles = vec![(9, "News".into()), (8, "One - YouTube Music - Google Chrome".into())];
+        assert_eq!((tile(&s).as_deref(), of(&s)), (Some("music.ytmusic"), true));
+        // It is in a window that is none of them, so the only website that is open is not it.
+        s.set_open(vec![site(soundcloud, 6)], None, false, 4.0);
+        s.live.titles = vec![(6, "SoundCloud".into()), (9, "One - YouTube".into())];
+        assert!(!of(&s));
     }
 
     #[test]

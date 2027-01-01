@@ -333,6 +333,7 @@ fn xinput(shared: Shared, send: impl Fn(Event) -> bool) {
     let mut known: Option<Pads> = None;
     let mut batteries = Pads::default();
     let (mut look, mut check, mut active, mut came) = (0.0, 0.0, 0.0, 0.0);
+    let mut seen = ([None; 4], Pads::default());
     // The controller that did something last, and one that was told to turn off, with the time it has for that.
     let mut used = None;
     let mut leaving: Option<(usize, f64)> = None;
@@ -381,7 +382,8 @@ fn xinput(shared: Shared, send: impl Fn(Event) -> bool) {
         if off != 0 {
             // With nothing but a mouse used so far, it is the first one there is.
             let i = (off <= 4).then(|| usize::from(off) - 1).or(used).filter(|&i| last[i].is_some()).or_else(|| last.iter().position(Option::is_some));
-            match i.filter(|&i| !batteries[i].is_some_and(Battery::on_cable) && xi.turn_off(i as u32)) {
+            let stays = |i: usize| batteries[i].is_some_and(Battery::on_cable) || xi.battery(i as u32) == Some(Battery::Wired);
+            match i.filter(|&i| !stays(i) && xi.turn_off(i as u32)) {
                 Some(i) => leaving = Some((i, now + 3.0)),
                 None => open &= send(Event::Off(false)),
             }
@@ -405,6 +407,11 @@ fn xinput(shared: Shared, send: impl Fn(Event) -> bool) {
                 crate::battery::look();
                 let models: [_; 4] = std::array::from_fn(|i| last[i].and_then(|_| xi.model(i as u32)));
                 batteries = crate::battery::merge(batteries, &models, &crate::battery::found());
+                let new = (models, batteries);
+                if seen != new {
+                    seen = new;
+                    crate::note!(Info, "input", "what the Xbox controllers have"; models = format!("{models:04X?}"), batteries = format!("{:?}", &batteries[..4]));
+                }
             }
         }
         if known != Some(batteries) {

@@ -344,7 +344,7 @@ struct App {
     placed: Option<f64>,
     media: mpsc::Sender<media::Ask>,
     /// Whether it is asked what is playing.
-    watching: bool,
+    watching: media::Pace,
     startup: mpsc::Sender<platform::AtStart>,
     saver: saver::Saver,
     clock_due: f64,
@@ -791,6 +791,7 @@ impl App {
         let open = recall::running(&now.windows, &self.state.games, &self.state.apps, &mut self.launches, now.steam);
         let asking = self.launches.last().and_then(|l| recall::asking(&now.windows, l));
         let open = still_there(open, &self.state.live.open, &platform::held());
+        self.state.live.titles = recall::titles(&now.windows);
         self.state.set_open(open, asking, now.front.is_some(), t);
         if let Some(w) = now.front.filter(|_| self.settled) {
             self.state.used(w);
@@ -990,12 +991,25 @@ impl App {
         platform::covered_by(self.gfx.as_ref().map_or(0, |g| platform::handle(&g.main.window)), &windows)
     }
 
-    /// Ask what is playing only while it can be seen: in the Guide, and around the music on the dashboard.
+    /// Whether anyone can see the dashboard, also if they are busy with something next to it.
+    fn in_view(&self) -> bool {
+        let there = !self.hidden && !self.state.away && self.gfx.as_ref().is_some_and(|g| g.main.window.is_minimized() != Some(true));
+        there && (self.main_focus || !self.state.playing_in_front(platform::in_front) && self.covering_window().is_none())
+    }
+
+    /// Ask what is playing only while it can be seen: often in the Guide and around the music on the dashboard, and now and
+    /// then in the rest of it, so that it is right when someone gets there.
     fn watch_song(&mut self) {
-        let on = self.state.guide.is_some() || self.main_focus && self.state.wants_song();
-        if on != self.watching {
-            self.watching = on;
-            let _ = self.media.send(media::Ask::Watch(on));
+        let pace = if self.state.guide.is_some() || self.main_focus && self.state.wants_song() {
+            media::Pace::Often
+        } else if self.in_view() {
+            media::Pace::Now
+        } else {
+            media::Pace::Off
+        };
+        if pace != self.watching {
+            self.watching = pace;
+            let _ = self.media.send(media::Ask::Watch(pace));
         }
     }
 
@@ -2253,8 +2267,14 @@ impl ApplicationHandler<Msg> for App {
                     s
                 });
                 let now = self.now();
+                let changed = self.state.set_player(song, volume, now);
+                if changed {
+                    let tile = self.state.layout.tabs.iter().flat_map(|t| &t.tiles).find(|t| self.state.song_on(t).is_some());
+                    // installer/song.ps1 reads this.
+                    note!(Debug, "media", "a tile shows the song"; tile = tile.map_or("", |t| &t.id));
+                }
                 // The Guide also shows how far it is.
-                if self.state.set_player(song, volume, now) || self.state.guide.is_some() {
+                if changed || self.state.guide.is_some() {
                     self.redraw();
                 }
             }
@@ -2736,7 +2756,7 @@ fn main() {
         adding: false,
         placed: None,
         media,
-        watching: false,
+        watching: Default::default(),
         startup,
         saver,
         clock_due: 0.0,

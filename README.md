@@ -118,9 +118,12 @@ with a program that makes it an Xbox one for Windows. Without an Xbox one, up to
 controllers work as they are.
 
 The Guide shows the battery of the controller next to the ring of light, as Windows knows it: three green bars from 90%, three
-white ones from 70%, two from 30%, and one red bar below that, which flashes below 10%. A controller on a cable has a lightning
-bolt, over the bars if it tells how full it is. If two of the same model are on Bluetooth and one is fuller, neither has a
-battery, because Windows does not say which is which.
+white ones from 70%, two from 30%, and one red bar below that, which flashes below 10%. A lightning bolt is over the bars only
+while it charges, and alone if the controller is on a cable and nobody knows how full it is. If two of the same model are on
+Bluetooth and one is fuller, neither has a battery, because Windows does not say which is which.
+
+To Windows, a controller with its own receiver in a USB port is on a cable and always full, which is not true. So RX360 shows
+no battery for those, apart from the GameSir Cyclone 2, which it asks itself.
 
 ## Games, apps and pins
 
@@ -424,7 +427,8 @@ Profile, Home, Music and Settings, are always all in view. Left and right change
 - **Return to Game** is the first row while a game is open, so the Guide button and A are enough. It goes back to the
   game you were in last, even if you have opened other programs since or minimised it. Its name is on the row.
 - **Music** shows what is playing with its cover, how far along it is, previous, play and next, and the
-  volume. It works with players that tell Windows what they play, such as Spotify and most browsers.
+  volume. It works with players that tell Windows what they play, such as Spotify and most browsers. If two play at once, it
+  is the one for music.
 - Over a game, use Ctrl+Alt+G, or the Guide button or Back + Start on an Xbox controller. Other
   controllers can open it only while the launcher is in front.
 - RX360 listens to the controllers only while it is in front, and asks Windows about that before every press. Behind another

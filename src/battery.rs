@@ -2,6 +2,9 @@
 //! Microsoft's own wireless adapters, and not of those on Bluetooth. So two more places are read: the battery reports
 //! of Windows.Gaming.Input, and the percentage that Windows shows under its Bluetooth settings. Neither knows the numbers
 //! of the players, so what they say is matched by the maker and model of the controller.
+//!
+//! A controller with a receiver of its own in a USB port is one on a cable to Windows, and always full. Those that are known
+//! here are asked themselves, and nothing is shown for the others, as nobody knows it.
 #![cfg_attr(not(windows), allow(dead_code))]
 use crate::pad::{Battery, Pads};
 
@@ -15,9 +18,11 @@ pub struct Reading {
     pub battery: Battery,
 }
 
-/// What each of the two places says.
+/// What each of the places says.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Found {
+    /// The controllers themselves.
+    pub own: Vec<Reading>,
     pub reports: Vec<Reading>,
     pub bluetooth: Vec<Reading>,
 }
@@ -38,14 +43,35 @@ pub fn xinput_step(level: u8) -> u8 {
     [0, 1, 2].get(usize::from(level)).copied().unwrap_or(4)
 }
 
-/// What a battery report means. Without a percentage, a controller on a cable is known to be on one, at least.
+/// What a battery report means. To Windows, a controller with a receiver in a USB port is on a cable and full, however full
+/// it is and whether it charges or not. So that says nothing, and it only charges if Windows says that it does.
 fn told(wired: bool, charging: bool, percent: Option<u8>) -> Battery {
-    match percent.map(step) {
-        Some(n) if wired || charging => Battery::Charging(n),
+    match percent.filter(|p| !wired || *p < 100).map(step) {
+        Some(n) if charging => Battery::Charging(n),
         Some(n) => Battery::Level(n),
         None if wired => Battery::Wired,
         None => Battery::Unknown,
     }
+}
+
+/// Whether a controller that Windows takes for one on a cable really is on one. Those of Microsoft for the Xbox One and
+/// later, Sony and Nintendo have no receivers that look like that. Many others call themselves one for the Xbox 360.
+fn has_cable(m: Model) -> bool {
+    match m {
+        (0x045E, n) => ![0x028E, 0x028F, 0x0291, 0x02A1, 0x0719].contains(&n),
+        (0x054C, n) => n != 0x0BA0,
+        (0x057E, _) => true,
+        _ => false,
+    }
+}
+
+/// The GameSir Cyclone 2, by the number of its receiver.
+const CYCLONE: Model = (0x3537, 0x100B);
+
+/// What the receiver of a GameSir Cyclone 2 sends when it is asked: whether it charges, and a percentage.
+fn cyclone(report: &[u8]) -> Option<Battery> {
+    let (Some(0x12), Some(&state), Some(&percent @ 0..=100)) = (report.first(), report.get(35), report.get(36)) else { return None };
+    Some(if state == 0 { Battery::Level(step(percent)) } else { Battery::Charging(step(percent)) })
 }
 
 /// What to show for each controller: what Windows knows if it is certain which one is meant, and otherwise what was `known`.
@@ -57,8 +83,9 @@ pub fn merge(known: Pads, models: &[Option<Model>], found: &Found) -> Pads {
         let certain = |all: &[Reading]| {
             let mut same: Vec<_> = all.iter().filter(|r| Some(r.model) == model(i)).collect();
             let mut pads = here().filter(|&n| model(n) == model(i)).count();
-            // Some drivers give the model another number. With only one of each there is no doubt.
-            if same.is_empty() && here().count() == 1 && all.len() == 1 && model(i).is_none_or(|m| m.0 == all[0].model.0) {
+            // Some drivers give the model another number, or that of a controller for the Xbox 360. With only one of each there
+            // is no doubt.
+            if same.is_empty() && here().count() == 1 && all.len() == 1 && model(i).is_none_or(|m| m.0 == all[0].model.0 || m == (0x045E, 0x028E)) {
                 (same, pads) = (vec![&all[0]], 1);
             }
             // Two of one model cannot be told apart, unless both are as full.
@@ -69,8 +96,10 @@ pub fn merge(known: Pads, models: &[Option<Model>], found: &Found) -> Pads {
         let bluetooth: Vec<_> = found.bluetooth.iter().copied().filter(|r| Some(r.model) == model(i)).collect();
         let full = |b: &Battery| matches!(b, Battery::Level(_) | Battery::Charging(_));
         let report = certain(&found.reports);
+        let own = certain(&found.own);
         // If nobody knows how full it is, Windows still knows better than XInput whether it is on a cable.
-        Some(report.filter(full).or_else(|| certain(&bluetooth)).or(Some(was).filter(full)).or(report).unwrap_or(was))
+        let b = own.or(report.filter(full)).or_else(|| certain(&bluetooth)).or(Some(was).filter(full)).or(report).unwrap_or(was);
+        Some(if b == Battery::Wired && !model(i).is_some_and(has_cable) { Battery::Unknown } else { b })
     })
 }
 
@@ -105,11 +134,19 @@ mod windows_side {
     use std::sync::{Mutex, OnceLock};
     use windows::{Gaming::Input::RawGameController, System::Power::BatteryStatus};
     use windows_sys::{
-        Win32::{Devices::DeviceAndDriverInstallation::*, Foundation::DEVPROPKEY},
+        Win32::{
+            Devices::{DeviceAndDriverInstallation::*, HumanInterfaceDevice::*},
+            Foundation::{CloseHandle, DEVPROPKEY, GENERIC_READ, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0},
+            Storage::FileSystem::{CreateFileW, FILE_FLAG_OVERLAPPED, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING, ReadFile, WriteFile},
+            System::{
+                IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED},
+                Threading::{CreateEventW, WaitForSingleObject},
+            },
+        },
         core::GUID,
     };
 
-    static FOUND: Mutex<Found> = Mutex::new(Found { reports: vec![], bluetooth: vec![] });
+    static FOUND: Mutex<Found> = Mutex::new(Found { own: vec![], reports: vec![], bluetooth: vec![] });
 
     /// What was read last.
     pub fn found() -> Found {
@@ -125,7 +162,7 @@ mod windows_side {
                 if let Ok(mut f) = FOUND.lock()
                     && *f != new
                 {
-                    crate::note!(Info, "input", "batteries of controllers"; windows = format!("{:04X?}", new.reports), bluetooth = format!("{:04X?}", new.bluetooth));
+                    crate::note!(Info, "input", "batteries of controllers"; own = format!("{:04X?}", new.own), windows = format!("{:04X?}", new.reports), bluetooth = format!("{:04X?}", new.bluetooth));
                     *f = new;
                 }
                 std::thread::park();
@@ -135,7 +172,129 @@ mod windows_side {
     }
 
     pub(super) fn read() -> Found {
-        Found { reports: reports(), bluetooth: bluetooth() }
+        Found { own: own(), reports: reports(), bluetooth: bluetooth() }
+    }
+
+    /// Ask the controllers that are known to tell it themselves. No others are opened.
+    fn own() -> Vec<Reading> {
+        let name = format!("vid_{:04x}&pid_{:04x}", CYCLONE.0, CYCLONE.1);
+        let parts = interfaces().into_iter().filter(|p| p.to_lowercase().contains(&name));
+        let battery = parts.filter_map(|p| Channel::open(&p)?.only((0xFFF0, 0x0040))).find_map(|c| c.ask(&[0x0F, 0xF2], cyclone));
+        battery.map(|battery| Reading { model: CYCLONE, battery }).into_iter().collect()
+    }
+
+    /// The paths of everything that is there and speaks as keyboards, mice and controllers do.
+    pub(super) fn interfaces() -> Vec<String> {
+        const HID: GUID = GUID::from_u128(0x4D1E55B2_F16F_11CF_88CB_001111000030);
+        let mut len = 0;
+        // SAFETY: the buffer has the length that is given.
+        let all = unsafe {
+            if CM_Get_Device_Interface_List_SizeW(&mut len, &HID, std::ptr::null(), CM_GET_DEVICE_INTERFACE_LIST_PRESENT) != CR_SUCCESS || len == 0 {
+                return vec![];
+            }
+            let mut all = vec![0u16; len as usize];
+            if CM_Get_Device_Interface_ListW(&HID, std::ptr::null(), all.as_mut_ptr(), len, CM_GET_DEVICE_INTERFACE_LIST_PRESENT) != CR_SUCCESS {
+                return vec![];
+            }
+            all
+        };
+        all.split(|c| *c == 0).filter(|s| !s.is_empty()).map(String::from_utf16_lossy).collect()
+    }
+
+    /// A part of a device that is for the software of its maker.
+    pub(super) struct Channel {
+        file: HANDLE,
+        event: HANDLE,
+        /// How long its messages are, in and out.
+        pub size: (usize, usize),
+    }
+
+    impl Drop for Channel {
+        fn drop(&mut self) {
+            // SAFETY: both were opened here, and nothing is under way any more.
+            unsafe {
+                CloseHandle(self.event);
+                CloseHandle(self.file);
+            }
+        }
+    }
+
+    impl Channel {
+        pub fn open(path: &str) -> Option<Self> {
+            let path: Vec<u16> = path.encode_utf16().chain([0]).collect();
+            // SAFETY: the path ends in a zero, and both are closed in the end.
+            unsafe {
+                let file = CreateFileW(path.as_ptr(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, std::ptr::null(), OPEN_EXISTING, FILE_FLAG_OVERLAPPED, std::ptr::null_mut());
+                if file == INVALID_HANDLE_VALUE {
+                    return None;
+                }
+                let event = CreateEventW(std::ptr::null(), 1, 0, std::ptr::null());
+                if event.is_null() {
+                    CloseHandle(file);
+                    return None;
+                }
+                Some(Self { file, event, size: (0, 0) })
+            }
+        }
+
+        /// Only if it is for what is wanted, by the two numbers it gives for that.
+        fn only(mut self, usage: (u16, u16)) -> Option<Self> {
+            let mut about = 0;
+            // SAFETY: the structs are plain, and what Windows makes is freed.
+            unsafe {
+                if !HidD_GetPreparsedData(self.file, &mut about) {
+                    return None;
+                }
+                let mut caps: HIDP_CAPS = std::mem::zeroed();
+                let known = HidP_GetCaps(about, &mut caps) == HIDP_STATUS_SUCCESS;
+                HidD_FreePreparsedData(about);
+                self.size = (caps.InputReportByteLength.into(), caps.OutputReportByteLength.into());
+                (known && (caps.UsagePage, caps.Usage) == usage).then_some(self)
+            }
+        }
+
+        /// Read or write one message, and wait for it for a moment only. Returns how long it is, which is 0 if there was none,
+        /// and nothing if the device is gone.
+        fn pass(&self, b: &mut [u8], write: bool, ms: u32) -> Option<usize> {
+            // SAFETY: the buffer and the struct stay until Windows is done with them, also if it is told to stop.
+            unsafe {
+                let mut o: OVERLAPPED = std::mem::zeroed();
+                o.hEvent = self.event;
+                let (at, len) = (b.as_mut_ptr(), b.len() as u32);
+                let begun = if write { WriteFile(self.file, at, len, std::ptr::null_mut(), &mut o) } else { ReadFile(self.file, at, len, std::ptr::null_mut(), &mut o) };
+                if begun == 0 && std::io::Error::last_os_error().raw_os_error() != Some(windows_sys::Win32::Foundation::ERROR_IO_PENDING as i32) {
+                    return None;
+                }
+                let late = WaitForSingleObject(self.event, ms) != WAIT_OBJECT_0;
+                if late {
+                    CancelIoEx(self.file, &o);
+                }
+                let mut n = 0;
+                let done = GetOverlappedResult(self.file, &o, &mut n, 1) != 0;
+                (done || late).then_some(if done { n as usize } else { 0 })
+            }
+        }
+
+        /// Listen first, as it may be telling already. If it is not, ask, and listen again.
+        pub fn ask(&self, question: &[u8], read: impl Fn(&[u8]) -> Option<Battery>) -> Option<Battery> {
+            let listen = || {
+                let end = std::time::Instant::now() + std::time::Duration::from_millis(300);
+                let mut b = vec![0; self.size.0];
+                while std::time::Instant::now() < end {
+                    let n = self.pass(&mut b, false, 100)?;
+                    if let Some(found) = b.get(..n).and_then(&read) {
+                        return Some(found);
+                    }
+                }
+                None
+            };
+            listen().or_else(|| {
+                let mut b = vec![0; self.size.1];
+                b.get_mut(..question.len())?.copy_from_slice(question);
+                self.pass(&mut b, true, 200).filter(|n| *n > 0)?;
+                listen()
+            })
+        }
     }
 
     /// Every controller that Windows.Gaming.Input knows, also those without a battery.
@@ -241,8 +400,11 @@ mod tests {
         v.iter().map(|&(model, battery)| Reading { model, battery }).collect()
     }
     fn shown(known: &[Battery], models: &[Option<Model>], reports: &[(Model, Battery)], bluetooth: &[(Model, Battery)]) -> Vec<Battery> {
+        asked(known, models, reports, bluetooth, &[])
+    }
+    fn asked(known: &[Battery], models: &[Option<Model>], reports: &[(Model, Battery)], bluetooth: &[(Model, Battery)], own: &[(Model, Battery)]) -> Vec<Battery> {
         let known = std::array::from_fn(|i| known.get(i).copied());
-        merge(known, models, &Found { reports: all(reports), bluetooth: all(bluetooth) }).into_iter().flatten().collect()
+        merge(known, models, &Found { own: all(own), reports: all(reports), bluetooth: all(bluetooth) }).into_iter().flatten().collect()
     }
 
     #[test]
@@ -253,8 +415,38 @@ mod tests {
 
     #[test]
     fn a_cable_is_told_with_or_without_how_full_it_is() {
-        assert_eq!([told(true, false, None), told(true, false, Some(50)), told(true, true, Some(95))], [Wired, Charging(2), Charging(4)]);
+        assert_eq!([told(true, false, None), told(true, true, Some(50)), told(true, true, Some(95))], [Wired, Charging(2), Charging(4)]);
         assert_eq!([told(false, false, None), told(false, false, Some(50)), told(false, true, Some(50))], [Unknown, Level(2), Charging(2)]);
+    }
+
+    /// A GameSir Cyclone 2 at 98% that did not charge was shown as full and charging.
+    #[test]
+    fn one_with_a_receiver_is_not_on_a_cable() {
+        // What Windows says of it, whatever it does.
+        let report = told(true, false, Some(100));
+        assert_eq!(report, Wired);
+        assert_eq!(told(true, true, Some(100)), Wired);
+        assert_eq!(told(true, false, Some(50)), Level(2), "it knows better, and does not say that it charges");
+        for other in [Some(CYCLONE), Some((0x2DC8, 0x3106)), Some((0x045E, 0x028E)), None] {
+            assert_eq!(shown(&[Wired], &[other], &[(other.unwrap_or(CYCLONE), report)], &[]), [Unknown], "{other:04X?}");
+        }
+        assert_eq!(shown(&[Wired], &[Some(XBOX)], &[(XBOX, report)], &[]), [Wired], "that one has no such receiver");
+        // It knows it itself, under whichever number it goes.
+        for other in [Some(CYCLONE), Some((0x045E, 0x028E)), None] {
+            assert_eq!(asked(&[Wired], &[other], &[(CYCLONE, report)], &[], &[(CYCLONE, Level(4))]), [Level(4)], "{other:04X?}");
+        }
+        assert_eq!(asked(&[Wired], &[Some(XBOX)], &[(XBOX, report)], &[], &[(CYCLONE, Level(1))]), [Wired], "that is another one");
+    }
+
+    #[test]
+    fn what_a_cyclone_says() {
+        let say = |id: u8, state: u8, percent: u8| {
+            let mut b = [0; 64];
+            (b[0], b[35], b[36]) = (id, state, percent);
+            cyclone(&b)
+        };
+        assert_eq!([say(0x12, 0, 98), say(0x12, 0, 15), say(0x12, 1, 50), say(0x12, 2, 100)], [Some(Level(4)), Some(Level(1)), Some(Charging(2)), Some(Charging(4))]);
+        assert_eq!([say(0x10, 0, 98), say(0x12, 0, 255), cyclone(&[0x12, 0, 98]), cyclone(&[])], [None; 4]);
     }
 
     #[test]
@@ -305,6 +497,60 @@ mod tests {
         }
     }
 
+    /// A pipe stands in for the receiver. It is silent until it is asked, and says something else first.
+    #[cfg(windows)]
+    #[test]
+    fn a_receiver_is_asked() {
+        use super::windows_side::Channel;
+        use windows_sys::Win32::{
+            Foundation::{CloseHandle, INVALID_HANDLE_VALUE},
+            Storage::FileSystem::{PIPE_ACCESS_DUPLEX, ReadFile, WriteFile},
+            System::Pipes::*,
+        };
+        let pipe = |name: &str| {
+            let path = format!(r"\\.\pipe\rx360-{name}-{}", std::process::id());
+            let wide: Vec<u16> = path.encode_utf16().chain([0]).collect();
+            // SAFETY: the name ends in a zero.
+            let p = unsafe { CreateNamedPipeW(wide.as_ptr(), PIPE_ACCESS_DUPLEX, PIPE_TYPE_MESSAGE | PIPE_WAIT, 1, 512, 512, 0, std::ptr::null()) };
+            assert_ne!(p, INVALID_HANDLE_VALUE);
+            (path, p as isize)
+        };
+        let (path, receiver) = pipe("receiver");
+        let it = std::thread::spawn(move || {
+            let (p, mut b, mut n) = (receiver as _, [0u8; 64], 0);
+            // SAFETY: the buffers have the length that is given.
+            unsafe {
+                ConnectNamedPipe(p, std::ptr::null_mut());
+                ReadFile(p, b.as_mut_ptr(), 64, &mut n, std::ptr::null_mut());
+                for id in [0x10, 0x12] {
+                    let mut answer = [0u8; 64];
+                    (answer[0], answer[35], answer[36]) = (id, 0, 98);
+                    WriteFile(p, answer.as_ptr(), 64, &mut 0, std::ptr::null_mut());
+                }
+            }
+            (n, b)
+        });
+        let mut c = Channel::open(&path).unwrap();
+        c.size = (64, 64);
+        assert_eq!(c.ask(&[0x0F, 0xF2], cyclone), Some(Level(4)));
+        let (n, asked) = it.join().unwrap();
+        assert_eq!((n, &asked[..3]), (64, &[0x0F, 0xF2, 0][..]), "the message has the length that it wants");
+        // One that never says anything does not hold it up, and neither does one that is gone.
+        let (path, silent) = pipe("silent");
+        let mut c = Channel::open(&path).unwrap();
+        c.size = (64, 64);
+        let began = std::time::Instant::now();
+        assert_eq!(c.ask(&[0x0F, 0xF2], cyclone), None);
+        assert!(began.elapsed().as_secs_f32() < 2.0);
+        // SAFETY: both are open, and nobody else uses them.
+        unsafe {
+            CloseHandle(silent as _);
+            CloseHandle(receiver as _);
+        }
+        assert_eq!(c.ask(&[0x0F, 0xF2], cyclone), None);
+        assert!(Channel::open(&path).is_none());
+    }
+
     /// Whatever is plugged in, asking Windows works and ends.
     #[cfg(windows)]
     #[test]
@@ -313,6 +559,7 @@ mod tests {
         println!("{all:04X?}");
         assert!(windows::Gaming::Input::RawGameController::RawGameControllers().and_then(|c| c.Size()).is_ok());
         assert!(super::windows_side::ids("ROOT").iter().all(|id| id.contains('\\')));
+        assert!(super::windows_side::interfaces().iter().all(|p| p.starts_with(r"\\?\")));
         assert!(all.bluetooth.iter().all(|r| matches!(r.battery, Level(0..=4))));
         look();
         assert_eq!(merge(Pads::default(), &[], &found()), Pads::default());

@@ -57,6 +57,11 @@ pub fn is_browser(name: &str) -> bool {
     name.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| w == "edge" || BROWSERS.contains(&w))
 }
 
+/// What the windows of browsers are called, which is the page they show.
+pub fn titles(windows: &[Seen]) -> Vec<(isize, String)> {
+    windows.iter().filter(|w| !w.title.is_empty() && BROWSERS.contains(&stem(&w.program).as_str())).map(|w| (w.window, w.title.clone())).collect()
+}
+
 /// Programs that can fill the screen, or start together with a game, without being one.
 const NOT_GAMES: &[&str] = &[
     // Films and music

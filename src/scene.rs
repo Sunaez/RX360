@@ -481,13 +481,18 @@ fn playing(l: &mut Layer, s: &State, g: &Group, r: [f64; 4], radius: f64, song: 
     l.round(&g.within([x, y + h - band, w, band]), [x, y + h - band - radius, w, band + radius], [0.0, 0.0, 0.0, if s.settings.high_contrast { 1.0 } else { 0.79 }], radius);
     let top = y + h - band;
     if large {
-        let app = if song.app.is_empty() { tr("Playing now").into_owned() } else { t!("Playing in {}", song.app) };
+        let app = match song.app.as_str() {
+            _ if !song.playing => tr("Paused").into_owned(),
+            "" => tr("Playing now").into_owned(),
+            app => t!("Playing in {}", app),
+        };
         l.raw(g, &app, 16.0, 600, grey(1.0, 0.85), tx, top + 9.0, Align::Left, tw, 1);
         l.raw(g, &song.title, 26.0, 300, WHITE, tx, top + 32.0, Align::Left, tw, 1);
         l.raw(g, &song.artist, 18.0, 400, grey(1.0, 0.9), tx, top + 74.0, Align::Left, tw, 1);
     } else {
         l.raw(g, &song.title, 20.0, 400, WHITE, tx, top + 5.0, Align::Left, tw, 1);
-        l.raw(g, &song.artist, 16.0, 400, grey(1.0, 0.9), tx, top + 33.0, Align::Left, tw, 1);
+        let by = if song.playing { &song.artist } else { &*tr("Paused") };
+        l.raw(g, by, 16.0, 400, grey(1.0, 0.9), tx, top + 33.0, Align::Left, tw, 1);
     }
     // Whose tile it is, as the cover takes the place of its logo.
     if let Some(c) = badge {

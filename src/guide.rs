@@ -24,6 +24,8 @@ pub const CLOSING: f64 = 0.280;
 const DEBOUNCE: f64 = 0.350;
 /// How long the bar of an almost empty battery is on, and off.
 const FLASH: f64 = 0.5;
+/// So many seconds less than what is shown are no jump back in the song.
+const BEHIND: f64 = 1.5;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum MediaKey {
@@ -608,13 +610,26 @@ impl State {
     /// The song's progress moves by itself, slowly.
     pub(crate) fn player_due(&self, now: f64) -> Option<f64> {
         let shown = self.guide.as_ref().is_some_and(|g| g.page == MUSIC && g.closing.is_none());
-        (shown && self.player.song.as_ref().is_some_and(|s| s.playing)).then_some(now + 0.25)
+        if !shown || !self.player.song.as_ref().is_some_and(|s| s.playing) {
+            return None;
+        }
+        // Right when the next second begins, so that all of them are as long.
+        let t = self.player.position(now);
+        Some(now + (t.floor() + 1.001 - t).min(0.25))
     }
 
     /// Returns whether it is another song, or plays on or stopped.
     pub fn set_player(&mut self, song: Option<Song>, volume: Option<(f32, bool)>, now: f64) -> bool {
         let same = |s: &Option<Song>| s.as_ref().map(|s| Song { at: 0.0, ..s.clone() });
         let changed = same(&self.player.song) != same(&song);
+        let mut song = song;
+        // Apps do not always tell the time to the fraction of a second. It does not go back for that.
+        if let Some(s) = song.as_mut().filter(|s| !changed && s.playing) {
+            let shown = self.player.position(now);
+            if (0.0..BEHIND).contains(&(shown - s.at)) {
+                s.at = shown;
+            }
+        }
         self.player = Player { song, volume, seen: now };
         // The tiles do not move under anyone's eyes.
         if self.layout.tabs[self.tab].key != "music" && self.view.done(now) {
@@ -931,8 +946,34 @@ mod tests {
         assert_eq!(s.player.position(9.0), 12.0);
         assert_eq!(s.player.position(900.0), 60.0);
         assert_eq!(s.wake(8.0), Wake::At(8.25));
+        // It is drawn again right when a second is over, and not before.
+        assert!(matches!(s.wake(8.9), Wake::At(t) if t > 9.0 && t < 9.01));
         s.set_player(song(false), None, 9.0);
         assert_eq!((s.player.position(20.0), s.wake(20.0)), (10.0, Wake::Never));
+    }
+
+    #[test]
+    fn the_seconds_of_a_song_never_go_back_and_forth() {
+        let mut s = open(false);
+        let song = |at| Some(Song { at, length: 60.0, playing: true, ..Default::default() });
+        // Told twice a second by an app that leaves out the fractions, or is a little late.
+        let mut shown = vec![];
+        for i in 0..200 {
+            let t = i as f64 / 10.0;
+            if i % 5 == 0 {
+                s.set_player(song((t + 10.4).floor()), None, 7.0 + t);
+            }
+            shown.push(s.player.position(7.0 + t));
+        }
+        assert!(shown.windows(2).all(|w| (w[1] - w[0] - 0.1).abs() < 0.71 && w[1] >= w[0]), "{shown:?}");
+        let seconds: Vec<_> = shown[20..].iter().map(|t| *t as u64).collect();
+        let long: Vec<_> = seconds.chunk_by(|a, b| a == b).map(<[_]>::len).collect();
+        assert!(long[1..long.len() - 1].iter().all(|n| *n == 10), "all are as long: {seconds:?}");
+        // Somebody went back or ahead in it.
+        s.set_player(song(5.0), None, 30.0);
+        assert_eq!(s.player.position(30.0), 5.0);
+        s.set_player(song(50.0), None, 31.0);
+        assert_eq!(s.player.position(31.0), 50.0);
     }
 
     #[test]

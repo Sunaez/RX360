@@ -1,0 +1,74 @@
+# Gets Liner from its tile in Music and installs it, as part of .github/workflows/build.yml when that is started by
+# hand. It presses keys for whatever is in front and installs a program, so do not run it elsewhere.
+param([Parameter(Mandatory)] [string] $New, [string] $Pictures = 'pictures')
+$ErrorActionPreference = 'Stop'
+if (-not $env:CI) { throw 'This is for the build machine only' }
+$null = New-Item -ItemType Directory -Force $Pictures
+Add-Type -AssemblyName System.Drawing
+Add-Type @'
+using System; using System.Runtime.InteropServices; using System.Threading;
+public static class Keys {
+    [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr w, out uint pid);
+    [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
+    public static int W { get { return GetSystemMetrics(0); } }
+    public static int H { get { return GetSystemMetrics(1); } }
+    public static uint Front() { uint pid; GetWindowThreadProcessId(GetForegroundWindow(), out pid); return pid; }
+    public static void Press(byte key) { keybd_event(key, 0, 0, UIntPtr.Zero); Thread.Sleep(60); keybd_event(key, 0, 2, UIntPtr.Zero); }
+}
+'@
+function Save-Screen([string] $name) {
+    $b = [Drawing.Bitmap]::new([Keys]::W, [Keys]::H)
+    $g = [Drawing.Graphics]::FromImage($b)
+    $g.CopyFromScreen(0, 0, 0, 0, $b.Size)
+    $b.Save((Join-Path (Resolve-Path $Pictures) "liner-$name.png"))
+    $g.Dispose(); $b.Dispose()
+}
+function Front-Name { (Get-Process -Id ([Keys]::Front()) -ErrorAction Ignore).ProcessName }
+function Find-Liner {
+    Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction Ignore |
+        Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -match '^Liner( \d|$)' } | Select-Object -First 1
+}
+function Say([string] $text) { Write-Host "::notice title=Liner::$text" }
+
+$home360 = "$env:APPDATA\RX360"
+$log = "$home360\logs\rx360.log"
+$null = New-Item -ItemType Directory -Force $home360
+# The dashboard opens on Music, where the large tile is selected.
+'{"start_section": "music"}' | Set-Content "$home360\settings.json"
+$defender = Get-MpComputerStatus -ErrorAction Ignore
+Say "Defender is on: $($defender.AntivirusEnabled), and watches what programs do: $($defender.BehaviorMonitorEnabled), $($defender.RealTimeProtectionEnabled)"
+if (Find-Liner) { throw 'Liner is installed already, so this shows nothing' }
+$rx = Start-Process (Resolve-Path $New).Path '--debug' -PassThru
+try {
+    Start-Sleep 12
+    Save-Screen '1-music'
+    [Keys]::Press(0x0D)
+    Start-Sleep 2
+    Save-Screen '2-question'
+    [Keys]::Press(0x0D)
+    $start = Get-Date
+    Start-Sleep 2
+    Save-Screen '3-getting'
+    while (-not (Get-Process liner -ErrorAction Ignore) -and ((Get-Date) - $start).TotalSeconds -lt 240 -and -not $rx.HasExited) { Start-Sleep 1 }
+    Say "It took $([int]((Get-Date) - $start).TotalSeconds) seconds"
+    Start-Sleep 12
+    Save-Screen '4-liner'
+    $found = Find-Liner
+    Say "Installed: $($found.DisplayName), for this user only: $($found.PSPath -match 'HKEY_CURRENT_USER'), icon $($found.DisplayIcon)"
+    Say "Listed in the Start menu as: $((Get-StartApps | Where-Object Name -eq 'Liner').AppID)"
+    Say "Runs: $(@(Get-Process liner -ErrorAction Ignore).Count) processes, and in front is $(Front-Name)"
+    Say "What was downloaded is still there: $(Test-Path "$home360\liner")"
+    if ($rx.HasExited) { throw "RX360 stopped with code $($rx.ExitCode)" }
+    if (-not $found) { throw 'Liner was not installed' }
+    if (-not (Get-Process liner -ErrorAction Ignore)) { throw 'Liner was not opened' }
+} finally {
+    if (Test-Path $log) { Get-Content $log | Where-Object { $_ -match ' (liner|play|focus) ' } | ForEach-Object { Write-Host $_ } }
+    $threats = @(Get-MpThreatDetection -ErrorAction Ignore)
+    Say "Defender found: $($threats.Count)"
+    $threats | Format-List | Out-String | Write-Host
+    $rx | Where-Object { -not $_.HasExited } | Stop-Process -Force
+    Get-Process liner -ErrorAction Ignore | Stop-Process -Force
+}
+if ($threats) { throw 'Microsoft Defender found something' }

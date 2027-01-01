@@ -52,11 +52,16 @@ const STARTING: u64 = 300;
 
 const BROWSERS: &[&str] = &["chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "arc", "zen", "librewolf", "waterfox", "chromium", "iexplore"];
 
+/// Whether this is the name of a browser, such as Google Chrome.
+pub fn is_browser(name: &str) -> bool {
+    name.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| w == "edge" || BROWSERS.contains(&w))
+}
+
 /// Programs that can fill the screen, or start together with a game, without being one.
 const NOT_GAMES: &[&str] = &[
     // Films and music
     "vlc", "mpc-hc", "mpc-hc64", "mpc-be", "mpc-be64", "mpv", "potplayermini", "potplayermini64", "wmplayer", "microsoft.media.player", "kodi", "plex",
-    "plex htpc", "stremio", "stremio-shell-ng", "jellyfinmediaplayer", "spotify", "vacuumtube", "video.ui", "microsoft.photos", "photos",
+    "plex htpc", "stremio", "stremio-shell-ng", "jellyfinmediaplayer", "spotify", "liner", "applemusic", "vacuumtube", "video.ui", "microsoft.photos", "photos",
     // Stores and launchers
     "steam", "steamwebhelper", "gameoverlayui", "gameoverlayui64", "epicgameslauncher", "epicwebhelper", "eadesktop", "ealauncher", "origin", "upc",
     "ubisoftconnect", "uplaywebcore", "galaxyclient", "battle.net", "riotclientservices", "riotclientux", "riotclientuxrender", "playnite.desktopapp",

@@ -537,6 +537,8 @@ fn tile_face(l: &mut Layer, s: &State, pics: Pictures, t: &Tile, g: &Group, r: [
     let icon = match (swap, item) {
         _ if others => "icon:note".into(),
         (Some(w), i) => i.and_then(|i| i.1.icon.as_ref()).or(w.icon.as_ref()).map_or("icon:grid".into(), |p| file(p)),
+        // Before it is here it has a note, as its own sign comes with it.
+        (None, Some((_, i))) if t.action == TileAction::Liner && i.icon.is_some() => i.icon.as_ref().map_or("".into(), |p| file(p)),
         (None, Some((r, i))) if recent => i.icon.as_ref().map_or(if r.app { "icon:grid" } else { "" }.into(), |p| file(p)),
         (None, None) if offer.is_some() => offer.as_ref().map(|o| format!("icon:{}", o.1)).unwrap_or_default(),
         (None, None) if recent => if matches!(t.action, TileAction::RecentApp(_)) { "icon:grid" } else { "icon:pad" }.into(),
@@ -544,6 +546,7 @@ fn tile_face(l: &mut Layer, s: &State, pics: Pictures, t: &Tile, g: &Group, r: [
     };
     let colours = match (item, swap) {
         _ if others => own(),
+        (Some((r, i)), None) if t.action == TileAction::Liner => item_colours(s, i, r.app),
         (Some((r, i)), _) if recent || swap.is_some() => item_colours(s, i, r.app),
         (None, Some(_)) => (rgb([66, 74, 82], 0), rgb([38, 43, 48], 0)),
         (None, None) if recent => (grey(0.36, 1.0), grey(0.24, 1.0)),
@@ -568,7 +571,9 @@ fn tile_face(l: &mut Layer, s: &State, pics: Pictures, t: &Tile, g: &Group, r: [
         }
         return;
     }
+    let coming = Some(&s.liner).filter(|_| t.action == TileAction::Liner && swap.is_none());
     let label = match (swap, item) {
+        _ if let Some(says) = coming.and_then(|c| c.says()) => says.into(),
         (Some(w), i) => i.map_or(w.label.as_str(), |i| i.1.title.as_str()).into(),
         (None, Some((_, i))) if recent && t.label.is_empty() => i.title.as_str().into(),
         _ if t.label.is_empty() => offer.as_ref().map_or("".into(), |o| tr(o.0)),
@@ -620,9 +625,19 @@ fn tile_face(l: &mut Layer, s: &State, pics: Pictures, t: &Tile, g: &Group, r: [
         let iy = (y + (h - k) / 2.0 - 10.0).min(name_top - 1.0 - k).max(least);
         l.tinted(g, [x + (w - k) / 2.0, iy, k, k], icon, WHITE);
     }
-    if t.action == TileAction::Youtube && swap.is_none() && s.tube.update().is_some_and(|v| v != s.settings.tube_skip) {
+    let sign = match t.action {
+        TileAction::Youtube if swap.is_none() && s.tube.update().is_some_and(|v| v != s.settings.tube_skip) => Some("Update"),
+        TileAction::Liner if swap.is_none() && item.is_none() && !s.scanning_apps && s.liner.says().is_none() => Some("Get"),
+        _ => None,
+    };
+    if let Some(sign) = sign {
         l.round(g, [x + w - 87.0, y + 9.0, 78.0, 26.0], [0.0, 0.0, 0.0, 0.55], 13.0);
-        l.text(g, "Update", 16.0, 600, WHITE, x + w - 87.0, y + 11.0, Align::Centre, 78.0, 1);
+        l.text(g, sign, 16.0, 600, WHITE, x + w - 87.0, y + 11.0, Align::Centre, 78.0, 1);
+    }
+    if let Some(part) = coming.and_then(|c| c.part()) {
+        let bar = [x + 13.0, y + h - 8.0, w - 26.0, 4.0];
+        l.round(g, bar, [1.0, 1.0, 1.0, 0.3], 2.0);
+        l.round(g, [bar[0], bar[1], (bar[2] * part).max(4.0), 4.0], WHITE, 2.0);
     }
     if let Some(v) = s.tile_value(&t.action) {
         l.text(g, v, 16.0, 600, grey(1.0, 0.85), x + 13.0, y + 8.0, Align::Right, w - 26.0, 1);
@@ -2356,7 +2371,7 @@ mod tests {
         // Names, and what is the same in every language.
         const SAME: &[&str] = &[
             "", "20:45", "8:45 PM", "8-bit", "RX360", "PC", "Steam", "Windows", "Android", "Ubuntu", "KDE Ocean", "Steam Deck", "Xbox", "PlayStation", "Nintendo", "Discord", "Twitch", "Plex", "Spotify", "YouTube", "YouTube Music",
-            "Netflix", "Prime Video", "Disney+", "Crunchyroll", "Apple Music", "Bandcamp", "SoundCloud", "Tidal", "Microsoft Store", "VacuumTube",
+            "Netflix", "Prime Video", "Disney+", "Crunchyroll", "Apple Music", "SoundCloud", "Liner", "Microsoft Store", "VacuumTube",
             "Xbox 360", "Vulkan", "DirectX 12", "DirectX 11", "PS2", "PCSX2", "BIOS", "PS3", "RPCS3", "OpenGL",
         ];
         let left: Vec<_> = left.iter().filter(|t| !SAME.contains(&t.as_str()) && t.chars().count() > 1 && !t.starts_with('#')).collect();

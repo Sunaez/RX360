@@ -347,7 +347,9 @@ fn details(l: &mut Layer, s: &State, d: &Details, g: &Group, now: f64) {
 
     l.raw(g, &item.title, 40.0, 300, WHITE, DETAIL_X, 108.0, Align::Left, 815.0, 1);
     l.raw(g, &facts_of(item), 17.0, 600, grey(1.0, 0.85), DETAIL_X, 166.0, Align::Left, 815.0, 1);
-    l.raw(g, &last_time(s, item, r.app), 17.0, 400, grey(1.0, 0.7), DETAIL_X, 190.0, Align::Left, 815.0, 1);
+    let song = s.player.song.as_ref().filter(|p| p.playing && d.music);
+    let sub = song.map_or_else(|| last_time(s, item, r.app), |p| t!("Playing now: {}", p.title));
+    l.raw(g, &sub, 17.0, 400, grey(1.0, 0.7), DETAIL_X, 190.0, Align::Left, 815.0, 1);
     let about = item.info.as_ref().map(|i| i.about.as_str()).unwrap_or_default();
     l.raw(g, about, 17.0, 400, grey(1.0, 0.92), DETAIL_X, 222.0, Align::Left, 780.0, 3);
 

@@ -18,6 +18,7 @@ mod joining;
 mod keys;
 mod lang;
 mod library;
+mod liner;
 mod log;
 mod lists;
 mod looks;
@@ -99,6 +100,7 @@ pub enum Msg {
     Steam(Vec<accounts::Account>, Option<u64>),
     Gamer(gamer::Reply),
     Tube(tube::Event),
+    Liner(liner::Event),
     Update(update::Event),
     Xbox(xbox::work::Event),
     Ps2(ps2::work::Event),
@@ -946,6 +948,10 @@ impl App {
         if f && !overlay && !had {
             self.state.arrange();
         }
+        // The app the user went to get may be there now.
+        if f && !overlay && !had && self.state.looking.is_some() {
+            scan_apps(self.dir.clone(), self.proxy.clone());
+        }
         if f && !overlay && std::mem::take(&mut self.adding) {
             self.find_own();
             self.use_sounds();
@@ -1425,6 +1431,8 @@ impl App {
                     let _ = self.startup.send(platform::AtStart { background: s.startup, boot: s.boot, old_task });
                 }
                 Effect::TubeLook => check_tube(self.proxy.clone()),
+                Effect::GetLiner => self.away(|dir, proxy| liner::get(&dir, |e| proxy.send_event(Msg::Liner(e)).is_ok())),
+                Effect::FindApps => scan_apps(self.dir.clone(), self.proxy.clone()),
                 Effect::UpdateCheck => self.away(|_, proxy| drop(proxy.send_event(Msg::Update(update::check())))),
                 Effect::UpdateDownload(v) => self.away(move |dir, proxy| drop(proxy.send_event(Msg::Update(update::download(&dir.join("updates"), &v))))),
                 Effect::UpdateInstall(p) => {
@@ -2126,7 +2134,9 @@ impl ApplicationHandler<Msg> for App {
                 // Now that the dashboard's own apps are among them.
                 art::use_saved(&self.dir.join("art"), &mut self.state.apps);
                 self.warm = true;
-                self.redraw();
+                let (now, in_front) = (self.now(), self.main_focus);
+                self.state.liner_ready(in_front, now);
+                self.after(el);
             }
             Msg::Icon(target, icon) => {
                 self.state.set_icon(&target, icon);
@@ -2220,6 +2230,11 @@ impl ApplicationHandler<Msg> for App {
             Msg::ChoseNothing => {
                 self.state.chose_no_ps2_file();
                 self.state.chose_no_ps3_file();
+            }
+            Msg::Liner(e) => {
+                let now = self.now();
+                self.state.liner_event(e, now);
+                self.after(el);
             }
             Msg::Tube(e) => {
                 let now = self.now();

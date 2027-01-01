@@ -22,8 +22,14 @@ there instead.
   cut them off. LB, RB and Start are shown too.
 - **Return to Game is the first row of the Guide** while a game is open, so the Guide button and A go back to it. The game is
   not in the list again below.
-- **Music shows what is playing now**, with its cover, on the tile of the service that plays it.
+- **Liner is in Music.** It is a music player with lyrics, by other people, that plays from YouTube Music and needs a free
+  account. Choose Get Liner on its tile, and RX360 downloads it from its own page on GitHub, checks it, installs it and opens
+  it. Spotify, YouTube Music, Apple Music and SoundCloud are next to it. Tidal and Bandcamp are gone. An app that you had put in
+  place of one of those is kept, in Apps.
+- **Music shows what is playing now**, with its cover, on the tile of the service that plays it, also if that is a website.
   If something else plays it, such as a browser, A goes there.
+- **Pause, Next Song and Previous Song** are in the details of what is playing: press X on it. Spotify and Apple Music have
+  Get the App there, which opens their page in the Microsoft Store.
 - **The large tile on Video and Music is the service you used last.** The one that was there takes its place, and the rest
   stays where it is.
 - **One tile for Steam in Apps** has the store, downloads, screenshots, news and settings. Its other tiles are for the apps

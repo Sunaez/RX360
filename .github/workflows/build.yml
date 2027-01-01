@@ -134,6 +134,31 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  # Only when started by hand, as it gets what other people published, which may change or be gone any day.
+  liner:
+    if: github.event_name == 'workflow_dispatch'
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: RX360
+          path: dist
+      - name: Get Liner from its tile, and install it
+        shell: pwsh
+        run: installer/liner.ps1 -New dist/rx360.exe
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: liner
+          path: pictures/
+          if-no-files-found: ignore
+          retention-days: 7
+
   release:
     if: startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && github.event_name == 'push')
     # Nothing is released that takes much longer to start than what everyone has.

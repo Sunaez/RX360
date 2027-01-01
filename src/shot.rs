@@ -294,6 +294,22 @@ pub fn run(args: &[String]) -> Res<()> {
                 s.arrange();
                 continue;
             }
+            // Liner is here, or on its way: liner:43. With a question mark it is asked about.
+            "liner" => {
+                let mut all = s.apps.clone();
+                all.retain(|a| a.source != crate::library::Source::Web);
+                all.push(crate::library::Game { title: crate::liner::NAME.into(), target: "Liner".into(), source: crate::library::Source::Desktop, ..Default::default() });
+                s.set_apps(all);
+                continue;
+            }
+            "liner?" => {
+                s.ask_liner(t);
+                continue;
+            }
+            w if w.starts_with("liner:") => {
+                s.liner_event(w[6..].parse().map_or(crate::liner::Event::Installing, crate::liner::Event::Loading), t);
+                continue;
+            }
             // YouTube is open, and was in front last.
             "youtube" => {
                 s.live.open = vec![crate::play::Open { title: "YouTube".into(), target: Some(crate::state::YOUTUBE.into()), app: true, windows: vec![3], ..Default::default() }];

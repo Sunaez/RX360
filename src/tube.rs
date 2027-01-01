@@ -129,15 +129,20 @@ pub fn check(send: impl Fn(Event) -> bool) {
     }
 }
 
-#[cfg(windows)]
 pub fn installed() -> Option<(PathBuf, String)> {
+    listed(|n| n.starts_with("VacuumTube"))
+}
+
+/// A program among those that can be uninstalled, by its name there: its file and its version.
+#[cfg(windows)]
+pub(crate) fn listed(ours: impl Fn(&str) -> bool) -> Option<(PathBuf, String)> {
     use windows_registry::{CURRENT_USER, LOCAL_MACHINE};
     const LIST: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall";
     for root in [CURRENT_USER, LOCAL_MACHINE] {
         let Ok(list) = root.open(LIST) else { continue };
         for name in list.keys().into_iter().flatten() {
             let Ok(k) = list.open(&name) else { continue };
-            if !k.get_string("DisplayName").is_ok_and(|n| n.starts_with("VacuumTube")) {
+            if !k.get_string("DisplayName").is_ok_and(|n| ours(&n)) {
                 continue;
             }
             // "C:\...\VacuumTube.exe,0"
@@ -152,7 +157,7 @@ pub fn installed() -> Option<(PathBuf, String)> {
 }
 
 #[cfg(not(windows))]
-pub fn installed() -> Option<(PathBuf, String)> {
+pub(crate) fn listed(_: impl Fn(&str) -> bool) -> Option<(PathBuf, String)> {
     None
 }
 

@@ -344,8 +344,12 @@ pub fn covered_by(ours: isize, windows: &[isize]) -> Option<isize> {
             }
             let (mut r, mut cloaked) = (std::mem::zeroed(), 0u32);
             DwmGetWindowAttribute(w, DWMWA_CLOAKED as u32, (&raw mut cloaked).cast(), 4);
-            let through = GetWindowLongPtrW(w, GWL_EXSTYLE) as u32 & (WS_EX_LAYERED | WS_EX_TRANSPARENT) != 0;
-            if cloaked == 0 && !through && GetWindowRect(w, &mut r) != 0 && r.left <= mine.left && r.top <= mine.top && r.right >= mine.right && r.bottom >= mine.bottom {
+            let style = GetWindowLongPtrW(w, GWL_EXSTYLE) as u32;
+            let (mut alpha, mut how) = (0, 0);
+            // Windows that can be see-through say how much they are. What does not say has holes where it wants to.
+            let solid = style & WS_EX_LAYERED == 0
+                || GetLayeredWindowAttributes(w, std::ptr::null_mut(), &mut alpha, &mut how) != 0 && how & LWA_COLORKEY == 0 && (how & LWA_ALPHA == 0 || alpha == 255);
+            if cloaked == 0 && solid && style & WS_EX_TRANSPARENT == 0 && GetWindowRect(w, &mut r) != 0 && r.left <= mine.left && r.top <= mine.top && r.right >= mine.right && r.bottom >= mine.bottom {
                 return Some(w as isize);
             }
         }

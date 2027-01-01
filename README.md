@@ -48,9 +48,11 @@ The files are not signed, because that needs a paid certificate, so Windows does
 warn about them. Version 0.6.1 was stopped by Microsoft Defender as `Behavior:Win32/Execution.A!ml`, which is a
 guess by a computer model from what a program does. Versions from 0.6.2 on do not do the things most like it:
 
-- It runs an installer only to **update itself, after you choose Update now**: `RX360.msi` from this project's
-  releases, checked against the release's `SHA256SUMS.txt`, with Windows' own progress window. It never
-  starts hidden commands.
+- It runs an installer only in two cases. One is to **update itself, after you choose Update now**: `RX360.msi` from this
+  project's releases, checked against the release's `SHA256SUMS.txt`, with Windows' own progress window. The other is
+  **after you choose Get Liner** on the Liner tile in Music: Liner's own installer from that project's releases on GitHub,
+  checked against the checksum there. Its questions need a mouse, so they are left out, and it is installed for your user
+  only. Liner is not made or checked by RX360. RX360 never starts hidden commands.
 - It **never changes what starts with Windows** unless you say so, and then only through the ordinary list
   of startup apps in Task Manager.
 - It does not read Windows' record of the programs you open, and does not make up key presses.
@@ -120,8 +122,9 @@ controllers work as they are. The Guide shows the battery of a wireless Xbox con
 - **Home** shows what you opened last, games and apps together. Only what you open from RX360 counts for apps. The large
   tile is for what you are using: the game or app that was in front last, for as long as it is open, wherever you opened it.
 - On **Video** and **Music** the large tile is the service you used last, and the one that was there takes its place. While
-  something plays, Music shows the song with its cover, on the tile of the service that plays it. If Windows only says that
-  it is in a browser, it is on the large tile, and A goes to that browser.
+  something plays, Music shows the song with its cover, on the tile of the service that plays it. X on that tile has
+  Pause, Next Song and Previous Song. Windows only says that a song is in a browser, not on which website: if one website is
+  open from RX360 it is taken for that one, and otherwise it is on the large tile, and A goes to that browser.
 - **Apps** shows the apps you opened last, without those that have a tile there anyway. Everything of Steam is behind its
   one tile: the store, downloads, screenshots, news and its settings.
 - Tiles that have nothing to show yet offer something, such as Add a Game or Game Store.
@@ -267,6 +270,20 @@ tile again.
 
 If you have it, RX360 looks for a newer version each time it starts. If there is one, pressing the tile offers
 its download page. You can also keep the one you have, or skip that version.
+
+## Music
+
+**Liner**, **Spotify**, **YouTube Music**, **Apple Music** and **SoundCloud** have tiles. Any of them can be another app: press
+X on it and choose Use Another App Here.
+
+[Liner](https://github.com/tryliner/desktop) is a music player with lyrics that plays from YouTube Music. It is a separate
+program by the Liner project, free for personal use, and needs a Liner account. If you do not have it, pressing its tile asks
+whether to get it. RX360 then downloads it from Liner's releases on GitHub, about 160 MB, checks it and installs it, with the
+progress on the tile, and opens it. After that Liner keeps itself up to date, and you uninstall it in Windows Settings > Apps.
+RX360 does not contain it or its logo. Its pages say nothing about working with a controller.
+
+The others open their app if it is installed, and their website in a window of its own if not. X > Get the App opens the page
+of Spotify or Apple Music in the Microsoft Store. YouTube Music has no app of its own for Windows.
 
 ## Profile
 
@@ -592,7 +609,7 @@ Merging one of them releases a new version like any other change.
 | `joining.rs` | asking who is playing when an Xbox 360 game wants to know |
 | `accounts.rs` | whose Steam account it is, and the form for a new profile |
 | `pack.rs` | a profile as one file, for another PC |
-| `friends.rs`, `tube.rs` | Steam friends; finding VacuumTube |
+| `friends.rs`, `tube.rs`, `liner.rs` | Steam friends; finding VacuumTube; getting and installing Liner |
 | `scene.rs`, `screens.rs` | state and time to quads and text |
 | `render.rs`, `common.wgsl`, `shader.wgsl`, `pattern.wgsl` | draws them with wgpu; the patterns behind them have a shader of their own |
 | `images.rs`, `brands.rs` | decodes pictures on worker threads; service logos |
@@ -626,6 +643,8 @@ Merging one of them releases a new version like any other change.
 
 - [DashX360](https://github.com/ZivvoZ/dashx360) by zivvoz: the layout, timings and focus rules followed here.
 - [VacuumTube](https://github.com/shy1132/VacuumTube) by shy1132, MIT licence: YouTube.
+- [Liner](https://github.com/tryliner/desktop) by the Liner project, free for personal use under a licence of its own: music. It
+  is downloaded on your PC if you want it.
 - [Simple Icons](https://simpleicons.org), CC0: the logos of services.
 - [Tabler Icons](https://tabler.io/icons), MIT licence, copyright (c) 2020-2026 Paweł Kuna: the Disney+ logo.
 - Sounds: [KDE Ocean](https://invent.kde.org/plasma/ocean-sound-theme) (CC BY-SA 4.0), [Ubuntu Yaru](https://github.com/ubuntu/yaru) (CC BY-SA 4.0) and Android (Apache 2.0).

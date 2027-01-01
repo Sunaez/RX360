@@ -127,6 +127,8 @@ pub enum Answer {
     TubeSite,
     OpenYoutube,
     SkipUpdate,
+    GetLiner,
+    LinerPage,
     /// Of RX360 itself.
     UpdateNow,
     UpdatePage,
@@ -407,7 +409,13 @@ impl State {
                 self.say(t!("{} is in place of {}", g.title, crate::lang::tr(self.tile_label(&id))), now);
                 // Choosing the tile's own app is the same as putting it back.
                 let own = self.layout.tabs.iter().flat_map(|t| &t.tiles).any(|t| {
-                    t.id == id && (matches!(&t.action, crate::state::TileAction::Open(u) if *u == g.target) || g.target == YOUTUBE && t.action == crate::state::TileAction::Youtube)
+                    t.id == id
+                        && match &t.action {
+                            crate::state::TileAction::Open(u) => *u == g.target,
+                            crate::state::TileAction::Youtube => g.target == YOUTUBE,
+                            crate::state::TileAction::Liner => g.title == crate::liner::NAME,
+                            _ => false,
+                        }
                 });
                 if own {
                     self.book.tiles.remove(&id);
@@ -470,6 +478,8 @@ impl State {
                     Answer::Nothing => {}
                     Answer::TubePage => self.youtube_page(now),
                     Answer::TubeSite => self.youtube_site(now),
+                    Answer::GetLiner => self.get_liner(),
+                    Answer::LinerPage => self.liner_page(now),
                     Answer::UpdateNow => self.download_update(now),
                     Answer::UpdatePage | Answer::UpdateNotes => self.update_page(),
                     Answer::UpdateSkip => self.skip_update(),
@@ -623,7 +633,7 @@ mod tests {
     fn a_music_tile_can_be_any_app_and_be_put_back() {
         let mut s = state();
         s.set_apps(vec![app("Foobar", 0)]);
-        go(&mut s, "music.tidal", 1.0);
+        go(&mut s, "music.soundcloud", 1.0);
         s.input(Action::Details, 2.0);
         let Some(Screen::Details(d)) = s.screens.last() else { panic!() };
         let n = s.details_rows(d).iter().position(|r| r.0 == "Use Another App Here").unwrap();
@@ -637,24 +647,24 @@ mod tests {
         assert_eq!(opened(&mut s), ["Foobar.exe"]);
         s.input(Action::Details, 5.0);
         let Some(Screen::Details(d)) = s.screens.last() else { panic!() };
-        let n = s.details_rows(d).iter().position(|r| r.0 == "Put Tidal Back").unwrap();
+        let n = s.details_rows(d).iter().position(|r| r.0 == "Put SoundCloud Back").unwrap();
         for _ in 0..n {
             s.input(Action::Down, 5.0);
         }
         s.input(Action::Activate, 5.0);
         s.input(Action::Activate, 6.0);
-        assert_eq!(opened(&mut s), ["https://listen.tidal.com"]);
+        assert_eq!(opened(&mut s), ["https://soundcloud.com"]);
     }
 
     #[test]
     fn a_replaced_tile_works_even_if_its_app_is_gone() {
         let mut s = state();
         s.set_apps(vec![app("Foobar", 0)]);
-        s.chosen(Purpose::Replace("music.tidal".into()), app("Foobar", 0), 1.0);
+        s.chosen(Purpose::Replace("music.soundcloud".into()), app("Foobar", 0), 1.0);
         s.set_apps(vec![]);
-        go(&mut s, "music.tidal", 2.0);
+        go(&mut s, "music.soundcloud", 2.0);
         s.input(Action::Details, 2.0);
-        select(&mut s, "Put Tidal back", 3.0);
+        select(&mut s, "Put SoundCloud back", 3.0);
         assert!(s.book.tiles.is_empty());
     }
 

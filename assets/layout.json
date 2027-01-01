@@ -59,11 +59,10 @@
    "title": "music",
    "tiles": [
     {"id": "music.spotify", "label": "Spotify", "rect": [224, 31, 159, 198], "logo": "spotify", "action": {"open": "https://open.spotify.com"}},
-    {"id": "music.soundcloud", "label": "SoundCloud", "rect": [224, 231, 159, 197], "logo": "soundcloud", "action": {"open": "https://soundcloud.com"}},
-    {"id": "music.ytmusic", "label": "YouTube Music", "rect": [385, 31, 308, 397], "logo": "youtubemusic", "action": {"open": "https://music.youtube.com"}},
-    {"id": "music.bandcamp", "label": "Bandcamp", "rect": [695, 31, 170, 198], "logo": "bandcamp", "action": {"open": "https://bandcamp.com"}},
-    {"id": "music.apple", "label": "Apple Music", "rect": [867, 31, 191, 198], "logo": "applemusic", "action": {"open": "https://music.apple.com"}},
-    {"id": "music.tidal", "label": "Tidal", "rect": [695, 231, 363, 197], "logo": "tidal", "action": {"open": "https://listen.tidal.com"}}
+    {"id": "music.ytmusic", "label": "YouTube Music", "rect": [224, 231, 159, 197], "logo": "youtubemusic", "action": {"open": "https://music.youtube.com"}},
+    {"id": "music.liner", "label": "Liner", "rect": [385, 31, 308, 397], "icon": "note", "action": "liner"},
+    {"id": "music.apple", "label": "Apple Music", "rect": [695, 31, 363, 198], "logo": "applemusic", "action": {"open": "https://music.apple.com"}},
+    {"id": "music.soundcloud", "label": "SoundCloud", "rect": [695, 231, 363, 197], "logo": "soundcloud", "action": {"open": "https://soundcloud.com"}}
    ]
   },
   {

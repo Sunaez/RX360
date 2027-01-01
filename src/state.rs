@@ -77,6 +77,8 @@ pub enum TileAction {
     /// Who is using the dashboard.
     Profiles,
     Youtube,
+    /// The music player, which this launcher can install.
+    Liner,
     Browser,
     Personalise,
     /// One of the menus of the settings.
@@ -456,6 +458,10 @@ pub enum Effect {
     Browser,
     /// Look for VacuumTube on this PC.
     TubeLook,
+    /// Get Liner and install it.
+    GetLiner,
+    /// Look again which apps there are.
+    FindApps,
     UpdateCheck,
     UpdateDownload(String),
     UpdateInstall(PathBuf),
@@ -584,6 +590,9 @@ pub struct State {
     pub friends: Friends,
     pub achievements: crate::achievements::Achievements,
     pub tube: Tube,
+    pub liner: crate::liner::Liner,
+    /// The app the user went to get somewhere else. Until it is there, it is looked for when they are back.
+    pub looking: Option<String>,
     pub update: crate::update::Update,
     pub player: Player,
     /// The Steam account of whoever uses this PC.
@@ -695,6 +704,8 @@ impl State {
             friends: Friends::default(),
             achievements: Default::default(),
             tube: Tube::default(),
+            liner: Default::default(),
+            looking: None,
             update: Default::default(),
             player: Player::default(),
             profile: None,
@@ -786,6 +797,8 @@ impl State {
 
     /// The apps on this PC, joined by the dashboard's own.
     pub fn set_apps(&mut self, mut apps: Vec<Game>) {
+        self.looking.take_if(|n| apps.iter().any(|a| a.title.eq_ignore_ascii_case(n)));
+        apps.extend(self.liner.unlisted(&apps));
         let mut names: std::collections::HashSet<String> = apps.iter().map(|a| a.title.to_lowercase()).collect();
         let mut web = vec![];
         for t in self.layout.tabs.iter().flat_map(|t| &t.tiles) {
@@ -808,6 +821,11 @@ impl State {
         self.scanning_apps = false;
         self.refresh();
         self.leave_empty_tiles();
+    }
+
+    /// The user gets this app somewhere else, so it may be there when they are back.
+    pub(crate) fn look_for(&mut self, app: &str) {
+        self.looking = Some(app.into());
     }
 
     fn with_opened(&self, v: &mut [Game]) {
@@ -991,8 +1009,8 @@ impl State {
     /// Apps that were put in place of a tile that is no longer there get one of the others.
     fn keep_changed_tiles(&mut self) {
         let Some(tab) = self.layout.tabs.iter().find(|t| t.key == "apps") else { return };
-        for old in ["apps.store", "apps.downloads", "apps.screens", "apps.news", "apps.settings"] {
-            if tab.tiles.iter().any(|t| t.id == old) || !self.book.tiles.contains_key(old) {
+        for old in ["apps.store", "apps.downloads", "apps.screens", "apps.news", "apps.settings", "music.tidal", "music.bandcamp"] {
+            if self.layout.tabs.iter().flat_map(|t| &t.tiles).any(|t| t.id == old) || !self.book.tiles.contains_key(old) {
                 continue;
             }
             let free = tab.tiles.iter().find(|t| matches!(t.action, TileAction::RecentApp(1..)) && !self.book.tiles.contains_key(&t.id));
@@ -1031,14 +1049,24 @@ impl State {
 
     /// The tile of the service that is playing, if it has one in this section.
     fn playing_tile(&self, tab: usize) -> Option<usize> {
-        let plain = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
         let tab = Some(&self.layout.tabs[tab]).filter(|t| t.key == "music")?;
-        let app = Some(plain(&self.song_now()?.app)).filter(|a| !a.is_empty())?;
+        let app = &self.song_now()?.app;
         tab.tiles.iter().position(|t| match (self.tile_item(t), self.swapped(t)) {
-            (Some(r), _) => plain(&self.item(r).title) == app,
-            (None, Some(w)) => plain(&w.label) == app,
-            _ => plain(&t.label) == app,
+            (Some(r), _) => self.has_song(self.item(r)),
+            (None, Some(w)) => same_name(&w.label, app),
+            _ => same_name(&t.label, app),
         })
+    }
+
+    /// Whether the song that is playing, or that was stopped, is from this app or website. A browser does not say from
+    /// which website it is, so that is only known while a single one is open.
+    pub fn has_song(&self, g: &Game) -> bool {
+        let Some(song) = self.player.song.as_ref().filter(|s| !s.title.is_empty()) else { return false };
+        let only = || {
+            let mut sites = self.live.open.iter().filter(|o| o.app && o.target.as_deref().is_some_and(|t| t.starts_with("http")));
+            sites.next().is_some_and(|o| o.target.as_ref() == Some(&g.target)) && sites.next().is_none()
+        };
+        same_name(&g.title, &song.app) || g.source == Source::Web && crate::recall::is_browser(&song.app) && only()
     }
 
     /// The song a tile shows. It is on the service that plays it, or on the large tile if that is not there.
@@ -1046,7 +1074,11 @@ impl State {
         let song = self.song_now()?;
         let i = self.layout.tabs.iter().position(|x| x.key == "music" && x.tiles.iter().any(|x| x.id == t.id))?;
         let tiles = &self.layout.tabs[i].tiles;
-        let n = self.playing_tile(i).unwrap_or_else(|| largest(&tiles.iter().map(|t| t.rect).collect::<Vec<_>>()));
+        let n = self.playing_tile(i).or_else(|| {
+            let n = largest(&tiles.iter().map(|t| t.rect).collect::<Vec<_>>());
+            // Liner could not be got if something else was on its tile.
+            (tiles[n].action != TileAction::Liner || self.tile_item(&tiles[n]).is_some() || self.swapped(&tiles[n]).is_some()).then_some(n)
+        })?;
         (tiles[n].id == t.id).then_some(song)
     }
 
@@ -1061,7 +1093,11 @@ impl State {
 
     /// Whether what is playing can be seen on the dashboard, or is one step away.
     pub fn wants_song(&self) -> bool {
-        self.screens.is_empty() && self.layout.tabs.iter().position(|t| t.key == "music").is_some_and(|i| i.abs_diff(self.tab) <= 1)
+        if let Some(s) = self.screens.last() {
+            // Its buttons are there.
+            return matches!(s, Screen::Details(d) if d.music);
+        }
+        self.layout.tabs.iter().position(|t| t.key == "music").is_some_and(|i| i.abs_diff(self.tab) <= 1)
     }
 
     /// The game or app a tile stands for.
@@ -1074,6 +1110,7 @@ impl State {
             TileAction::RecentGame(n) => self.recent_of(false, *n),
             TileAction::RecentApp(n) => self.recent_app(*n),
             TileAction::Youtube => self.find(YOUTUBE),
+            TileAction::Liner => self.liner_app(),
             // The app itself, if it is installed, rather than its website.
             TileAction::Open(u) => self.find(u).or_else(|| {
                 let same = |g: &Game| u.starts_with("http") && g.title.eq_ignore_ascii_case(&t.label);
@@ -1089,7 +1126,7 @@ impl State {
 
     /// Whether another app can take this tile's place.
     pub fn can_swap(&self, tab: usize, t: &Tile) -> bool {
-        matches!(self.layout.tabs[tab].key.as_str(), "media" | "music" | "apps") && matches!(t.action, TileAction::Open(_) | TileAction::Youtube | TileAction::Browser | TileAction::RecentApp(1..))
+        matches!(self.layout.tabs[tab].key.as_str(), "media" | "music" | "apps") && matches!(t.action, TileAction::Open(_) | TileAction::Youtube | TileAction::Liner | TileAction::Browser | TileAction::RecentApp(1..))
     }
 
     /// Tiles for friends are only there while there is a friend to show.
@@ -1456,6 +1493,7 @@ impl State {
             TileAction::Friend(n) => self.chat(n),
             TileAction::Profiles => self.open_people(now),
             TileAction::Youtube => self.youtube(now),
+            TileAction::Liner => self.liner(now),
             TileAction::Browser => self.fx.push(Effect::Browser),
             TileAction::Personalise => self.open_page(Page::Personalise, now),
             TileAction::Settings(p) => self.open_page(p, now),
@@ -1734,6 +1772,13 @@ fn shows_last(t: &Tile) -> bool {
 }
 
 /// The tile at the top left.
+/// Whether these are names of the same app, however they are written.
+fn same_name(a: &str, b: &str) -> bool {
+    let plain = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+    let a = plain(a);
+    !a.is_empty() && a == plain(b)
+}
+
 /// The first of the largest.
 fn largest(rects: &[[f64; 4]]) -> usize {
     let size = |i: usize| rects[i][2] * rects[i][3];
@@ -2048,31 +2093,105 @@ pub(crate) mod tests {
         let mut s = state();
         let song = |app: &str, playing| Some(Song { title: "One".into(), app: app.into(), playing, ..Default::default() });
         let shown = |s: &State| -> Vec<String> { s.layout.tabs.iter().flat_map(|t| &t.tiles).filter(|t| s.song_on(t).is_some()).map(|t| t.id.clone()).collect() };
-        let big = at(&s, "music.ytmusic").rect;
+        s.set_apps(vec![app("Liner", 0)]);
+        let big = at(&s, "music.liner").rect;
         assert!(s.set_player(song("Apple Music", true), None, 1.0) && !s.set_player(song("Apple Music", true), None, 1.5), "the same song plays on");
         assert_eq!((shown(&s), at(&s, "music.apple").rect), (vec!["music.apple".to_string()], big));
         // Browsers and the like do not say which service it is.
         s.set_player(song("Chrome", true), None, 2.0);
-        assert_eq!(shown(&s), ["music.ytmusic"]);
+        assert_eq!(shown(&s), ["music.liner"]);
         // While the section is in view it only shows the song, and nothing moves.
         let tab = s.layout.tabs.iter().position(|t| t.key == "music").unwrap();
         s.go_tab(tab, 3.0);
-        s.set_player(song("TIDAL", true), None, 9.0);
-        assert_eq!((shown(&s), at(&s, "music.ytmusic").rect), (vec!["music.tidal".to_string()], big));
-        s.set_player(song("TIDAL", false), None, 10.0);
+        s.set_player(song("SOUNDCLOUD", true), None, 9.0);
+        assert_eq!((shown(&s), at(&s, "music.liner").rect), (vec!["music.soundcloud".to_string()], big));
+        s.set_player(song("SOUNDCLOUD", false), None, 10.0);
         assert!(shown(&s).is_empty(), "only what is playing now");
         assert!(s.wants_song());
         s.go_tab(0, 11.0);
         assert!(!s.wants_song(), "nobody can see it from here");
+        // Before Liner is here, its tile stays free, as it could not be got otherwise.
+        s.set_apps(vec![]);
+        s.set_player(song("Chrome", true), None, 12.0);
+        assert!(shown(&s).is_empty());
+    }
+
+    #[test]
+    fn a_song_in_a_browser_is_of_the_website_that_is_open() {
+        use crate::{guide::Song, play::Open};
+        let mut s = state();
+        s.set_apps(vec![]);
+        let site = |url: &str, w: isize| Open { title: url.into(), target: Some(url.into()), app: true, shared: true, windows: vec![w] };
+        let tile = |s: &State| s.layout.tabs.iter().flat_map(|t| &t.tiles).find(|t| s.song_on(t).is_some()).map(|t| t.id.clone());
+        let play = |s: &mut State, app: &str| _ = s.set_player(Some(Song { title: "One".into(), app: app.into(), playing: true, ..Default::default() }), None, 1.0);
+        s.set_open(vec![site("https://music.youtube.com", 6)], None, false, 1.0);
+        for browser in ["Google Chrome", "Microsoft Edge", "MSEdge", "Firefox", "Opera GX Browser"] {
+            play(&mut s, browser);
+            assert_eq!(tile(&s).as_deref(), Some("music.ytmusic"), "{browser}");
+        }
+        assert_eq!(at(&s, "music.ytmusic").rect, s.made[4][2], "it has the large tile");
+        play(&mut s, "VLC");
+        assert_eq!(tile(&s), None, "that is no browser");
+        // With a second one it could be either.
+        s.set_open(vec![site("https://music.youtube.com", 6), site("https://www.twitch.tv", 7)], None, false, 2.0);
+        play(&mut s, "Firefox");
+        assert_eq!(tile(&s), None);
+    }
+
+    #[test]
+    fn what_plays_can_be_paused_from_its_details() {
+        use crate::guide::{MediaKey, Song};
+        let mut s = state();
+        s.set_apps(vec![app("Spotify", 0)]);
+        let song = |playing| Some(Song { title: "One".into(), app: "Spotify".into(), playing, ..Default::default() });
+        let tab = s.layout.tabs.iter().position(|t| t.key == "music").unwrap();
+        let rows = |s: &State| {
+            let Some(Screen::Details(d)) = s.screens.last() else { panic!() };
+            s.details_rows(d).into_iter().map(|r| r.0).collect::<Vec<_>>()
+        };
+        let open = |s: &mut State, id: &str| {
+            s.screens.clear();
+            s.go_tab(tab, 2.0);
+            s.set_focus(s.layout.tabs[tab].tiles.iter().position(|t| t.id == id).unwrap(), 2.0);
+            s.input(Action::Details, 3.0);
+        };
+        open(&mut s, "music.spotify");
+        assert!(!rows(&s).contains(&"Next Song".into()), "nothing plays");
+        s.set_player(song(true), None, 4.0);
+        assert!(!rows(&s).contains(&"Next Song".into()), "nothing moves under the finger");
+        open(&mut s, "music.spotify");
+        assert_eq!(rows(&s)[..4], ["Open", "Pause", "Next Song", "Previous Song"]);
+        assert!(s.wants_song());
+        s.input(Action::Down, 5.0);
+        s.take_effects();
+        s.input(Action::Activate, 5.0);
+        assert!(s.take_effects().contains(&Effect::Media(MediaKey::PlayPause)) && s.screens.len() == 1);
+        s.set_player(song(false), None, 6.0);
+        assert_eq!(rows(&s)[1], "Resume");
+        // Something else has none of it, but its app can be got.
+        open(&mut s, "music.apple");
+        assert!(!rows(&s).contains(&"Next Song".into()));
+        let n = rows(&s).iter().position(|r| r == "Get the App").unwrap();
+        (0..n).for_each(|_| s.input(Action::Down, 7.0));
+        s.take_effects();
+        s.input(Action::Activate, 8.0);
+        assert!(s.take_effects().iter().any(|e| matches!(e, Effect::Open { target, .. } if target.starts_with("ms-windows-store://pdp/?ProductId=9PFH"))));
+        // It is looked for until it is there.
+        assert_eq!(s.looking.as_deref(), Some("Apple Music"));
+        s.set_apps(vec![app("Spotify", 0)]);
+        assert!(s.looking.is_some());
+        s.set_apps(vec![app("Apple Music", 0)]);
+        assert!(s.looking.is_none());
     }
 
     #[test]
     fn a_song_from_elsewhere_leads_to_what_plays_it() {
         use crate::{guide::Song, play::Open};
-        let music = |app: &str| {
+        let music = |by: &str| {
             let mut s = state();
+            s.set_apps(vec![app("Liner", 0)]);
             let tab = s.layout.tabs.iter().position(|t| t.key == "music").unwrap();
-            s.set_player(Some(Song { title: "One".into(), app: app.into(), playing: true, ..Default::default() }), None, 1.0);
+            s.set_player(Some(Song { title: "One".into(), app: by.into(), playing: true, ..Default::default() }), None, 1.0);
             s.go_tab(tab, 2.0);
             s.set_focus(s.layout.tabs[tab].tiles.iter().position(|t| s.song_on(t).is_some()).unwrap(), 2.0);
             s.take_effects();
@@ -2091,11 +2210,13 @@ pub(crate) mod tests {
         s.input(Action::Activate, 4.0);
         assert!(went(&mut s).is_empty());
         assert_eq!(s.guide.as_ref().map(|g| (g.page, g.over_game)), Some((crate::guide::MUSIC, false)));
-        // The website of the tile is open, so that is it.
+        // A website is open, so that is it.
         let mut s = music("Chrome");
         let site = "https://music.youtube.com";
-        s.set_apps(vec![]);
         s.set_open(vec![browser, Open { title: "YouTube Music".into(), target: Some(site.into()), app: true, shared: true, windows: vec![6] }], None, false, 3.0);
+        let tab = s.tab;
+        s.set_focus(s.layout.tabs[tab].tiles.iter().position(|t| s.song_on(t).is_some()).unwrap(), 3.0);
+        assert_eq!(id(&s), "music.ytmusic");
         s.input(Action::Activate, 4.0);
         assert_eq!(went(&mut s), [Effect::Enter { window: 6, hide: false }]);
         // A service with a tile of its own opens as ever.

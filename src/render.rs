@@ -249,6 +249,7 @@ fn texture(device: &wgpu::Device, queue: &wgpu::Queue, layout: &wgpu::BindGroupL
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     queue.write_texture(
         tex.as_image_copy(),
@@ -701,6 +702,7 @@ impl Renderer {
                         format: self.recipe.format,
                         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
                         view_formats: &[],
+                        texture_binding_view_dimension: None,
                     });
                     let v = t.create_view(&Default::default());
                     let entries = [wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&v) }];

@@ -107,6 +107,7 @@ pub fn run(args: &[String]) -> Res<()> {
         format,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let view = tex.create_view(&Default::default());
     let mut s = State::new(Layout::built_in(), Settings { gamertag: "Player One".into(), ..Default::default() }, 0.0);

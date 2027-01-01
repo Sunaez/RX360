@@ -333,6 +333,8 @@ fn xinput(shared: Shared, send: impl Fn(Event) -> bool) {
     let mut known: Option<Pads> = None;
     let mut batteries = Pads::default();
     let (mut look, mut check, mut active, mut came) = (0.0, 0.0, 0.0, 0.0);
+    // When the Guide button was last down.
+    let mut called = f64::MIN;
     // The controller that did something last, and one that was told to turn off, with the time it has for that.
     let mut used = None;
     let mut leaving: Option<(usize, f64)> = None;
@@ -367,6 +369,9 @@ fn xinput(shared: Shared, send: impl Fn(Event) -> bool) {
                         used = Some(i);
                         open &= send(Event::Action(a, i as u8 + 1));
                     });
+                    if pads[i].calls_guide() {
+                        called = now;
+                    }
                 }
                 // Unplugged with a button down: do not leave it held.
                 None => pads[i] = Pad::default(),
@@ -414,13 +419,16 @@ fn xinput(shared: Shared, send: impl Fn(Event) -> bool) {
         if !open {
             return;
         }
-        // 250 checks a second while in use, twice what the controller itself reports; far fewer
-        // when it is lying still or a game is running, when only the Guide matters.
+        // 250 checks a second while in use, twice what the controller itself reports; as many as it
+        // reports when it is lying still, so that the first press after a while does not wait either;
+        // far fewer when a game is running, when only the Guide matters. Once its button was pressed
+        // there, it may be pressed again at once, and a short press is over within 30 ms.
         std::thread::sleep(Duration::from_millis(match () {
             _ if last.iter().all(Option::is_none) => 500,
+            _ if !live && now - called < 3.0 => 8,
             _ if !live => 30,
             _ if now - active < 20.0 || pads.iter().any(Pad::repeating) => 4,
-            _ => 15,
+            _ => 8,
         }));
     }
 }

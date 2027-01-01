@@ -1,7 +1,7 @@
 //! The Guide: five sections of shortcuts over the dashboard or over a running game. The power menu is a
 //! window of its own to the user, and takes the Guide's place on the screen.
 use crate::{
-    anim::{Ease, Tween},
+    anim::{self, Ease, Tween},
     audio::Sound,
     friends::Stage,
     pad::Battery,
@@ -20,7 +20,8 @@ pub const MUSIC: usize = 3;
 pub const ROWS: usize = 7;
 pub const OPENING: f64 = 0.460;
 pub const CLOSING: f64 = 0.280;
-/// One press can arrive twice, from the controller and from the system. Count it once.
+/// One press can arrive twice, from the controller and from the system. Count it once. Two from the same one are two
+/// presses, however fast they come.
 const DEBOUNCE: f64 = 0.350;
 /// How long the bar of an almost empty battery is on, and off.
 const FLASH: f64 = 0.5;
@@ -179,6 +180,8 @@ pub struct Guide {
     pub control: Control,
     pub opened: f64,
     pub closing: Option<f64>,
+    /// When it last came back while it was closing, and for how long it had been closing then.
+    pub(crate) turned: (f64, f64),
     /// Hand the screen back to whatever was in front before.
     pub(crate) back_to_game: bool,
     pub shift: Tween,
@@ -186,6 +189,32 @@ pub struct Guide {
 }
 
 impl Guide {
+    fn new(over_game: bool, by: Option<u8>, now: f64) -> Self {
+        Self {
+            over_game,
+            by,
+            page: HOME,
+            sel: [0; PAGES],
+            inner: None,
+            what: None,
+            alone: false,
+            at: 0,
+            top: 0,
+            control: Control::Play,
+            opened: now,
+            closing: None,
+            turned: (now, 0.0),
+            back_to_game: false,
+            shift: Tween::fixed(0.0),
+            nudge: Tween::fixed(0.0),
+        }
+    }
+
+    /// For how long it has been closing. If it was called back meanwhile, that runs backwards from there.
+    pub fn gone_for(&self, now: f64) -> f64 {
+        self.closing.map_or_else(|| (self.turned.1 - (now - self.turned.0)).max(0.0), |c| now - c)
+    }
+
     /// The power menu is there, and nothing of the Guide.
     pub fn is_power(&self) -> bool {
         matches!(self.inner, Some(Inner::Power | Inner::Sure(_)))
@@ -419,15 +448,20 @@ impl State {
 
     /// Whether the Guide button opens the Guide now.
     pub(crate) fn can_open_guide(&self, now: f64) -> bool {
-        self.guide.is_none() && now - self.last_guide >= DEBOUNCE
+        self.guide.is_none() && !self.seen_twice(now)
+    }
+
+    fn seen_twice(&self, now: f64) -> bool {
+        let (at, by) = self.last_guide;
+        now - at < DEBOUNCE && by != self.seats.acting
     }
 
     /// Open the Guide, or close it if it is open.
     pub fn guide_press(&mut self, over_game: bool, now: f64) {
-        if now - self.last_guide < DEBOUNCE {
+        if self.seen_twice(now) {
             return;
         }
-        self.last_guide = now;
+        self.last_guide = (now, self.seats.acting);
         if self.joining.is_some() && self.guide.as_ref().is_some_and(|g| g.closing.is_none()) {
             // The game waits for an answer, and gets one.
             (self.osk, self.entry) = (None, None);
@@ -435,7 +469,7 @@ impl State {
         }
         (self.osk, self.entry) = (None, None);
         match &self.guide {
-            Some(g) if g.closing.is_some() => {}
+            Some(g) if g.closing.is_some() => self.call_guide_back(over_game, now),
             Some(_) => self.close_guide(true, now),
             None => {
                 self.open_guide(over_game, now);
@@ -444,25 +478,28 @@ impl State {
     }
 
     fn open_guide(&mut self, over_game: bool, now: f64) {
-        self.guide = Some(Guide {
-            over_game,
-            by: self.seats.acting,
-            page: HOME,
-            sel: [0; PAGES],
-            inner: None,
-            what: None,
-            alone: false,
-            at: 0,
-            top: 0,
-            control: Control::Play,
-            opened: now,
-            closing: None,
-            back_to_game: false,
-            shift: Tween::fixed(0.0),
-            nudge: Tween::fixed(0.0),
-        });
+        self.guide = Some(Guide::new(over_game, self.seats.acting, now));
         self.play(Sound::GuideOpen);
         self.fx.push(Effect::GuideShown { over_game });
+    }
+
+    /// The button was pressed while it closes. It comes back from where it is, in the window it has, and starts from
+    /// the beginning like any other. Not if it makes way for something else: that is what was asked for.
+    fn call_guide_back(&mut self, over_game: bool, now: f64) {
+        let on = |p: &u8| self.pads.is_none_or(|all| all.get(usize::from(*p) - 1).is_some_and(Option::is_some));
+        let Some(g) = self.guide.as_ref().filter(|g| g.over_game == over_game && (g.back_to_game || !over_game)) else { return };
+        if self.joining.is_some() || self.interlude.is_some() {
+            return;
+        }
+        let mut new = Guide::new(over_game, self.seats.acting.or(g.by).filter(on), now);
+        // The power menu and the questions look different, so after one of those it opens as usual.
+        if !g.is_window() {
+            // Where it moves faster, or not at all, it was out of sight sooner.
+            (new.opened, new.turned) = (g.opened, (now, g.gone_for(now).min(CLOSING / anim::pace())));
+        }
+        self.guide = Some(new);
+        self.play(Sound::GuideOpen);
+        self.fx.push(Effect::GuideBack);
     }
 
     /// Nothing but the question who is playing, over the game, for this controller.
@@ -558,7 +595,7 @@ impl State {
     /// Close it, and leave the dashboard to whoever had it.
     pub fn put_guide_away(&mut self, back_to_game: bool, now: f64) {
         let Some(g) = self.guide.as_mut().filter(|g| g.closing.is_none()) else { return };
-        g.closing = Some(now);
+        g.closing = Some(now - g.gone_for(now));
         g.back_to_game = back_to_game && g.over_game;
         self.play(Sound::GuideClose);
         // Something else came to the front, or their controller went. Xenia still asks in its own window.
@@ -583,7 +620,7 @@ impl State {
     }
 
     pub(crate) fn guide_moving(&self, now: f64) -> bool {
-        self.guide.as_ref().is_some_and(|g| g.closing.is_some() || now < g.opened + OPENING || self.joins() && self.join_times().1.is_some_and(|t| now < t + CLOSING) || !g.shift.done(now) || !g.nudge.done(now))
+        self.guide.as_ref().is_some_and(|g| g.closing.is_some() || g.gone_for(now) > 0.0 || now < g.opened + OPENING || self.joins() && self.join_times().1.is_some_and(|t| now < t + CLOSING) || !g.shift.done(now) || !g.nudge.done(now))
     }
 
     /// Which controller the Guide shows: the one used last, or the first there is.
@@ -847,13 +884,103 @@ mod tests {
         s.input(Action::Activate, now);
     }
 
+    fn is_open(s: &State) -> bool {
+        s.guide.as_ref().is_some_and(|g| g.closing.is_none())
+    }
+
     #[test]
     fn one_press_seen_twice_counts_once() {
         let mut s = open(false);
+        s.seats.acting = Some(1);
         s.guide_press(false, 5.02);
-        assert!(s.guide.as_ref().unwrap().closing.is_none());
+        assert!(is_open(&s), "the keyboard was first");
         s.guide_press(false, 6.0);
-        assert!(s.guide.as_ref().unwrap().closing.is_some());
+        s.seats.acting = None;
+        s.guide_press(false, 6.02);
+        assert!(!is_open(&s), "and now the controller");
+    }
+
+    #[test]
+    fn every_press_counts_however_fast_they_come() {
+        for (over, twice) in [(false, false), (true, false), (false, true), (true, true)] {
+            for every in [1, 4, 8, 12, 18, 30, 34, 42, 60, 110] {
+                let mut s = State::new(Layout::built_in(), Settings::default(), 0.0);
+                let (mut frame, mut gone, mut shown, mut left) = (600, 0.0, 0, 0);
+                for press in 1..=25 {
+                    for by in [Some(1), None].into_iter().take(if twice { 2 } else { 1 }) {
+                        s.seats.acting = by;
+                        s.guide_press(over, frame as f64 / 120.0 + if by.is_none() { 0.003 } else { 0.0 });
+                    }
+                    s.seats.acting = None;
+                    assert_eq!(is_open(&s), press % 2 == 1, "press {press}, one every {every} frames, over a game: {over}");
+                    for _ in 0..every {
+                        frame += 1;
+                        let now = frame as f64 / 120.0;
+                        s.tick(now);
+                        let g = s.guide.as_ref().map(|g| g.gone_for(now));
+                        // Nothing jumps, except that a new one starts anew.
+                        assert!(g.is_none_or(|g| g == 0.0 || (g - gone).abs() < 1.1 / 120.0), "{gone} and then {g:?}");
+                        gone = g.unwrap_or(0.0);
+                        let fx = s.take_effects();
+                        shown += fx.iter().filter(|e| matches!(e, Effect::GuideShown { over_game } if *over_game == over)).count();
+                        left += fx.iter().filter(|e| matches!(e, Effect::GuideGone { back_to_game } if *back_to_game == over)).count();
+                    }
+                }
+                assert_eq!(shown, left + 1, "a window for each that was not there any more");
+                // It closes in 34 frames, and is called back before that.
+                assert_eq!(shown, if every <= 30 { 1 } else { 13 }, "one every {every} frames");
+                s.tick(frame as f64 / 120.0 + 1.0);
+                assert!(is_open(&s) && s.wake(frame as f64 / 120.0 + 1.0) != Wake::Now, "and then it rests");
+            }
+        }
+    }
+
+    #[test]
+    fn called_back_it_starts_from_the_beginning() {
+        for over in [false, true] {
+            let mut s = open(over);
+            s.guide_page(PAGES - 1, 6.0);
+            s.input(Action::Down, 6.1);
+            s.guide_press(over, 7.0);
+            s.guide_press(over, 7.1);
+            let g = s.guide.as_ref().unwrap();
+            assert_eq!((g.page, g.row(), g.closing), (HOME, 0, None));
+            assert!((g.gone_for(7.1) - 0.1).abs() < 1e-9 && g.gone_for(7.2) < 1e-9, "from where it was");
+            // So does the power menu, which the button puts away like the Guide.
+            s.power_press(over, 8.0);
+            assert!(s.guide.as_ref().unwrap().is_power());
+            s.guide_press(over, 9.0);
+            s.guide_press(over, 9.1);
+            let g = s.guide.as_ref().unwrap();
+            assert!(!g.is_power() && is_open(&s) && g.opened == 9.1 && g.gone_for(9.1) == 0.0);
+        }
+    }
+
+    #[test]
+    fn it_does_not_come_back_in_the_way_of_something_else() {
+        // Another program came to the front, or something on the dashboard was chosen.
+        let mut s = open(true);
+        s.put_guide_away(false, 6.0);
+        s.guide_press(true, 6.1);
+        assert!(!is_open(&s));
+        s.tick(7.0);
+        s.guide_press(true, 7.1);
+        assert!(is_open(&s), "but it can be opened again");
+        // The dashboard is not what is in front any more.
+        let mut s = open(false);
+        s.put_guide_away(false, 6.0);
+        s.guide_press(true, 6.1);
+        assert!(!is_open(&s));
+        // Nobody could close it with a controller that is not there any more.
+        let mut s = State::new(Layout::built_in(), Settings::default(), 0.0);
+        s.set_pads(crate::pad::first([Some(Battery::Unknown)]), 4.0);
+        assert!(s.pad_acts(1, Action::Guide, 5.0));
+        s.guide_press(true, 5.0);
+        s.seats.acting = None;
+        s.set_pads(Default::default(), 6.0);
+        assert!(!is_open(&s));
+        s.guide_press(true, 6.1);
+        assert!(is_open(&s) && s.guide.as_ref().unwrap().by.is_none());
     }
 
     #[test]

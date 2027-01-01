@@ -1,4 +1,5 @@
-# Looks whether RX360 takes the controllers only while it is in front, as part of .github/workflows/build.yml.
+# Looks whether RX360 takes the controllers only while it is in front, and whether every press of the button for the
+# Guide counts, as part of .github/workflows/build.yml.
 # There is no controller on that machine, but with --debug RX360 writes down whenever it has them or not. It
 # presses keys for whatever is in front, so do not run it elsewhere.
 param([Parameter(Mandatory)] [string] $New, [string] $Pictures = 'pictures')
@@ -110,6 +111,17 @@ try {
     Start-Sleep 3
     Assert-Front 'Back from the Guide, with another program over that one' 'charmap'
     Assert-Pads 'After going back to the second program' $false
+    # However fast the button for the Guide is pressed, every press opens or closes it. All are odd numbers.
+    $open = $false
+    foreach ($case in @(9, 40), @(11, 40), @(7, 120), @(9, 120), @(5, 250), @(7, 250), @(5, 400), @(3, 400)) {
+        $times, $pause = $case
+        foreach ($i in 1..$times) { [Focus]::Press(0x11, 0x12, 0x47); Start-Sleep -Milliseconds $pause }
+        Start-Sleep 2
+        $open = -not $open
+        $when = "After $times presses, one every $($pause + 60) ms, the Guide is $(if ($open) { 'open' } else { 'closed' })"
+        Assert-Front $when $(if ($open) { 'rx360' } else { 'charmap' })
+        Assert-Pads $when $open
+    }
     if ($rx.HasExited) { throw "RX360 stopped with code $($rx.ExitCode)" }
     if (-not (Read-Log | Where-Object { $_ -match 'it was not as it was said to be' })) { $wrong.Add('The wrong message was not noticed') }
 } finally {

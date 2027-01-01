@@ -121,6 +121,12 @@ impl Pad {
         self.moving.dir.is_some() || self.paging.dir.is_some() || matches!(self.guide, Some((_, false)))
     }
 
+    /// The Guide button is down, or what stands in for it.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn calls_guide(&self) -> bool {
+        self.guide.is_some()
+    }
+
     /// `live` is false while a game has the controller. Only the Guide works then, and a button
     /// already down when the launcher returns has to be let go before it counts.
     pub fn update(&mut self, s: &Snap, now: f64, live: bool, mut send: impl FnMut(Action)) {

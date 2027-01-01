@@ -576,13 +576,7 @@ fn tile_face(l: &mut Layer, s: &State, pics: Pictures, t: &Tile, g: &Group, r: [
         }
         return;
     }
-    let coming = match t.action {
-        TileAction::Liner if swap.is_none() => s.liner.stage.says(crate::liner::NAME).zip(s.liner.stage.part()),
-        TileAction::Youtube if swap.is_none() => s.tube.stage.says("YouTube").zip(s.tube.stage.part()),
-        _ => None,
-    };
     let label = match (swap, item) {
-        _ if let Some((says, _)) = &coming => says.clone().into(),
         (Some(w), i) => i.map_or(w.label.as_str(), |i| i.1.title.as_str()).into(),
         (None, Some((_, i))) if recent && t.label.is_empty() => i.title.as_str().into(),
         _ if t.label.is_empty() => offer.as_ref().map_or("".into(), |o| tr(o.0)),
@@ -635,18 +629,13 @@ fn tile_face(l: &mut Layer, s: &State, pics: Pictures, t: &Tile, g: &Group, r: [
         l.tinted(g, [x + (w - k) / 2.0, iy, k, k], icon, WHITE);
     }
     let sign = match t.action {
-        TileAction::Youtube if swap.is_none() && coming.is_none() && s.tube.update().is_some_and(|v| v != s.settings.tube_skip) => Some("Update"),
-        TileAction::Liner if swap.is_none() && item.is_none() && !s.scanning_apps && coming.is_none() => Some("Get"),
+        TileAction::Youtube if swap.is_none() && s.tube.update().is_some_and(|v| v != s.settings.tube_skip) => Some("Update"),
+        TileAction::Liner if swap.is_none() && item.is_none() && !s.scanning_apps => Some("Get"),
         _ => None,
     };
     if let Some(sign) = sign {
         l.round(g, [x + w - 87.0, y + 9.0, 78.0, 26.0], [0.0, 0.0, 0.0, 0.55], 13.0);
         l.text(g, sign, 16.0, 600, WHITE, x + w - 87.0, y + 11.0, Align::Centre, 78.0, 1);
-    }
-    if let Some((_, part)) = coming {
-        let bar = [x + 13.0, y + h - 8.0, w - 26.0, 4.0];
-        l.round(g, bar, [1.0, 1.0, 1.0, 0.3], 2.0);
-        l.round(g, [bar[0], bar[1], (bar[2] * part).max(4.0), 4.0], WHITE, 2.0);
     }
     if let Some(v) = s.tile_value(&t.action) {
         l.text(g, v, 16.0, 600, grey(1.0, 0.85), x + 13.0, y + 8.0, Align::Right, w - 26.0, 1);

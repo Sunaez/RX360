@@ -48,11 +48,9 @@ The files are not signed, because that needs a paid certificate, so Windows does
 warn about them. Version 0.6.1 was stopped by Microsoft Defender as `Behavior:Win32/Execution.A!ml`, which is a
 guess by a computer model from what a program does. Versions from 0.6.2 on do not do the things most like it:
 
-- It runs an installer only in two cases. One is to **update itself, after you choose Update now**: `RX360.msi` from this
-  project's releases, checked against the release's `SHA256SUMS.txt`, with Windows' own progress window. The other is
-  **after you choose Get YouTube, its Update now, or Get Liner**: the installer of VacuumTube or Liner, from that project's
-  own releases on GitHub, checked against the checksum there. Their questions need a mouse, so they are left out, and a new
-  program is installed for your user only. Neither is made or checked by RX360. RX360 never starts hidden commands.
+- It runs an installer only to **update itself, after you choose Update now**: `RX360.msi` from this project's releases, checked
+  against the release's `SHA256SUMS.txt`, with Windows' own progress window. For YouTube and Liner it only opens their download
+  pages in your browser, and you install them yourself. RX360 never starts hidden commands.
 - It **never changes what starts with Windows** unless you say so, and then only through the ordinary list
   of startup apps in Task Manager.
 - It does not read Windows' record of the programs you open, and does not make up key presses.
@@ -276,13 +274,11 @@ the PlayStation Store are not supported yet.
 
 The YouTube tile opens [VacuumTube](https://github.com/shy1132/VacuumTube), which shows YouTube's
 television layout and works with a controller. It is a separate program by shy1132 under the MIT licence.
-RX360 does not contain it. If you do not have it, pressing the tile asks whether to get it. RX360 then downloads it from
-VacuumTube's releases on GitHub, about 240 MB, checks it and installs it, with the progress on the tile, and opens it. You
-can also choose YouTube's website, or the download page to install it yourself.
+RX360 does not contain, download or install it. If you do not have it, pressing the tile offers its download page on GitHub.
+Choose `VacuumTube-Setup.exe` there, about 240 MB, install it, and press the tile again. You can also choose YouTube's website.
 
-If you have it, RX360 looks for a newer version each time it starts. If there is one, pressing the tile offers
-to update it in the same way. You can also keep the one you have, or skip that version. RX360 never updates it while it is
-open, and you uninstall it in Windows Settings > Apps.
+If you have it, RX360 looks for a newer version each time it starts. If there is one, pressing the tile offers the download page
+again. You can also keep the one you have, or skip that version. You uninstall it in Windows Settings > Apps.
 
 ## Music
 
@@ -290,9 +286,9 @@ open, and you uninstall it in Windows Settings > Apps.
 X on it and choose Use Another App Here.
 
 [Liner](https://github.com/tryliner/desktop) is a music player with lyrics that plays from YouTube Music. It is a separate
-program by the Liner project, free for personal use, and needs a Liner account. If you do not have it, pressing its tile asks
-whether to get it. RX360 then downloads it from Liner's releases on GitHub, about 160 MB, checks it and installs it, with the
-progress on the tile, and opens it. After that Liner keeps itself up to date, and you uninstall it in Windows Settings > Apps.
+program by the Liner project, free for personal use, and needs a Liner account. If you do not have it, pressing its tile offers
+its download page on GitHub. Choose `Liner-Setup` there, about 160 MB, install it, and press the tile again. After that Liner
+keeps itself up to date, and you uninstall it in Windows Settings > Apps.
 RX360 does not contain it or its logo. Its pages say nothing about working with a controller.
 
 The others open their app if it is installed, and their website in a window of its own if not. X > Get the App opens the page
@@ -625,7 +621,7 @@ Merging one of them releases a new version like any other change.
 | `accounts.rs` | whose Steam account it is, and the form for a new profile |
 | `pack.rs` | a profile as one file, for another PC |
 | `friends.rs` | Steam friends |
-| `setup.rs`, `tube.rs`, `liner.rs` | getting a program and running its installer; YouTube through VacuumTube; Liner |
+| `tube.rs`, `liner.rs` | YouTube through VacuumTube; Liner |
 | `scene.rs`, `screens.rs` | state and time to quads and text |
 | `render.rs`, `common.wgsl`, `shader.wgsl`, `pattern.wgsl` | draws them with wgpu; the patterns behind them have a shader of their own |
 | `images.rs`, `brands.rs` | decodes pictures on worker threads; service logos |
@@ -658,10 +654,10 @@ Merging one of them releases a new version like any other change.
 ## Credits
 
 - [DashX360](https://github.com/ZivvoZ/dashx360) by zivvoz: the layout, timings and focus rules followed here.
-- [VacuumTube](https://github.com/shy1132/VacuumTube) by shy1132, MIT licence: YouTube. It is downloaded on
-  your PC if you want it.
-- [Liner](https://github.com/tryliner/desktop) by the Liner project, free for personal use under a licence of its own: music. It
-  is downloaded on your PC if you want it.
+- [VacuumTube](https://github.com/shy1132/VacuumTube) by shy1132, MIT licence: YouTube. You
+  download it yourself if you want it.
+- [Liner](https://github.com/tryliner/desktop) by the Liner project, free for personal use under a licence of its own: music.
+  You download it yourself if you want it.
 - [Simple Icons](https://simpleicons.org), CC0: the logos of services.
 - [Tabler Icons](https://tabler.io/icons), MIT licence, copyright (c) 2020-2026 Paweł Kuna: the Disney+ logo.
 - Sounds: [KDE Ocean](https://invent.kde.org/plasma/ocean-sound-theme) (CC BY-SA 4.0), [Ubuntu Yaru](https://github.com/ubuntu/yaru) (CC BY-SA 4.0) and Android (Apache 2.0).

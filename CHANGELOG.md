@@ -9,6 +9,9 @@ there instead.
   dashboard that was hidden. So it went on moving and making sounds until you clicked on something. It now gives them to the desktop.
 - **The battery of a DualSense, DualSense Edge or DualShock 4** is in the Guide if you use it with
   [WinSenseController](https://github.com/Sunaez/WinSense-Controller). Nothing has to be set for that.
+- **You install YouTube and Liner yourself.** Their tiles open the download page in your browser, also for a newer VacuumTube, and
+  RX360 no longer downloads or runs their installers. Microsoft Defender sometimes took RX360 for malware around the time that it
+  did. What you have installed already keeps working.
 
 ## 0.9.5
 

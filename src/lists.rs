@@ -125,10 +125,8 @@ pub enum Answer {
     /// VacuumTube's own page.
     TubePage,
     TubeSite,
-    GetTube,
     OpenYoutube,
     SkipUpdate,
-    GetLiner,
     LinerPage,
     /// Of RX360 itself.
     UpdateNow,
@@ -479,8 +477,6 @@ impl State {
                     Answer::Nothing => {}
                     Answer::TubePage => self.youtube_page(now),
                     Answer::TubeSite => self.youtube_site(now),
-                    Answer::GetTube => self.get_youtube(now),
-                    Answer::GetLiner => self.get_liner(),
                     Answer::LinerPage => self.liner_page(now),
                     Answer::UpdateNow => self.download_update(now),
                     Answer::UpdatePage | Answer::UpdateNotes => self.update_page(),

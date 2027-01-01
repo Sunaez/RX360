@@ -247,11 +247,10 @@ fn answer(dir: &Path, kept: &Kept, a: &Answers) -> Result<Vec<Pick>, String> {
     // The window of Xenia listens to controllers as well, so whoever chose has to have let go of the button.
     let since = Instant::now();
     while crate::input::touched() && since.elapsed().as_secs() < 3 {
-        std::thread::sleep(Duration::from_millis(20));
+        std::thread::sleep(Duration::from_millis(4));
     }
+    signin::goes_on(&x.content);
     crate::platform::let_go();
-    // It may not even have got to opening it, and goes on from standing still.
-    std::thread::sleep(Duration::from_millis(400));
     signin::answer(&x.content, a, signin::PATIENCE, &mut crate::platform::Keys(a.window))
 }
 
@@ -327,9 +326,8 @@ fn wait(child: &mut Child, target: &str, asked: &mpsc::Receiver<usize>, asks: im
         match asked.recv_timeout(step) {
             Ok(n) => {
                 note!(Info, "xbox.signin", "the game asks who is playing"; game = target, players = n);
-                // What was pressed for it may have got to the game sooner than to RX360, which looks for that less
-                // often. It has to be known who it was.
-                std::thread::sleep(Duration::from_millis(80));
+                // What was pressed for it may have got to the game sooner than to RX360. It has to be known who it was.
+                crate::input::look();
                 asks(n);
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}

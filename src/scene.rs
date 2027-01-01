@@ -734,8 +734,21 @@ pub fn upcoming(s: &State, pics: Pictures) -> Vec<Layers> {
             }
             out
         })
-        .chain([next_screens(s)])
+        .chain([next_screens(s), people(s, pics)])
         .collect()
+}
+
+/// Everyone's pictures, as they are on the cards when a game asks who is playing.
+fn people(s: &State, pics: Pictures) -> Layers {
+    let mut out = layers(s);
+    let g = Group { x: 0.0, y: 0.0, s: 1.0, a: 1.0, clip: HUGE };
+    for p in &s.people.list {
+        let own = (p.id == s.people.current).then(|| pics("gamer")).flatten();
+        gamer(&mut out[0], s, &g, [0.0, 0.0, JOIN.0, JOIN.0], own.or_else(|| p.picture.as_ref().map(|p| p.to_string_lossy().into_owned())));
+    }
+    out[0].image(&g, [0.0, 0.0, 24.0, 24.0], "logo:steam".into());
+    out[0].image(&g, [0.0, 0.0, JOIN.0 * 0.42, JOIN.0 * 0.42], "icon:plus".into());
+    out
 }
 
 fn next_screens(s: &State) -> Layers {
@@ -1270,9 +1283,12 @@ fn pad_ball(l: &mut Layer, g: &Group, x: f64, y: f64, k: f64, pad: Option<u8>) {
 fn join(l: &mut Layer, s: &State, gd: &Guide, pics: Pictures, now: f64) {
     let (t, gone) = (now - gd.opened, gd.closing.map_or(0.0, |c| now - c));
     let full = Group { x: 0.0, y: 0.0, s: 1.0, a: Ease::CubicOut.at(t / 0.110) * (1.0 - Ease::SineIn.at(gone / 0.165)), clip: HUGE };
-    // Xenia has a window open there that asks the same.
-    l.fill(&full, HUGE, [0.0, 0.0, 0.0, 0.85]);
-    let g = &full.zoomed(0.92 + 0.08 * Ease::CubicOut.at(t / OPENING), 640.0, 320.0);
+    // Xenia has a window open there that asks the same. Until that is gone it stays dark, also without the cards.
+    l.fill(&full, HUGE, [0.0, 0.0, 0.0, 0.92]);
+    let (came, left) = s.join_times();
+    let (t, left) = (now - came.max(gd.opened), left.map_or(0.0, |t| now - t));
+    let cards = Ease::CubicOut.at(t / 0.110) * (1.0 - Ease::SineIn.at(left / 0.140));
+    let g = &Group { a: full.a * cards, ..full.zoomed(0.95 + 0.05 * Ease::CubicOut.at(t / 0.2) - 0.03 * Ease::SineIn.at(left / 0.140), 640.0, 320.0) };
     let strong = s.settings.high_contrast;
     let (page, card, ink, soft, edge) = if strong { (hex(0), hex(0), WHITE, WHITE, grey(1.0, 0.6)) } else { (hex(0xEEF1F2), WHITE, hex(0x33383C), hex(0x667076), hex(0xCBD2D6)) };
     let cards = s.join_cards();
@@ -1290,7 +1306,8 @@ fn join(l: &mut Layer, s: &State, gd: &Guide, pics: Pictures, now: f64) {
     pad_ball(l, g, x + 13.0, y + 9.0, 32.0, s.join_pad());
     l.text(g, "Sign In", 23.0, 400, WHITE, x + 56.0, y + 9.0, Align::Left, w - 74.0, 1);
 
-    let busy = s.join_waits();
+    // When nobody signs in, they go the way they are.
+    let busy = s.join_waits() && s.join_times().1.is_none();
     // With the next controller, they come in from the side.
     let body = &g.moved(gd.shift.at(now), 0.0);
     // The one that is selected comes last, as it is over the others.

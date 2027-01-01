@@ -105,6 +105,8 @@ pub struct Pad {
     rt: bool,
     /// Back and Start were pressed together, so letting them go means nothing.
     chord: bool,
+    /// A game had the controller when it was looked at last.
+    away: bool,
     /// Since when the Guide button, or Back and Start, are down, and whether that was long enough already.
     guide: Option<(f64, bool)>,
     left_dir: Option<Action>,
@@ -122,6 +124,8 @@ impl Pad {
     /// `live` is false while a game has the controller. Only the Guide works then, and a button
     /// already down when the launcher returns has to be let go before it counts.
     pub fn update(&mut self, s: &Snap, now: f64, live: bool, mut send: impl FnMut(Action)) {
+        // What is down the first time may have been pressed in the game, between two looks.
+        let live = !std::mem::replace(&mut self.away, !live) && live;
         let pressed = s.buttons & !self.was;
         let released = self.was & !s.buttons;
         self.was = s.buttons;
@@ -264,6 +268,20 @@ mod tests {
             assert_eq!(play(&mut p, btn(b), 1.3, true), []);
             assert_eq!(play(&mut p, btn(0), 1.4, true), [a], "pressed again it counts");
         }
+    }
+
+    #[test]
+    fn what_was_pressed_in_a_game_just_before_rx360_came_does_nothing() {
+        for b in [A, B, START, RIGHT] {
+            let mut p = Pad::default();
+            assert_eq!(play(&mut p, btn(0), 1.0, false), []);
+            assert_eq!(play(&mut p, btn(b), 1.03, true), [], "nobody saw it go down");
+            assert_eq!(play(&mut p, btn(0), 1.1, true), []);
+        }
+        let mut p = Pad::default();
+        play(&mut p, btn(0), 1.0, false);
+        play(&mut p, btn(0), 1.03, true);
+        assert_eq!(play(&mut p, btn(A), 1.04, true), [Action::Activate]);
     }
 
     #[test]

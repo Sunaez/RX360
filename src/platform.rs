@@ -307,6 +307,8 @@ pub fn hurry(_: bool) {}
 /// program in the background, unless it shares its input state with the one in front.
 #[cfg(windows)]
 pub fn take_front(w: &winit::window::Window) {
+    // A game that was on its way to the front just now is not any more.
+    RESUMED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     to_front(handle(w) as _);
 }
 
@@ -531,6 +533,10 @@ pub fn steam_user() -> Option<u64> {
     crate::library::last_user(&std::fs::read_to_string(steam_dir()?.join("config/loginusers.vdf")).ok()?)
 }
 
+/// Goes up with everything that is put in front, as only the last of them should stay there.
+#[cfg(windows)]
+static RESUMED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 /// Bring back a window, even one that was minimised or left behind other windows, and see to it that
 /// it stays: when the Guide's window goes, Windows may put the dashboard in front instead.
 #[cfg(windows)]
@@ -549,6 +555,8 @@ pub fn resume(window: isize) {
             }
         }
     }
+    use std::sync::atomic::Ordering::Relaxed;
+    let turn = RESUMED.fetch_add(1, Relaxed) + 1;
     // At once, while this program is in front and so may choose what comes next.
     go(window, false);
     if is_desktop(window) {
@@ -558,6 +566,10 @@ pub fn resume(window: isize) {
         let mut held = 0;
         for i in 0..30 {
             std::thread::sleep(std::time::Duration::from_millis(50));
+            // There is a Guide again, or another game.
+            if RESUMED.load(Relaxed) != turn {
+                return;
+            }
             // SAFETY: no pointers but our own.
             let (front, ours) = unsafe {
                 if IsWindow(window as _) == 0 {
@@ -639,12 +651,14 @@ impl crate::xbox::signin::Window for Keys {
 fn press(window: isize, key: crate::xbox::signin::Key) -> bool {
     use crate::xbox::signin::Key;
     use windows_sys::Win32::UI::{
-        Input::KeyboardAndMouse::{MAPVK_VK_TO_VSC, MapVirtualKeyW, VK_DOWN, VK_HOME, VK_LEFT, VK_RETURN, VK_TAB},
+        Input::KeyboardAndMouse::{MAPVK_VK_TO_VSC, MapVirtualKeyW, VK_DOWN, VK_END, VK_HOME, VK_LEFT, VK_RETURN, VK_RIGHT, VK_TAB},
         WindowsAndMessaging::{IsWindow, PostMessageW, WM_CHAR, WM_KEYDOWN, WM_KEYUP},
     };
     let (vk, far) = match key {
         Key::Home => (VK_HOME, true),
+        Key::End => (VK_END, true),
         Key::Left => (VK_LEFT, true),
+        Key::Right => (VK_RIGHT, true),
         Key::Down => (VK_DOWN, true),
         Key::Tab => (VK_TAB, false),
         Key::Enter => (VK_RETURN, false),

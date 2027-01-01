@@ -39,7 +39,15 @@ pub struct Joining {
     /// The window of the game.
     window: isize,
     pub stage: Stage,
+    /// The game asked again as soon as this was cancelled.
+    again: bool,
+    /// Since when the cards are there, and since when they are not any more.
+    came: f64,
+    left: Option<f64>,
 }
+
+/// A game that asks again within this many seconds after it was cancelled does not take no for an answer.
+const AGAIN: f64 = 2.0;
 
 /// Someone to choose, or a place for someone new.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -62,16 +70,35 @@ impl State {
     /// The game that is running asks for so many players. `pressed` is the controller that was used last,
     /// which is the one Xenia goes by too.
     pub fn game_asks(&mut self, wanted: usize, pressed: Option<u8>, now: f64) {
-        if self.xbox.running.is_some() && self.joining.is_none() && now >= self.left_to_xenia {
+        // While somebody chooses it is the same question. Once Xenia is told, it is another.
+        if self.xbox.running.is_some() && self.joining.as_ref().is_none_or(|j| j.stage == Stage::Busy) && now >= self.left_to_xenia {
             self.asked = Some((wanted, pressed));
         }
     }
 
     /// Pass that on as soon as the game is what everybody looks at: it has to be in front, without a Guide.
     pub fn ask_for_game(&mut self, front: Option<isize>, now: f64) {
-        let Some((target, _)) = self.xbox.running.clone().filter(|_| self.asked.is_some() && self.guide.is_none() && !self.xbox_ending()) else { return };
+        let going = self.join_goes();
+        let Some((target, _)) = self.xbox.running.clone().filter(|_| self.asked.is_some() && (self.guide.is_none() || going) && !self.xbox_ending()) else { return };
+        // The window this was over is still there, and comes back.
+        let front = if going { self.live.front } else { front };
         let Some(window) = front.filter(|w| self.open_as(&target).is_some_and(|o| o.windows.contains(w))) else { return };
+        if let Some(g) = self.guide.as_mut().filter(|_| going) {
+            (g.closing, g.opened) = (None, now - crate::guide::OPENING);
+            // It may have been the Guide of somebody else.
+            self.step_back();
+        }
+        self.ask_who(target, window, now);
+    }
+
+    /// Whether the last question, or the Guide, is on its way out, back to the game.
+    pub(crate) fn join_goes(&self) -> bool {
+        self.joining.is_none() && self.guide.as_ref().is_some_and(|g| g.closing.is_some() && g.back_to_game)
+    }
+
+    fn ask_who(&mut self, target: String, window: isize, now: f64) {
         let Some((wanted, pressed)) = self.asked.take() else { return };
+        let again = now < std::mem::replace(&mut self.join_cancelled, f64::MIN) + AGAIN;
         let on = |p: u8| self.pads.is_none_or(|all| all.get(usize::from(p) - 1).is_some_and(Option::is_some));
         let pressed = pressed.filter(|&p| usize::from(p) <= SLOTS);
         let mut pads = vec![pressed];
@@ -84,10 +111,32 @@ impl State {
                 pads = vec![pressed];
             }
         }
-        note!(Info, "xbox.signin", "asking who is playing"; game = target, wanted = wanted, controllers = pads.len());
-        self.joining = Some(Joining { wanted, slot: slot(pressed), pad: pressed, pads, window, picks: vec![], cards: vec![], stage: Stage::Choosing });
+        note!(Info, "xbox.signin", "asking who is playing"; game = target, wanted = wanted, controllers = pads.len(), again = again);
+        self.joining = Some(Joining { wanted, slot: slot(pressed), pad: pressed, pads, window, picks: vec![], cards: vec![], stage: Stage::Choosing, again, came: now, left: None });
         self.leave_starting(now);
         self.ask_next(now);
+        if again {
+            self.say("The game asks again. Use the Guide button to leave", now);
+        }
+    }
+
+    /// Whether the Guide button opens the Guide, as the only way out of a game that asks again and again.
+    pub(crate) fn join_insists(&self) -> bool {
+        self.joining.as_ref().is_some_and(|j| j.again && j.stage == Stage::Choosing) && self.guide.as_ref().is_some_and(|g| g.closing.is_none())
+    }
+
+    /// Make place for the Guide. The question comes back when the game does.
+    pub(crate) fn put_off_joining(&mut self) {
+        if let Some(j) = self.joining.take() {
+            // However long they stay there, it is still the game that asks again and again.
+            (self.asked, self.join_cancelled) = (Some((j.wanted, j.pad)), f64::MAX);
+            (self.osk, self.entry, self.guide, self.toast) = (None, None, None, None);
+        }
+    }
+
+    /// Since when the cards are on the screen, and since when they are on their way out.
+    pub(crate) fn join_times(&self) -> (f64, Option<f64>) {
+        self.join_shown().map_or((0.0, None), |j| (j.came, j.left))
     }
 
     /// Ask about the first of the controllers that are left.
@@ -296,6 +345,10 @@ impl State {
             return self.ask_next(now);
         }
         j.stage = Stage::Busy;
+        if j.picks.is_empty() {
+            // Nobody has to wait for Xenia to see that it was cancelled.
+            (j.left, self.join_cancelled) = (Some(now), now);
+        }
         let (wanted, slot, window, picks) = (j.wanted, j.slot, j.window, j.picks.clone());
         if let Some((target, _)) = self.xbox.running.clone() {
             self.fx.push(Effect::Xbox(Ask::Answer(Box::new(Answers { target, window, wanted, slot, picks }))));
@@ -353,9 +406,15 @@ impl State {
             self.xbox.players.retain(|p| *p != who);
             self.xbox.players.push(who);
         }
-        self.end_joining();
-        if shown {
-            self.close_guide(true, now);
+        let window = self.joining.as_ref().map(|j| j.window);
+        if shown && same && self.asked.is_some() && let Some(window) = window {
+            // It has asked again already.
+            self.ask_who(target, window, now);
+        } else {
+            self.end_joining();
+            if shown {
+                self.close_guide(true, now);
+            }
         }
         // The dashboard was that of someone who gave up their controller: it goes with the controller.
         if let Some(me) = me.filter(|me| had && self.pad_of(me).is_none())
@@ -474,6 +533,58 @@ mod tests {
             done(&mut s, t, 12.0);
             assert!(s.guide.is_none() && s.joining.is_none() && s.seat(2).is_none());
         }
+    }
+
+    #[test]
+    fn a_game_that_asks_again_gets_the_cards_again_and_never_the_window_of_xenia() {
+        let cancel = |s: &mut State, now: f64| {
+            press(s, 2, Action::Back, now);
+            told(s).expect("Xenia is told")
+        };
+        let back = |s: &State| s.joins() && s.joining.as_ref().is_some_and(|j| j.stage == Stage::Choosing && j.again) && s.guide.as_ref().is_some_and(|g| g.closing.is_none());
+        // Before Xenia was done with the last one: nothing goes away in between.
+        let mut s = three();
+        press(&mut s, 1, Action::Down, 1.0);
+        play(&mut s);
+        asks(&mut s, 1, Some(2), 10.0);
+        s.live.front = Some(GAME);
+        s.game_asks(1, Some(2), 10.5);
+        assert!(s.asked.is_none(), "it is the same question until there is an answer");
+        let a = cancel(&mut s, 11.0);
+        assert!(s.join_times().1 == Some(11.0) && s.guide.as_ref().unwrap().closing.is_none(), "the cards go at once");
+        s.game_asks(1, Some(2), 11.2);
+        s.xbox_event(Event::Answered { target: X.into(), now: Ok(a.picks) }, 11.3);
+        assert!(back(&s) && s.toast.is_some() && s.join_times().1.is_none());
+        // While it goes away.
+        let a = cancel(&mut s, 12.0);
+        s.xbox_event(Event::Answered { target: X.into(), now: Ok(a.picks) }, 12.1);
+        assert!(s.join_goes());
+        s.game_asks(1, Some(2), 12.2);
+        s.ask_for_game(None, 12.2);
+        assert!(back(&s) && !s.take_effects().iter().any(|e| matches!(e, Effect::GuideGone { .. })));
+        // And after that.
+        let a = cancel(&mut s, 13.0);
+        done(&mut s, a, 13.1);
+        assert!(s.guide.is_none());
+        s.game_asks(1, Some(2), 14.2);
+        s.ask_for_game(Some(GAME), 14.2);
+        assert!(back(&s));
+        // The Guide is the way out. The question is there again when they come back from it.
+        assert!(s.join_insists());
+        s.put_off_joining();
+        s.guide_press(true, 15.0);
+        assert!(s.guide.as_ref().is_some_and(|g| g.inner.is_none()) && !s.joins() && told(&mut s).is_none());
+        s.live.front = Some(GAME);
+        s.ask_for_game(None, 15.5);
+        assert!(!s.joins(), "they are still in it");
+        s.close_guide(true, 16.0);
+        s.ask_for_game(None, 16.0);
+        assert!(back(&s) && s.join_insists(), "and so is the way out");
+        let a = cancel(&mut s, 30.0);
+        done(&mut s, a, 30.1);
+        s.game_asks(1, Some(2), 40.0);
+        s.ask_for_game(Some(GAME), 40.0);
+        assert!(s.joins() && !s.join_insists(), "somebody pressed something for that");
     }
 
     #[test]

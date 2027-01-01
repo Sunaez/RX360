@@ -28,6 +28,22 @@ pub enum Event {
 static LAST: AtomicU8 = AtomicU8::new(0);
 /// A button is down on one of them.
 static TOUCHED: AtomicBool = AtomicBool::new(false);
+/// The controllers that were there last, a bit for each.
+#[cfg(windows)]
+static THERE: AtomicU8 = AtomicU8::new(0);
+
+/// See now who presses something. While a game has the controllers, they are only looked at now and then.
+pub fn look() {
+    #[cfg(windows)]
+    if let Some(xi) = crate::platform::XInput::load() {
+        let there = THERE.load(Ordering::Relaxed);
+        for i in (0..4u8).filter(|i| there & 1 << i != 0) {
+            if xi.read(i.into()).is_some_and(|s| s.buttons != 0) {
+                LAST.store(i + 1, Ordering::Relaxed);
+            }
+        }
+    }
+}
 
 /// The number of the controller on which something was pressed last, also if that was in a game.
 pub fn last() -> Option<u8> {
@@ -201,7 +217,9 @@ fn xinput(shared: Shared, send: impl Fn(Event) -> bool) {
             leaving = None;
             open &= send(Event::Off(last[i].is_none()));
         }
-        shared.xinput.store(last.iter().enumerate().fold(0, |n, (i, s)| n | (s.is_some() as u8) << i), Ordering::Relaxed);
+        let there = last.iter().enumerate().fold(0, |n, (i, s)| n | (s.is_some() as u8) << i);
+        shared.xinput.store(there, Ordering::Relaxed);
+        THERE.store(there, Ordering::Relaxed);
         if now >= check {
             check = now + 30.0;
             for i in 0..4 {

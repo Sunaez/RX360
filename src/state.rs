@@ -581,6 +581,8 @@ pub struct State {
     pub(crate) joined_last: Option<crate::joining::Joining>,
     /// The same, until the game is in front: how many players, and the controller that was used last.
     pub(crate) asked: Option<(usize, Option<u8>)>,
+    /// When somebody last said that nobody signs in.
+    pub(crate) join_cancelled: f64,
     /// Until then, that is about a window of Xenia that the player answers in it.
     pub(crate) left_to_xenia: f64,
     /// The profile that is being made.
@@ -671,6 +673,7 @@ impl State {
             joining: None,
             joined_last: None,
             asked: None,
+            join_cancelled: f64::MIN,
             left_to_xenia: 0.0,
             newcomer: None,
             pad_used: None,

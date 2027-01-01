@@ -165,7 +165,8 @@ looks after for you. RX360 has no games and does not help to find any: use copie
   here, with its picture, and one with a plus for a new profile. The number at the top is the controller it is for, and a
   number on a card is the controller that person is signed in on already. A game for more players asks about each controller that nobody
   is signed in on. RX360 then fills in Xenia's own window, which is behind it, and the game goes on. B or the Guide button
-  cancels, and if it does not work, Xenia's window is still there to use with a mouse or keyboard. To hear a game ask,
+  cancels. Some games then ask again at once: the cards come back, and the Guide button opens the Guide, to go Home or close
+  the game. If it does not work, Xenia's window is still there to use with a mouse or keyboard. To hear a game ask,
   Xenia has to report much more than usual. If a game runs slower because of that, turn off Settings > Xbox 360 > Ask who
   is playing like the Guide.
 - **Optimised settings.** For each game, RX360 uses what

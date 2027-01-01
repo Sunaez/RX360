@@ -241,6 +241,26 @@ impl Gfx {
     fn view(&mut self, id: WindowId) -> Option<&mut View> {
         std::iter::once(&mut self.main).chain(&mut self.overlay).find(|v| v.window.id() == id)
     }
+
+    /// A window for the Guide over a whole screen. It is not shown yet.
+    fn new_overlay(&self, el: &ActiveEventLoop, at: winit::dpi::PhysicalPosition<i32>, size: winit::dpi::PhysicalSize<u32>) -> Result<View, String> {
+        let attrs = Window::default_attributes()
+            .with_title("RX360 Guide")
+            .with_visible(false)
+            .with_transparent(true)
+            .with_decorations(false)
+            .with_window_level(WindowLevel::AlwaysOnTop)
+            .with_inner_size(size)
+            .with_position(at);
+        #[cfg(windows)]
+        let attrs = {
+            use winit::platform::windows::WindowAttributesExtWindows;
+            attrs.with_skip_taskbar(true).with_drag_and_drop(false)
+        };
+        let window = Arc::new(el.create_window(attrs).map_err(|e| e.to_string())?);
+        let surface = self.gpu.instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
+        View::new(&self.gpu, window, surface, true)
+    }
 }
 
 struct App {
@@ -261,6 +281,8 @@ struct App {
     hz: f64,
     /// Letters and artwork still to prepare for screens not seen yet.
     warm: bool,
+    /// A window for the Guide was made once already.
+    practised: bool,
     main_focus: bool,
     overlay_focus: bool,
     /// When games are to stand still, or to go on.
@@ -752,6 +774,9 @@ impl App {
             self.state.tick(now);
             self.effects(el);
             self.state.dark = platform::dark_apps();
+            if a == Action::Guide && self.state.join_insists() {
+                self.state.put_off_joining();
+            }
             // Everyone has a Guide of their own. The dashboard behind it stays until they go to theirs.
             if let Some(who) = self.state.wanted_by(a, now) {
                 self.state.step_aside();
@@ -767,8 +792,11 @@ impl App {
     /// A game asks who is playing. Pass it on once the game is in front.
     fn ask_for_game(&mut self, el: &ActiveEventLoop) {
         let now = self.now();
-        if self.state.asked.is_some() && !self.main_focus && !self.overlay_focus {
+        if self.state.asked.is_some() && (self.state.join_goes() || !self.main_focus && !self.overlay_focus) {
             self.state.ask_for_game(platform::front().map(|f| f.window), now);
+            if self.state.joining.is_some() {
+                self.hold_games(true);
+            }
         }
         self.after(el);
     }
@@ -1161,7 +1189,10 @@ impl App {
                     }
                 }
                 Effect::GuideShown { over_game } => {
-                    self.front = platform::front().filter(|_| over_game);
+                    // In place of what was over the game already, it is still over that game.
+                    if !(over_game && self.overlay_focus) {
+                        self.front = platform::front().filter(|_| over_game);
+                    }
                     self.state.live.front = self.front.map(|f| f.window);
                     self.look(recall::now());
                     self.set_clock();
@@ -1323,7 +1354,12 @@ impl App {
 
     /// A borderless, see-through window above everything on the game's screen.
     fn open_overlay(&mut self, el: &ActiveEventLoop) -> Result<(), String> {
-        let Some(g) = &mut self.gfx else { return Ok(()) };
+        if self.overlay_focus && self.gfx.as_ref().is_some_and(|g| g.overlay.is_some()) {
+            self.restart_guide();
+            self.redraw();
+            return Ok(());
+        }
+        let Some(g) = &self.gfx else { return Ok(()) };
         let screen = self
             .front
             .and_then(|f| {
@@ -1335,31 +1371,18 @@ impl App {
             .or_else(|| g.main.window.current_monitor())
             .or_else(|| el.available_monitors().next())
             .ok_or("no screen found")?;
-        let attrs = Window::default_attributes()
-            .with_title("RX360 Guide")
-            .with_visible(false)
-            .with_transparent(true)
-            .with_decorations(false)
-            .with_window_level(WindowLevel::AlwaysOnTop)
-            .with_inner_size(screen.size())
-            .with_position(screen.position());
-        #[cfg(windows)]
-        let attrs = {
-            use winit::platform::windows::WindowAttributesExtWindows;
-            attrs.with_skip_taskbar(true).with_drag_and_drop(false)
-        };
-        let window = Arc::new(el.create_window(attrs).map_err(|e| e.to_string())?);
-        let surface = g.gpu.instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
-        let view = View::new(&g.gpu, window.clone(), surface, true)?;
+        let view = g.new_overlay(el, screen.position(), screen.size())?;
+        let window = view.window.clone();
         if view.config.format != g.main.config.format {
             return Err("the two windows need different colour formats".into());
         }
-        g.overlay = Some(view);
+        self.gfx.as_mut().unwrap().overlay = Some(view);
         self.pointer = None;
         self.restart_guide();
         self.paint(window.id());
         window.set_visible(true);
         platform::take_front(&window);
+        note!(Debug, "guide", "its window is there");
         self.restart_guide();
         Ok(())
     }
@@ -1526,8 +1549,12 @@ impl App {
     }
 
     /// Get ready for the screens that could come next, while nothing is moving.
-    fn prepare(&mut self) {
+    fn prepare(&mut self, el: &ActiveEventLoop) {
         let Some(g) = &mut self.gfx else { return };
+        // The first window of its kind takes much longer than those after it. Nobody should wait for that over a game.
+        if !std::mem::replace(&mut self.practised, true) && g.overlay.is_none() {
+            drop(g.new_overlay(el, Default::default(), winit::dpi::PhysicalSize::new(64, 64)));
+        }
         for l in scene::upcoming(&self.state, &|id| self.pictures.get(id).cloned()) {
             g.renderer.warm(&l, g.main.config.width, g.main.config.height);
         }
@@ -2024,7 +2051,7 @@ impl ApplicationHandler<Msg> for App {
             }
         };
         if self.warm && self.state.wake(now) != Wake::Now && !self.hidden {
-            self.prepare();
+            self.prepare(el);
         }
         if seen {
             next = next.min(self.clock_due);
@@ -2208,7 +2235,7 @@ fn main() {
         meter: Default::default(),
         meter_shown: 0.0,
         hz: 60.0,
-        warm: false,
+        warm: false,        practised: false,
         main_focus: !background,
         overlay_focus: false,
         hold: None,

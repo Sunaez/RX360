@@ -20,7 +20,9 @@ use std::{
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Key {
     Home,
+    End,
     Left,
+    Right,
     Down,
     Tab,
     Enter,
@@ -109,6 +111,11 @@ pub fn begin(content: &Path) {
 /// that, it is a new question.
 const AGAIN: f64 = 0.5;
 
+/// Xenia stood still, and goes on now. What it still says about the window that is open is not new.
+pub fn goes_on(content: &Path) {
+    live(content, |l| l.asked = l.asked.map(|_| Instant::now()));
+}
+
 /// Read what Xenia says until it ends. What it would have written down by itself goes to the file `log`; the
 /// rest is much more, and only for listening.
 pub fn listen(from: impl Read, content: &Path, log: &Path, asked: &Sender<usize>) {
@@ -134,6 +141,8 @@ pub fn listen(from: impl Read, content: &Path, log: &Path, asked: &Sender<usize>
                 }
             }
             Some(Heard::In(slot, id)) => live(content, |l| {
+                // That closes the window, so whatever comes next is about another.
+                l.asked = None;
                 l.signed.iter_mut().filter(|s| **s == Some(id.0)).for_each(|s| *s = None);
                 l.signed[slot] = Some(id.0);
                 l.news.push((slot, id.0));
@@ -222,7 +231,9 @@ impl Dialog {
     /// Fill it in for these, each a controller and a profile, and say OK. With nobody, cancel.
     fn fill(&mut self, picks: &[(usize, u64)]) {
         if picks.is_empty() {
-            return self.press(self.create() + 2);
+            // The last of all, wherever it was before, and whatever else there is.
+            self.keys = vec![Key::End, Key::Right, Key::Enter];
+            return;
         }
         // Nobody can be on two controllers.
         for i in 0..self.slots.len() {
@@ -259,6 +270,11 @@ pub trait Window {
 /// How many pictures a key takes: one for down and one for up. One that opens or closes something takes more.
 const KEY: usize = 3;
 const SETTLE: usize = 10;
+/// For the window to be there, when Xenia stood still just as it was going to open it.
+const OPENS: usize = 6;
+/// Xenia tells a game a fifth of a second later that its window is closed. Some then ask at once again, so wait for
+/// that before the game can be seen. In milliseconds.
+const ASKS_AGAIN: u64 = 300;
 /// For Xenia to have done what was asked, in milliseconds.
 pub const PATIENCE: u64 = 6000;
 
@@ -277,6 +293,7 @@ fn until<T>(patience: u64, look: impl Fn() -> Option<T>) -> Option<T> {
 /// Fill in Xenia's window. Returns who is signed in
 /// now, with the numbers that Xenia gave to those who are new.
 pub fn answer(content: &Path, a: &Answers, patience: u64, to: &mut impl Window) -> Result<Vec<Pick>, String> {
+    (0..OPENS).for_each(|_| to.picture());
     let mut send = |keys: &mut Vec<Key>| {
         for k in keys.drain(..) {
             if !to.press(k) {
@@ -311,6 +328,17 @@ pub fn answer(content: &Path, a: &Answers, patience: u64, to: &mut impl Window) 
     }
     let all: Vec<(usize, u64)> = picks.iter().filter_map(|p| Some((p.slot, Xuid::parse(&p.id.xuid)?.0))).collect();
     d.fill(&all);
+    if all.is_empty() {
+        let enter = d.keys.split_off(d.keys.len() - 1);
+        send(&mut d.keys)?;
+        // From here on it is a new question, even if it comes before all is said and done here.
+        live(content, |l| l.asked = None);
+        if !to.press(enter[0]) {
+            return Err("the window of the game is gone".into());
+        }
+        let _ = until(patience.min(ASKS_AGAIN), || live(content, |l| l.asked));
+        return Ok(picks);
+    }
     send(&mut d.keys)?;
     // It says for each of them where they are now. That counts, not what was meant.
     let done = |p: &Pick| {
@@ -325,8 +353,8 @@ pub fn answer(content: &Path, a: &Answers, patience: u64, to: &mut impl Window) 
         }
         p.slot = slot;
     }
-    // Its window is closed, so whatever comes now is about another.
-    live(content, |l| l.asked = None);
+    // Xenia did not mention anyone who was there all along, but its window is closed.
+    live(content, |l| if l.news.is_empty() { l.asked = None });
     Ok(picks)
 }
 
@@ -375,6 +403,36 @@ mod tests {
         // They go to another controller, and are only there from then on.
         listen(&b"i> 00000024 Loaded Ann (GUID: E030000012EEC33D) to slot 0\n"[..], &d, &d.join("log"), &tx);
         assert_eq!(live(&d, |l| l.signed), [Some(A), None, None, None]);
+    }
+
+    #[test]
+    fn a_game_that_asks_again_right_away_is_heard() {
+        let d = dir("signin-again");
+        begin(&d);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let ask = "d> F8000008 XamShowSigninUI(00000001, 00000000)\n";
+        let hears = |said: String| {
+            listen(said.as_bytes(), &d, &d.join("log"), &tx);
+            rx.try_iter().count()
+        };
+        assert_eq!(hears(ask.repeat(3)), 1);
+        // It stood still for long, and then goes on about the same window.
+        live(&d, |l| l.asked = l.asked.map(|t| t - Duration::from_secs(9)));
+        goes_on(&d);
+        assert_eq!(hears(ask.repeat(3)), 0);
+        // Somebody signed in, and that was not enough.
+        assert_eq!(hears(format!("{ask}i> 00000024 Loaded Ann (GUID: E030000012EEC33D) to slot 1\n{ask}{ask}")), 1);
+        // It asks while the window is still being cancelled. That is seen without waiting any longer.
+        let a = Answers { target: String::new(), window: 0, wanted: 1, slot: 0, picks: vec![] };
+        let mut heard = 0;
+        let since = Instant::now();
+        answer(&d, &a, 60_000, &mut Fake(|k| {
+            if k == Key::Enter {
+                heard = hears(ask.into());
+            }
+            true
+        })).unwrap();
+        assert!(heard == 1 && since.elapsed().as_millis() < 250);
     }
 
     /// Xenia's window, going by its source and by what the real one did with the same keys.
@@ -450,6 +508,8 @@ mod tests {
             }
             match k {
                 Key::Home => self.at = if self.wanted == 1 { 0 } else if self.at < create { 2 * (self.at / 2 % 2) } else { 0 },
+                Key::End => self.at = create + 1,
+                Key::Right if self.at == create + 1 => self.at += 1,
                 Key::Left if self.at >= create => {}
                 Key::Left if self.wanted > 1 && self.at / 2 % 2 == 1 => self.at -= 2,
                 Key::Left => {}

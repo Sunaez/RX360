@@ -177,7 +177,7 @@ pub struct Guide {
     pub opened: f64,
     pub closing: Option<f64>,
     /// Hand the screen back to whatever was in front before.
-    back_to_game: bool,
+    pub(crate) back_to_game: bool,
     pub shift: Tween,
     pub nudge: Tween,
 }
@@ -575,7 +575,7 @@ impl State {
     }
 
     pub(crate) fn guide_moving(&self, now: f64) -> bool {
-        self.guide.as_ref().is_some_and(|g| g.closing.is_some() || now < g.opened + OPENING || !g.shift.done(now) || !g.nudge.done(now))
+        self.guide.as_ref().is_some_and(|g| g.closing.is_some() || now < g.opened + OPENING || self.joins() && self.join_times().1.is_some_and(|t| now < t + CLOSING) || !g.shift.done(now) || !g.nudge.done(now))
     }
 
     /// The song's progress moves by itself, slowly.

@@ -5,6 +5,11 @@ there instead.
 
 ## 0.9.1
 
+- **RX360 only listens to the controller while it is in front.** It went by what Windows had told it last, and when that
+  was missing or late, a press moved both RX360 and the program in front. Now it asks Windows before every press. The Guide
+  button, or Back + Start, still opens the Guide over everything.
+- **The large tile on Home shows what you are using**: the game or app that was in front last, for as long as it is open, also
+  if it was not opened from RX360. A goes back to it.
 - **The on-screen keyboard is in the style of the Xbox 360.** The letters are in the middle, and Caps, Symbols, Backspace,
   Space and Done are at the sides, each with its button on it: the left stick, LT, X, Y and Start. All of them can be
   pressed with A as well. The buttons go by the names of the controller you chose in Settings > Display.

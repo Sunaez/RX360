@@ -103,8 +103,8 @@ right past the last tile enters the next tab at its left edge, and going left do
 
 In a list, LB, RB and the right stick jump a few along, and LT and RT jump to the previous or next letter.
 
-The dashboard starts on what you played last, so A plays on. What the buttons do is at the bottom of every screen, in
-the same order everywhere.
+The dashboard starts on the large tile, so A plays on, or goes back to what is open. What the buttons do is at the
+bottom of every screen, in the same order everywhere.
 
 The on-screen keyboard is in the style of the Xbox 360, with the letters in the middle and the keys that have a
 button of their own at the sides. The button is on the key: press the left stick for capitals, LT or RT for symbols, X for
@@ -117,7 +117,8 @@ controllers work as they are. The Guide shows the battery of a wireless Xbox con
 
 ## Games, apps and pins
 
-- **Home** shows what you opened last, games and apps together. Only what you open from RX360 counts for apps.
+- **Home** shows what you opened last, games and apps together. Only what you open from RX360 counts for apps. The large
+  tile is for what you are using: the game or app that was in front last, for as long as it is open, wherever you opened it.
 - **My Games**, **My Apps** and **My Pins** have three menus under the heading: Sort by; Show me, which
   filters by genre or by where the game comes from; and View, which is one row of large covers or a grid.
   Each of the three remembers its own. Genres come from Steam.
@@ -396,6 +397,8 @@ Profile, Home, Music and Settings, are always all in view. Left and right change
   volume. It works with players that tell Windows what they play, such as Spotify and most browsers.
 - Over a game, use Ctrl+Alt+G, or the Guide button or Back + Start on an Xbox controller. Other
   controllers can open it only while the launcher is in front.
+- RX360 listens to the controllers only while it is in front, and asks Windows about that before every press. Behind another
+  program nothing but the Guide button, or Back + Start, does anything.
 - Games listen to the controllers even when they are not in front. So an Xbox 360 game stands still while the Guide or the
   dashboard is used, for everyone who plays it, and goes on when you go back to it. Settings > Launching > Pause behind
   the Guide does the same for all games, or for none. Games played online may drop the connection, and some with

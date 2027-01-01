@@ -65,6 +65,8 @@ pub struct Play {
     closing: Option<Closing>,
     /// The window the Guide was opened over.
     pub front: Option<isize>,
+    /// The targets of what was in front since the dashboard was there, the latest first.
+    used: Vec<String>,
 }
 
 pub const STARTING_IN: f64 = 0.35;
@@ -89,6 +91,21 @@ impl State {
     /// What is open of this game or app.
     pub fn open_as(&self, target: &str) -> Option<&Open> {
         self.live.open.iter().find(|o| o.target.as_deref() == Some(target))
+    }
+
+    /// This window is in front now.
+    pub fn used(&mut self, window: isize) {
+        let Some(t) = self.live.open.iter().find(|o| o.windows.contains(&window)).and_then(|o| o.target.clone()) else { return };
+        if self.live.used.first() != Some(&t) {
+            self.live.used.retain(|u| *u != t);
+            self.live.used.insert(0, t);
+            self.live.used.truncate(20);
+        }
+    }
+
+    /// The game or app that is in use: of those that are still open, the one that was in front last.
+    pub fn active(&self) -> Option<Ref> {
+        self.live.used.iter().filter(|t| self.open_as(t).is_some()).filter_map(|t| self.find(t)).find(|&r| !self.is_hidden(self.item(r)))
     }
 
     /// The game to go back to.
@@ -616,6 +633,49 @@ mod tests {
         s.set_open(vec![hades(&[])], None, false, 30.0);
         go(&mut s, G, 31.0);
         assert!(did(&mut s).is_empty() && s.live.starting.is_some(), "Steam is starting it already");
+    }
+
+    #[test]
+    fn what_is_in_use_has_the_large_tile_on_home() {
+        let mut s = state();
+        // The game that is opened was played longest ago, and the app never.
+        let mut all = games(4);
+        all[2].last_played = 0;
+        s.set_games(all);
+        s.set_apps(vec![app("Paint", 0)]);
+        let home = |s: &State| {
+            let t = &s.layout.tabs[0].tiles;
+            let shown = |id: &str| t.iter().find(|t| t.id == id).and_then(|t| s.tile_item(t)).map(|r| s.item(r).title.clone());
+            ["home.feature", "home.b", "home.c", "home.d", "home.e", "home.f"].map(|id| shown(id).unwrap_or_default())
+        };
+        let before = home(&s);
+        assert_eq!(before[..3], ["G003", "G001", "G000"]);
+        // Open, but nobody has used it since the dashboard was there.
+        s.set_open(vec![hades(&[7]), paint(&[3])], None, false, 5.0);
+        s.used(99);
+        assert_eq!(home(&s), before);
+        // An app, and then a game, which were not started from here.
+        s.used(3);
+        assert_eq!(home(&s)[0], "Paint");
+        assert_eq!(home(&s)[1], before[0], "the others move along");
+        s.used(7);
+        let now = home(&s);
+        assert_eq!(now[0], "G002");
+        assert_eq!(now.iter().filter(|t| **t == "G002").count(), 1, "and only there: {now:?}");
+        // A goes back to it.
+        let at = s.layout.tabs[0].tiles.iter().position(|t| t.id == "home.feature").unwrap();
+        (s.tab, s.focus[0]) = (0, at);
+        did(&mut s);
+        s.input(Action::Activate, 6.0);
+        assert_eq!(did(&mut s), [Effect::Enter { window: 7, hide: true }]);
+        // Once that is closed, it is the turn of what was used before.
+        s.set_open(vec![paint(&[3])], None, false, 7.0);
+        assert_eq!(home(&s)[0], "Paint");
+        s.book.hidden.push("Paint.exe".into());
+        assert_ne!(home(&s)[0], "Paint", "hidden is hidden");
+        s.book.hidden.clear();
+        s.set_open(vec![], None, false, 8.0);
+        assert_ne!(home(&s)[0], "Paint");
     }
 
     #[test]

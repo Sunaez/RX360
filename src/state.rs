@@ -918,13 +918,19 @@ impl State {
         self.recent.iter().filter(|r| r.app == app).nth(n).copied()
     }
 
+    /// What the tiles on Home show: first what is in use, and then what was opened lately.
+    fn home_item(&self, n: usize) -> Option<Ref> {
+        let active = self.active();
+        active.into_iter().chain(self.recent.iter().copied().filter(|r| Some(*r) != active)).nth(n)
+    }
+
     /// The game or app a tile stands for.
     pub fn tile_item(&self, t: &Tile) -> Option<Ref> {
         if let Some(w) = self.book.tiles.get(&t.id) {
             return self.find(&w.target);
         }
         match &t.action {
-            TileAction::Recent(n) => self.recent.get(*n).copied(),
+            TileAction::Recent(n) => self.home_item(*n),
             TileAction::RecentGame(n) => self.recent_of(false, *n),
             TileAction::RecentApp(n) => self.recent_of(true, *n),
             TileAction::Youtube => self.find(YOUTUBE),
@@ -1278,7 +1284,7 @@ impl State {
             TileAction::MyGames => self.open_shelf(Which::Games, now),
             TileAction::MyApps => self.open_shelf(Which::Apps, now),
             TileAction::MyPins => self.open_shelf(Which::Pins, now),
-            TileAction::Recent(n) => self.launch_recent(self.recent.get(n).copied(), now),
+            TileAction::Recent(n) => self.launch_recent(self.home_item(n), now),
             TileAction::RecentGame(n) => self.launch_recent(self.recent_of(false, n), now),
             TileAction::RecentApp(n) => self.launch_recent(self.recent_of(true, n), now),
             TileAction::Friends => self.open_friends(now),

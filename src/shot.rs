@@ -288,6 +288,12 @@ pub fn run(args: &[String]) -> Res<()> {
                 }
                 continue;
             }
+            // YouTube is open, and was in front last.
+            "youtube" => {
+                s.live.open = vec![crate::play::Open { title: "YouTube".into(), target: Some(crate::state::YOUTUBE.into()), app: true, windows: vec![3], ..Default::default() }];
+                s.used(3);
+                continue;
+            }
             // The first game of the library is open, and an app.
             "running" => {
                 let open = |g: &Game, app| crate::play::Open { title: g.title.clone(), target: Some(g.target.clone()), app, windows: vec![1 + app as isize], ..Default::default() };

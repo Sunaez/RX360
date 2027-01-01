@@ -43,8 +43,8 @@ pub struct Now {
     pub windows: Vec<Seen>,
     /// The game Steam says is running, or 0.
     pub steam: u32,
-    /// Another program has the keyboard, rather than this one or the desktop.
-    pub elsewhere: bool,
+    /// The window that has the keyboard, if it is of another program, rather than of this one or the desktop.
+    pub front: Option<isize>,
 }
 
 /// A game may take this long to show its window, with an update or a launcher of its own first.
@@ -284,14 +284,14 @@ mod watch {
 
     pub fn now() -> Now {
         // SAFETY: no pointers but our own.
-        let elsewhere = unsafe {
+        let front = unsafe {
             let (w, mut pid) = (GetForegroundWindow(), 0);
             GetWindowThreadProcessId(w, &mut pid);
-            pid != 0 && pid != GetCurrentProcessId() && main_window(w).is_some()
+            main_window(w).filter(|_| pid != 0 && pid != GetCurrentProcessId()).map(|m| m.0 as isize)
         };
         // Steam writes this down itself, for whoever wants to know.
         let steam = windows_registry::CURRENT_USER.open(r"Software\Valve\Steam").and_then(|k| k.get_u32("RunningAppID")).unwrap_or(0);
-        Now { windows: open(), steam, elsewhere }
+        Now { windows: open(), steam, front }
     }
 
     /// The name Windows has for an app from the Store. Its window may belong to a program that only

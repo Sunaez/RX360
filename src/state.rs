@@ -481,6 +481,13 @@ pub enum Effect {
     Exit,
 }
 
+impl Effect {
+    /// Whether another program comes to the front with this. It would take a button that is still down for a press.
+    pub fn gives_way(&self) -> bool {
+        matches!(self, Self::Enter { .. } | Self::Open { .. } | Self::Hide | Self::Leave | Self::GuideGone { back_to_game: true })
+    }
+}
+
 /// Folders for things of the user's own.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Own {

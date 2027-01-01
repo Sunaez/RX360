@@ -324,6 +324,9 @@ struct App {
     overlay_focus: bool,
     /// When games are to stand still, or to go on.
     hold: Option<(f64, bool)>,
+    /// What is to happen once no button is down any more.
+    later: Vec<Effect>,
+    release: input::Release,
     /// What was in front when the Guide opened.
     front: Option<platform::Front>,
     /// Nothing of the launcher can be seen, so nothing needs drawing.
@@ -1039,7 +1042,7 @@ impl App {
         if matches!(a, Action::Guide | Action::Power) {
             // Nothing is drawn while minimised, so an earlier close may still be waiting.
             self.state.tick(now);
-            self.effects(el);
+            self.carry_out(el, true);
             self.state.dark = platform::dark_apps();
             if a == Action::Guide && self.state.join_insists() {
                 self.state.put_off_joining();
@@ -1050,7 +1053,7 @@ impl App {
                 self.come(who);
             }
             if a == Action::Guide { self.state.guide_press(!self.main_focus, now) } else { self.state.power_press(!self.main_focus, now) }
-        } else {
+        } else if self.later.is_empty() {
             self.state.input(a, now);
         }
         self.after(el);
@@ -1088,8 +1091,27 @@ impl App {
     }
 
     fn effects(&mut self, el: &ActiveEventLoop) {
-        for e in self.state.take_effects() {
+        self.carry_out(el, false);
+    }
+
+    /// Do what was decided. What gives way to another program waits until no button is down, and everything after it waits
+    /// with it, unless it has to be done `at_once`.
+    fn carry_out(&mut self, el: &ActiveEventLoop, mut at_once: bool) {
+        let mut all = std::mem::take(&mut self.later);
+        all.extend(self.state.take_effects());
+        let mut all = all.into_iter();
+        while let Some(e) = all.next() {
             let now = self.now();
+            if !at_once && e.gives_way() {
+                if self.release.waits(input::down(), now) {
+                    for e in std::iter::once(e).chain(all) {
+                        if let Effect::Play(s) = e { drop(self.sounds.send(audio::Order::Play(s))) } else { self.later.push(e) }
+                    }
+                    return;
+                }
+                // The rest belongs to it.
+                at_once = true;
+            }
             match e {
                 Effect::Play(s) => drop(self.sounds.send(audio::Order::Play(s))),
                 Effect::Listen => drop(self.sounds.send(audio::Order::Listen)),
@@ -2493,6 +2515,9 @@ impl ApplicationHandler<Msg> for App {
             self.hold = None;
             if on { platform::hold(&self.state.to_hold()) } else { platform::let_go() }
         }
+        if !self.later.is_empty() {
+            self.after(el);
+        }
         if self.state.asked.is_some() {
             self.ask_for_game(el);
         }
@@ -2527,6 +2552,9 @@ impl ApplicationHandler<Msg> for App {
         }
         if self.state.asked.is_some() {
             next = next.min(now + 0.25);
+        }
+        if !self.later.is_empty() {
+            next = next.min(now + 0.008);
         }
         if let Some(t) = self.placed {
             next = next.min(t + 1.01);
@@ -2746,6 +2774,8 @@ fn main() {
         covering: false,
         overlay_focus: false,
         hold: None,
+        later: vec![],
+        release: Default::default(),
         front: None,
         hidden: background,
         booting: has("--boot"),

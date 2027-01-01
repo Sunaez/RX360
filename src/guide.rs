@@ -986,11 +986,14 @@ mod tests {
         s.tick(7.0);
         let fx = s.take_effects();
         assert!(fx.contains(&Effect::Enter { window: 5, hide: true }) && fx.contains(&Effect::GuideGone { back_to_game: false }));
+        let waits: Vec<_> = fx.iter().filter(|e| e.gives_way()).collect();
+        assert_eq!(waits, [&Effect::Enter { window: 5, hide: true }], "the game does not get the button that led to it");
         // Its window is unknown: whatever was in front comes back.
         let mut s = open(true);
         select(&mut s, "Return to Game", 6.0);
         s.tick(7.0);
         assert!(s.take_effects().contains(&Effect::GuideGone { back_to_game: true }));
+        assert!(Effect::GuideGone { back_to_game: true }.gives_way());
     }
 
     #[test]

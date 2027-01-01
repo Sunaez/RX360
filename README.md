@@ -433,6 +433,7 @@ Profile, Home, Music and Settings, are always all in view. Left and right change
   controllers can open it only while the launcher is in front.
 - RX360 listens to the controllers only while it is in front, and asks Windows about that before every press. Behind another
   program nothing but the Guide button, or Back + Start, does anything.
+- A game or app you go to comes to the front once you let go of the button, so that it does not take it for its own.
 - Games listen to the controllers even when they are not in front. So an Xbox 360 game stands still while the Guide or the
   dashboard is used, for everyone who plays it, and goes on when you go back to it. Settings > Launching > Pause behind
   the Guide does the same for all games, or for none. Games played online may drop the connection, and some with

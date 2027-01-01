@@ -12,6 +12,8 @@ there instead.
   song that is paused stays on the tile of its service, which says so.
 - **The battery of a controller is only full and charging if it is.** Windows says that of every controller that has its own
   receiver in a USB port. RX360 shows no battery for those now, as nobody knows it. It asks the GameSir Cyclone 2 itself.
+- **Going back to a game or app no longer presses something in it.** It came to the front while A was still down, and took that
+  for its own. RX360 now waits until you let go of the button, for everything it opens or goes back to.
 
 ## 0.9.3
 

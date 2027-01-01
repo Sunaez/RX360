@@ -30,6 +30,8 @@ pub enum Event {
 static LAST: AtomicU8 = AtomicU8::new(0);
 /// A button is down on one of them.
 static TOUCHED: AtomicBool = AtomicBool::new(false);
+/// The same without the sticks and triggers, for the controllers of each thread.
+static DOWN: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
 /// The controllers that were there last, a bit for each.
 #[cfg(windows)]
 static THERE: AtomicU8 = AtomicU8::new(0);
@@ -53,6 +55,28 @@ pub fn last() -> Option<u8> {
 }
 pub fn touched() -> bool {
     TOUCHED.load(Ordering::Relaxed)
+}
+/// Whether a button is down on any controller, or a key or a button of the mouse that chooses something.
+pub fn down() -> bool {
+    DOWN.iter().any(|d| d.load(Ordering::Relaxed)) || crate::platform::key_down()
+}
+
+/// Holds something back until nothing is down any more. A game that comes to the front takes the button that led to it
+/// for one that is pressed there, as it only sees that it is down.
+#[derive(Default)]
+pub struct Release(Option<f64>);
+
+impl Release {
+    /// A button may be stuck, so this is how long it takes at most.
+    const LONGEST: f64 = 3.0;
+
+    pub fn waits(&mut self, down: bool, now: f64) -> bool {
+        let wait = down && now < *self.0.get_or_insert(now) + Self::LONGEST;
+        if !wait {
+            self.0 = None;
+        }
+        wait
+    }
 }
 
 /// No controller has this number.
@@ -272,6 +296,7 @@ fn others(shared: Shared, send: impl Fn(Event) -> bool) {
         if shared.xinput.load(Ordering::Relaxed) != 0 {
             pads.clear();
             batteries = Pads::default();
+            DOWN[By::Others as usize].store(false, Ordering::Relaxed);
             if !shared.tell(By::Others, batteries, &send) {
                 return;
             }
@@ -279,6 +304,8 @@ fn others(shared: Shared, send: impl Fn(Event) -> bool) {
         }
         pads.retain(|id, _| gilrs.connected_gamepad(*id).is_some());
         let mut open = true;
+        // Known before anyone hears what was pressed.
+        DOWN[By::Others as usize].store(gilrs.gamepads().any(|(_, p)| snapshot(&p).buttons != 0), Ordering::Relaxed);
         for (id, p) in gilrs.gamepads() {
             let taken = pads.values().fold(0, |n, p| n | 1 << (p.1 - 1));
             let (pad, number) = pads.entry(id).or_insert_with(|| (Pad::default(), free_number(taken)));
@@ -363,6 +390,8 @@ fn xinput(shared: Shared, send: impl Fn(Event) -> bool) {
                     }
                     if s.buttons != 0 {
                         LAST.store(i as u8 + 1, Ordering::Relaxed);
+                        // Known before anyone hears what was pressed.
+                        DOWN[By::XInput as usize].store(true, Ordering::Relaxed);
                     }
                     pads[i].update(s, now, live, |a| {
                         used = Some(i);
@@ -378,6 +407,7 @@ fn xinput(shared: Shared, send: impl Fn(Event) -> bool) {
             last[i] = snap;
         }
         TOUCHED.store(last.iter().flatten().any(Snap::pressed), Ordering::Relaxed);
+        DOWN[By::XInput as usize].store(last.iter().flatten().any(|s| s.buttons != 0), Ordering::Relaxed);
         let off = shared.off.swap(0, Ordering::Relaxed);
         if off != 0 {
             // With nothing but a mouse used so far, it is the first one there is.
@@ -466,6 +496,17 @@ mod tests {
         assert_eq!((of(&s.ours.guide), of(&s.ours.below)), (2, 3));
         s.set_guide(None);
         assert_eq!((of(&s.ours.guide), of(&s.ours.below)), (0, 0));
+    }
+
+    #[test]
+    fn a_game_comes_once_the_button_is_up() {
+        let mut r = Release::default();
+        assert!(!r.waits(false, 1.0), "nothing is down");
+        assert!(r.waits(true, 2.0) && r.waits(true, 2.2));
+        assert!(!r.waits(false, 2.3));
+        // The next press has all of its time again.
+        assert!(r.waits(true, 9.0) && r.waits(true, 11.9));
+        assert!(!r.waits(true, 12.1), "it is stuck");
     }
 
     #[test]

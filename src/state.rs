@@ -798,6 +798,7 @@ impl State {
     /// The apps on this PC, joined by the dashboard's own.
     pub fn set_apps(&mut self, mut apps: Vec<Game>) {
         self.looking.take_if(|n| apps.iter().any(|a| a.title.eq_ignore_ascii_case(n)));
+        self.liner_listed(&apps);
         apps.extend(self.liner.unlisted(&apps));
         let mut names: std::collections::HashSet<String> = apps.iter().map(|a| a.title.to_lowercase()).collect();
         let mut web = vec![];

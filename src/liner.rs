@@ -37,7 +37,7 @@ pub enum Stage {
 #[derive(Clone, Default)]
 pub struct Liner {
     pub stage: Stage,
-    /// Its program, in case Windows does not list it among the apps.
+    /// Its program, until Windows lists it among the apps, which may take a moment.
     program: Option<PathBuf>,
 }
 
@@ -76,6 +76,18 @@ impl Liner {
 }
 
 impl State {
+    /// Windows lists it now, under another name than that of its program. What is remembered of it stays.
+    pub(crate) fn liner_listed(&mut self, apps: &[Game]) {
+        let Some(to) = apps.iter().find(|a| a.title.eq_ignore_ascii_case(NAME)).map(|a| a.target.clone()) else { return };
+        let Some(from) = self.liner.program.take().map(|p| p.to_string_lossy().into_owned()).filter(|f| *f != to) else { return };
+        if let Some(at) = self.book.opened.remove(&from) {
+            self.book.opened.insert(to.clone(), at);
+        }
+        self.book.pins.iter_mut().chain(&mut self.book.hidden).filter(|t| **t == from).for_each(|t| t.clone_from(&to));
+        self.live.rename(&from, &to);
+        self.fx.push(Effect::SaveBook);
+    }
+
     pub(crate) fn liner_app(&self) -> Option<Ref> {
         self.apps.iter().position(|a| a.title.eq_ignore_ascii_case(NAME)).map(|i| Ref { app: true, i })
     }
@@ -126,6 +138,7 @@ impl State {
             Event::Installing => self.liner.stage = Stage::Installing,
             Event::Here(p) => {
                 (self.liner.stage, self.liner.program) = (Stage::Here, Some(p));
+                self.look_for(NAME);
                 self.fx.push(Effect::FindApps);
             }
             Event::Failed(why) => {
@@ -300,6 +313,17 @@ mod tests {
         on_tile(&mut s);
         s.input(Action::Activate, 10.0);
         assert_eq!(opened(&mut s), ["/p/Liner.exe"]);
+        // Windows lists it a moment later. What is known of it stays.
+        s.book.pins.push("/p/Liner.exe".into());
+        s.set_open(vec![crate::play::Open { title: NAME.into(), target: Some("/p/Liner.exe".into()), app: true, windows: vec![4], ..Default::default() }], None, true, 10.5);
+        s.used(4);
+        assert_eq!(s.looking.as_deref(), Some(NAME));
+        let id = r"shell:AppsFolder\com.hkamori.liner";
+        s.set_apps(vec![Game { title: NAME.into(), target: id.into(), source: Source::Desktop, ..Default::default() }]);
+        assert!(s.looking.is_none() && s.book.pins == [id] && s.item(s.liner_app().unwrap()).last_played > 0);
+        assert_eq!(s.apps.iter().filter(|a| a.title == NAME).count(), 1);
+        assert_eq!(s.active(), s.liner_app(), "it is still what is in use");
+        assert!(s.open_as(id).is_some());
         // Nothing waits for it any more.
         s.live = Default::default();
         s.set_apps(vec![]);

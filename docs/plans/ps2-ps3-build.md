@@ -206,6 +206,19 @@ Later: trophies, next to achievements.
 
 **Done when:** all nine points hold for a game in a folder, with nothing asked but the emulator and the firmware.
 
+**Tried**, with the Windows program and RPCS3 0.0.44-20816 under Wine, on RPCS3's own small test programs laid out as
+discs: finding them, starting one from its tile, full screen at about 60 frames a second, pausing when it is not in front,
+closing it and coming back to its tile, and RPCS3's error windows told in RX360's words. RPCS3, its lists and covers were
+fetched from the live services, and the code list was read as RPCS3 reads it for all 1,122 games. A made-up `PS3UPDAT.PUP`
+was found in Downloads, refused by RPCS3, and the user told so.
+
+**To test**, on a real PC: Sony's real file going in, any real game, updates from `.pkg` files, codes at work in a game,
+the count of parts during a long first start, controllers, sound, the Guide over a PS3 game, and whether RPCS3's own
+loading page stays out of sight. Wine gave the right order of windows, but its screen does not follow that order.
+
+**Left for later:** getting all games ready in advance, trophies, games from the PlayStation Store, and fetching game
+updates from Sony.
+
 ## What each step also needs
 
 - **Words** for all new menus in `assets/languages.tsv`.

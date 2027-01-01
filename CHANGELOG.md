@@ -3,6 +3,20 @@
 What is under a version here is what its release says on GitHub. A version without a section here lists its commits
 there instead.
 
+## 0.9.3
+
+Everything new since 0.9.0 in one version. The program is the same as 0.9.2, and the README has new pictures. More about each
+is under 0.9.2 and 0.9.1 in [CHANGELOG.md](https://github.com/Sunaez/RX360/blob/main/CHANGELOG.md).
+
+- **One press, one program.** RX360 only listens to the controller while it is in front. The Guide button still works everywhere.
+- **The battery of the controller** is in the Guide, next to the ring of light, with a lightning bolt on a cable.
+- **The on-screen keyboard is in the style of the Xbox 360**, with the button for Caps, Backspace, Space and Done on its key.
+- **YouTube and Liner install themselves** after you say yes, and RX360 updates VacuumTube for you when you choose Update now.
+- **Music** has Liner, Spotify, YouTube Music, Apple Music and SoundCloud, and shows what is playing, with Pause and Next Song.
+- **Home shows what you are using** on the large tile, and the dashboard starts there, so A goes back to it.
+- **Closer to the Xbox 360**: every section has the same size and place, a frame is around what is selected, and the text and
+  the buttons at the bottom are larger.
+
 ## 0.9.2
 
 - **The battery of every controller** is next to the ring of light in the Guide. It reads from Windows, so that one on

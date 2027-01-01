@@ -1,7 +1,7 @@
 # Chooses the download page of Liner or VacuumTube on their tiles, and sees what Microsoft Defender makes of RX360 meanwhile and
 # a while later, as part of .github/workflows/build.yml when that is started by hand. It presses keys for whatever is in
-# front, so do not run it elsewhere.
-param([Parameter(Mandatory)] [string] $New, [Parameter(Mandatory)] [ValidateSet('liner', 'youtube')] [string] $App, [string] $Pictures = 'pictures')
+# front, so do not run it elsewhere. With -Gone the app is there when RX360 starts, and is uninstalled while it is open.
+param([Parameter(Mandatory)] [string] $New, [Parameter(Mandatory)] [ValidateSet('liner', 'youtube')] [string] $App, [switch] $Gone, [string] $Pictures = 'pictures')
 $ErrorActionPreference = 'Stop'
 if (-not $env:CI) { throw 'This is for the build machine only' }
 $null = New-Item -ItemType Directory -Force $Pictures
@@ -52,6 +52,22 @@ if (Find-It) { throw "$($what.Name) is installed already, so this shows nothing"
 $null = New-Item -ItemType Directory -Force $home360
 # A build says that it is 0.9.0, and the notice that there is a newer one would take the first key.
 @{ start_section = $what.Section; check_updates = $false } | ConvertTo-Json | Set-Content "$home360\settings.json"
+if ($Gone) {
+    # Something by its name, that is listed the way Windows lists it.
+    $dir = New-Item -ItemType Directory -Force "$env:TEMP\gone"
+    $exe = "$dir\$($what.Name).exe"
+    Copy-Item "$env:WINDIR\System32\where.exe" $exe
+    $link = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\$($what.Name).lnk"
+    $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\rx360-gone'
+    $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($link)
+    $shortcut.TargetPath = $exe
+    $shortcut.Save()
+    $null = New-Item -Force $key
+    @{ DisplayName = "$($what.Name) 99.0.0"; DisplayVersion = '99.0.0'; DisplayIcon = "$exe,0" }.GetEnumerator() | ForEach-Object { Set-ItemProperty $key $_.Key $_.Value }
+    # Windows takes a moment to list it.
+    for ($i = 0; $i -lt 30 -and -not (Get-StartApps $what.Name); $i++) { Start-Sleep 1 }
+    Say "Listed: $((Get-StartApps $what.Name).AppID)"
+}
 $rx = Start-Process (Resolve-Path $New).Path '--debug' -PassThru
 try {
     $began = Get-Date
@@ -60,9 +76,17 @@ try {
     Say "Ready after $([int]((Get-Date) - $began).TotalSeconds) seconds"
     # It asks GitHub for the newest version at the start.
     Start-Sleep 5
-    foreach ($key in $what.Ask) { Save-Screen "1-tile"; [Keys]::Press($key); Start-Sleep 2 }
+    if ($Gone) { Remove-Item $link, $exe; Remove-Item $key }
+    foreach ($press in $what.Ask) { Save-Screen "1-tile"; [Keys]::Press($press); Start-Sleep 2 }
     Save-Screen '2-question'
     $opened = @(Get-Content $log | Where-Object { $_ -match '"opening something"' })
+    if ($Gone) {
+        # It was tried, and turned out to be gone.
+        $missing = @(Get-Content $log | Where-Object { $_ -match '"it is not there any more"' })
+        Say "Tried: $opened, and then: $missing"
+        if ($opened.Count -ne 1 -or $missing.Count -ne 1) { throw 'RX360 did not take it for installed, so this shows nothing' }
+        $opened = @()
+    }
     if ($opened -or [Keys]::Front() -ne $rx.Id) {
         # Who started it, and when.
         $all = Get-CimInstance Win32_Process

@@ -231,6 +231,21 @@ impl State {
         (self.live.starting, self.live.playing) = (None, None);
     }
 
+    /// What was to be opened is not on this PC any more. Liner and YouTube can be got again.
+    pub fn launch_gone(&mut self, now: f64) {
+        let gone = self.live.playing.take();
+        self.launch_failed();
+        let Some(p) = gone else { return };
+        if p.target.as_deref() == Some(crate::state::YOUTUBE) {
+            self.tube.installed = None;
+            self.ask_youtube(now);
+        } else if p.app && p.title.eq_ignore_ascii_case(crate::liner::NAME) {
+            self.ask_liner(now);
+        } else {
+            self.say(t!("{} was not found. It may have been uninstalled.", p.title), now);
+        }
+    }
+
     /// Whether what was opened from here last is this, and has had a window.
     pub(crate) fn was_seen(&self, target: &str) -> bool {
         self.live.playing.as_ref().is_some_and(|p| p.seen && p.target.as_deref() == Some(target))

@@ -179,7 +179,7 @@ jobs:
       fail-fast: false
       matrix:
         app: [liner, youtube]
-        time: [1, 2, 3, 4, 5]
+        time: [1, 2, 3, gone]
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -192,7 +192,7 @@ jobs:
           path: dist
       - name: Open its download page from its tile
         shell: pwsh
-        run: installer/apps.ps1 -New dist/rx360.exe -App ${{ matrix.app }}
+        run: installer/apps.ps1 -New dist/rx360.exe -App ${{ matrix.app }} ${{ matrix.time == 'gone' && '-Gone' || '' }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:

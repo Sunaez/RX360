@@ -206,6 +206,11 @@ mod tests {
         s.youtube(9.0);
         s.tube_event(Event::Installed(Some(("/v/VacuumTube.exe".into(), "2.1.1".into()))), 9.1);
         assert!(s.question.is_none() && opens(&mut s));
+        // It was uninstalled while RX360 was open.
+        s.launch_gone(9.2);
+        assert!(s.launched().is_none() && s.question.is_some() && s.tube.installed.is_none());
+        s.input(Action::Activate, 9.8);
+        assert!(page(&mut s));
         // Found while nobody asked.
         s.tube_event(Event::Installed(None), 10.0);
         assert!(s.question.is_none());

@@ -74,5 +74,10 @@ mod tests {
         s.input(Action::Activate, 20.0);
         assert_eq!(opened(&mut s), [listed.target]);
         assert_eq!(s.book.large["music"], "music.liner");
+        // It was uninstalled while RX360 was open.
+        s.launch_gone(20.1);
+        assert!(s.launched().is_none() && s.live.starting.is_none());
+        s.input(Action::Activate, 21.0);
+        assert_eq!(opened(&mut s), [RELEASES]);
     }
 }

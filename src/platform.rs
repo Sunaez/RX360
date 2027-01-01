@@ -81,7 +81,12 @@ pub fn open(target: &str, args: &str) -> io::Result<()> {
         )
     } as isize;
     // ShellExecute reports failure as a value of 32 or less.
-    if r > 32 { Ok(()) } else { Err(io::Error::other(format!("error {r}"))) }
+    match r {
+        33.. => Ok(()),
+        // There is no such file, or no such folder.
+        2 | 3 => Err(io::Error::new(io::ErrorKind::NotFound, format!("error {r}"))),
+        _ => Err(io::Error::other(format!("error {r}"))),
+    }
 }
 
 #[cfg(not(windows))]

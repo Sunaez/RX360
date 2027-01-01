@@ -1165,7 +1165,16 @@ impl App {
                     let own_window = what == What::Site && self.state.settings.sites == looks::Sites::Window;
                     let r = if own_window { platform::open_site(&target) } else { platform::open(&target, &args).map(|()| String::new()) };
                     let browser = r.as_ref().map(Clone::clone).unwrap_or_default();
-                    if !self.check("Could not open that", r.map(drop)) {
+                    if what != What::Site
+                        && let Err(e) = &r
+                        && e.kind() == std::io::ErrorKind::NotFound
+                    {
+                        // Uninstalled since RX360 looked, so it looks again.
+                        note!(Warn, "play", "it is not there any more"; error = e);
+                        let now = self.now();
+                        self.state.launch_gone(now);
+                        scan_apps(self.dir.clone(), self.proxy.clone());
+                    } else if !self.check("Could not open that", r.map(drop)) {
                         self.state.launch_failed();
                     } else if let Some((title, target, app)) = self.state.launched() {
                         self.launches.push(recall::Launch { title, target, app, at: library::unix_now(), before, browser, window: None });

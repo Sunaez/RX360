@@ -603,8 +603,15 @@ pub fn run(args: &[String]) -> Res<()> {
                 s.dark = true;
                 continue;
             }
-            "battery" => {
-                s.pads = Some(std::array::from_fn(|i| (i == 0).then_some(crate::pad::Battery::Level(2))));
+            // A controller that is so full, in percent, also on a cable, or on a cable without telling: battery:45, charging:45, wired
+            w if w.split(':').next().is_some_and(|k| ["battery", "charging", "wired"].contains(&k)) => {
+                let (kind, percent) = w.split_once(':').unwrap_or((w, "50"));
+                let n = crate::battery::step(percent.parse()?);
+                s.pads = Some(crate::pad::first([Some(match kind {
+                    "battery" => crate::pad::Battery::Level(n),
+                    "charging" => crate::pad::Battery::Charging(n),
+                    _ => crate::pad::Battery::Wired,
+                })]));
                 continue;
             }
             // So many controllers are connected: pads:5

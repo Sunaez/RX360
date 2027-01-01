@@ -212,10 +212,19 @@ impl Pad {
 /// What the launcher knows about each of the controllers.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Battery {
+    /// On a cable, and it does not tell how full it is.
     Wired,
-    /// 0 (empty) to 3 (full).
+    /// How full it is, from 0 (almost empty) to 4 (full): see `battery::step`.
     Level(u8),
+    /// The same, while it is on a cable or charging.
+    Charging(u8),
     Unknown,
+}
+impl Battery {
+    /// Whether it is on a cable, as far as that is known.
+    pub fn on_cable(self) -> bool {
+        matches!(self, Self::Wired | Self::Charging(_))
+    }
 }
 pub type Pads = [Option<Battery>; crate::notice::PLAYERS];
 

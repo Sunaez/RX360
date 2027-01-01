@@ -414,13 +414,14 @@ fn xinput(shared: Shared, send: impl Fn(Event) -> bool) {
         if !open {
             return;
         }
-        // 250 checks a second while in use, twice what the controller itself reports; far fewer
-        // when it is lying still or a game is running, when only the Guide matters.
+        // 250 checks a second while in use, twice what the controller itself reports; as many as it
+        // reports when it is lying still, so that the first press after a while does not wait either;
+        // far fewer when a game is running, when only the Guide matters.
         std::thread::sleep(Duration::from_millis(match () {
             _ if last.iter().all(Option::is_none) => 500,
             _ if !live => 30,
             _ if now - active < 20.0 || pads.iter().any(Pad::repeating) => 4,
-            _ => 15,
+            _ => 8,
         }));
     }
 }

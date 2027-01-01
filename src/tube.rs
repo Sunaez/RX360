@@ -1,15 +1,19 @@
 //! YouTube, through VacuumTube (https://github.com/shy1132/VacuumTube, MIT licence): finding it on
-//! this PC, and noticing when there is a newer one. Getting it is up to the user: this program
-//! opens VacuumTube's own page, and never downloads or runs an installer itself.
+//! this PC, and noticing when there is a newer one. It is installed and updated only after a yes.
 use crate::{
+    emu::get::Program,
     lists::{Answer, Question},
-    state::{Effect, State, What, YOUTUBE},
+    setup::{self, CAN_INSTALL, Setup, Stage},
+    state::{Effect, State, TileAction, What, YOUTUBE},
     t,
 };
 use std::path::PathBuf;
 
-/// Elsewhere the YouTube tile opens the website.
-pub const CAN_INSTALL: bool = cfg!(any(windows, test));
+const NAME: &str = "YouTube";
+pub const TUBE: Setup = Setup {
+    program: Program { name: "VacuumTube", repo: "shy1132/VacuumTube", area: "youtube", file: |_| "VacuumTube-Setup.exe".into(), newest: "latest" },
+    installed,
+};
 const RELEASES: &str = "https://github.com/shy1132/VacuumTube/releases";
 
 #[derive(Clone, Default)]
@@ -19,12 +23,15 @@ pub struct Tube {
     pub latest: Option<String>,
     /// The tile was pressed, and this PC is being searched for it.
     pressed: bool,
+    /// How far it is, if it is being got.
+    pub stage: Stage,
 }
 
 #[derive(Debug)]
 pub enum Event {
     Installed(Option<(PathBuf, String)>),
     Latest(String),
+    Setup(setup::Event),
 }
 
 pub(crate) fn newer(a: &str, b: &str) -> bool {
@@ -43,8 +50,12 @@ impl Tube {
 impl State {
     /// The YouTube tile was pressed.
     pub(crate) fn youtube(&mut self, now: f64) {
+        // Elsewhere there is the website.
         if !CAN_INSTALL && self.tube.installed.is_none() {
             return self.youtube_site(now);
+        }
+        if let Some(s) = self.tube.stage.says(NAME) {
+            return self.say(s, now);
         }
         // It may have been installed since the last time.
         let Some((_, have)) = &self.tube.installed else {
@@ -57,8 +68,8 @@ impl State {
             Some(n) => {
                 self.question = Some(Question {
                     title: t!("Update YouTube?"),
-                    text: t!("VacuumTube {} is available. You have {}. Its download page can be opened in your browser.", n, have),
-                    answers: vec![("Open without updating", Answer::OpenYoutube), ("Open the download page", Answer::TubePage), ("Skip this version", Answer::SkipUpdate)],
+                    text: t!("VacuumTube {} is available. You have {}. Updating downloads about 240 MB.", n, have),
+                    answers: vec![("Open without updating", Answer::OpenYoutube), ("Update now", Answer::GetTube), ("Skip this version", Answer::SkipUpdate)],
                     sel: 0,
                     opened: now,
                 })
@@ -81,7 +92,43 @@ impl State {
         self.begin("YouTube", YOUTUBE, true, now);
     }
 
-    /// VacuumTube's own page, in the browser, which makes its own checks of what is downloaded.
+    pub(crate) fn ask_youtube(&mut self, now: f64) {
+        self.question = Some(Question {
+            title: t!("Get YouTube?"),
+            text: t!("YouTube here needs VacuumTube, a free program by shy1132, from GitHub. About 240 MB."),
+            answers: vec![("Get YouTube", Answer::GetTube), ("Use the YouTube website", Answer::TubeSite), ("Open the download page", Answer::TubePage), ("Not now", Answer::Nothing)],
+            sel: 0,
+            opened: now,
+        });
+    }
+
+    /// Get it or the newer one, and install it.
+    pub(crate) fn get_youtube(&mut self, now: f64) {
+        if self.tube.stage != Stage::Idle {
+            return;
+        }
+        // Its installer would close it.
+        if self.open_as(YOUTUBE).is_some_and(|o| !o.windows.is_empty()) {
+            return self.say(t!("{} was not installed: {}", NAME, t!("It is open. Close it first.")), now);
+        }
+        self.tube.stage = Stage::Loading(0);
+        self.fx.push(Effect::GetTube { update: self.tube.installed.is_some() });
+        // Its tile says so itself.
+        if !self.still_on(&TileAction::Youtube, true) {
+            self.say(self.tube.stage.says(NAME).unwrap_or_default(), now);
+        }
+    }
+
+    /// If it has just been installed, it opens, if its tile is still what the user is looking at.
+    pub fn tube_ready(&mut self, in_front: bool, now: f64) {
+        if self.tube.stage != Stage::Here {
+            return;
+        }
+        self.tube.stage = Stage::Idle;
+        if self.still_on(&TileAction::Youtube, in_front) { self.open_youtube(now) } else { self.say(t!("{} is ready", NAME), now) }
+    }
+
+    /// VacuumTube's own page, in the browser.
     pub(crate) fn youtube_page(&mut self, now: f64) {
         self.fx.push(Effect::Open { target: format!("{RELEASES}/latest"), args: String::new(), what: What::Link });
         self.say("Press YouTube again after installing", now);
@@ -90,6 +137,13 @@ impl State {
     pub fn tube_event(&mut self, e: Event, now: f64) {
         match e {
             Event::Latest(v) => self.tube.latest = Some(v),
+            Event::Setup(setup::Event::Loading(p)) => self.tube.stage = Stage::Loading(p),
+            Event::Setup(setup::Event::Installing) => self.tube.stage = Stage::Installing,
+            Event::Setup(setup::Event::Here(exe, version)) => (self.tube.stage, self.tube.installed) = (Stage::Here, Some((exe, version))),
+            Event::Setup(setup::Event::Failed(why)) => {
+                self.tube.stage = Stage::Idle;
+                self.say(t!("{} was not installed: {}", NAME, why), now);
+            }
             Event::Installed(v) => {
                 self.tube.installed = v;
                 if !std::mem::take(&mut self.tube.pressed) {
@@ -98,13 +152,7 @@ impl State {
                 if self.tube.installed.is_some() {
                     return self.open_youtube(now);
                 }
-                self.question = Some(Question {
-                    title: t!("Get YouTube?"),
-                    text: t!("YouTube here needs VacuumTube, a free program by shy1132. RX360 does not install it for you: its download page on GitHub opens in your browser."),
-                    answers: vec![("Open the download page", Answer::TubePage), ("Use the YouTube website", Answer::TubeSite), ("Not now", Answer::Nothing)],
-                    sel: 0,
-                    opened: now,
-                })
+                self.ask_youtube(now);
             }
         }
     }
@@ -180,16 +228,43 @@ mod tests {
     }
 
     #[test]
-    fn nothing_is_installed_by_this_program() {
+    fn it_is_got_after_a_yes_and_opens() {
         let mut s = State::new(Layout::built_in(), Settings::default(), 0.0);
         s.take_effects();
         s.youtube(1.0);
         s.youtube(1.1);
         assert_eq!(s.take_effects().iter().filter(|e| **e == Effect::TubeLook).count(), 1, "looked for once");
         s.tube_event(Event::Installed(None), 1.2);
-        assert!(s.question.is_some(), "asked first");
+        assert!(s.question.is_some() && !s.take_effects().iter().any(|e| matches!(e, Effect::GetTube { .. })), "asked first");
         s.input(Action::Activate, 2.0);
+        assert!(s.take_effects().contains(&Effect::GetTube { update: false }));
+        s.tube_event(Event::Setup(setup::Event::Loading(40)), 3.0);
+        assert_eq!(s.tube.stage.says(NAME).as_deref(), Some("Getting YouTube, 40%"));
+        s.youtube(3.5);
+        assert!(s.question.is_none() && s.take_effects().is_empty(), "one at a time");
+        s.tube_event(Event::Setup(setup::Event::Failed("no".into())), 4.0);
+        // Its page is another way.
+        s.youtube(5.0);
+        s.tube_event(Event::Installed(None), 5.1);
+        s.question_select(2);
+        s.input(Action::Activate, 6.0);
         assert!(s.take_effects().iter().any(|e| matches!(e, Effect::Open { target, .. } if target.starts_with("https://github.com/shy1132/VacuumTube/"))));
+        // It opens if the user waits for it on its tile.
+        let opens = |s: &mut State| s.take_effects().iter().any(|e| matches!(e, Effect::Open { target, .. } if target.ends_with("VacuumTube.exe")));
+        let here = || Event::Setup(setup::Event::Here("/v/VacuumTube.exe".into(), "2.1.1".into()));
+        s.tube_event(here(), 7.0);
+        s.tube_ready(true, 7.0);
+        assert!(!opens(&mut s) && s.tube.stage == Stage::Idle, "the user is on Home");
+        s.go_tab(s.layout.tabs.iter().position(|t| t.key == "media").unwrap(), 7.1);
+        s.tube_event(here(), 7.2);
+        s.tube_ready(false, 7.2);
+        assert!(!opens(&mut s), "another program is in front");
+        s.tube_event(here(), 7.3);
+        s.tube_ready(true, 7.3);
+        assert!(opens(&mut s));
+        s.tube_ready(true, 7.4);
+        assert!(!opens(&mut s), "once");
+        s.live = Default::default();
         // Installed by the user in the meantime.
         s.youtube(9.0);
         s.tube_event(Event::Installed(Some(("/v/VacuumTube.exe".into(), "2.1.1".into()))), 9.1);
@@ -223,8 +298,19 @@ mod tests {
         s.tube_event(Event::Latest("2.2.0".into()), 7.0);
         s.youtube(8.0);
         s.question_select(1);
+        // Its installer would close it, and that is up to the user.
+        s.set_open(vec![crate::play::Open { title: NAME.into(), target: Some(YOUTUBE.into()), app: true, windows: vec![3], ..Default::default() }], None, true, 8.5);
         s.input(crate::state::Action::Activate, 9.0);
-        assert!(s.take_effects().iter().any(|e| matches!(e, Effect::Open { target, .. } if target.ends_with("/releases/latest"))));
+        assert!(!s.take_effects().contains(&Effect::GetTube { update: true }) && s.tube.stage == Stage::Idle);
+        s.set_open(vec![], None, true, 9.5);
+        s.youtube(10.0);
+        s.question_select(1);
+        s.input(crate::state::Action::Activate, 11.0);
+        assert!(s.take_effects().contains(&Effect::GetTube { update: true }));
+        s.tube_event(Event::Setup(setup::Event::Here("/v/VacuumTube.exe".into(), "2.2.0".into())), 12.0);
+        s.tube_ready(true, 12.0);
+        s.youtube(13.0);
+        assert!(s.question.is_none() && opens(&mut s), "it is the newest one now");
         s.tick(100.0);
         assert_eq!(s.wake(100.0), Wake::Never);
     }

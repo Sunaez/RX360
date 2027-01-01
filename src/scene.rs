@@ -571,9 +571,13 @@ fn tile_face(l: &mut Layer, s: &State, pics: Pictures, t: &Tile, g: &Group, r: [
         }
         return;
     }
-    let coming = Some(&s.liner).filter(|_| t.action == TileAction::Liner && swap.is_none());
+    let coming = match t.action {
+        TileAction::Liner if swap.is_none() => s.liner.stage.says(crate::liner::NAME).zip(s.liner.stage.part()),
+        TileAction::Youtube if swap.is_none() => s.tube.stage.says("YouTube").zip(s.tube.stage.part()),
+        _ => None,
+    };
     let label = match (swap, item) {
-        _ if let Some(says) = coming.and_then(|c| c.says()) => says.into(),
+        _ if let Some((says, _)) = &coming => says.clone().into(),
         (Some(w), i) => i.map_or(w.label.as_str(), |i| i.1.title.as_str()).into(),
         (None, Some((_, i))) if recent && t.label.is_empty() => i.title.as_str().into(),
         _ if t.label.is_empty() => offer.as_ref().map_or("".into(), |o| tr(o.0)),
@@ -626,15 +630,15 @@ fn tile_face(l: &mut Layer, s: &State, pics: Pictures, t: &Tile, g: &Group, r: [
         l.tinted(g, [x + (w - k) / 2.0, iy, k, k], icon, WHITE);
     }
     let sign = match t.action {
-        TileAction::Youtube if swap.is_none() && s.tube.update().is_some_and(|v| v != s.settings.tube_skip) => Some("Update"),
-        TileAction::Liner if swap.is_none() && item.is_none() && !s.scanning_apps && s.liner.says().is_none() => Some("Get"),
+        TileAction::Youtube if swap.is_none() && coming.is_none() && s.tube.update().is_some_and(|v| v != s.settings.tube_skip) => Some("Update"),
+        TileAction::Liner if swap.is_none() && item.is_none() && !s.scanning_apps && coming.is_none() => Some("Get"),
         _ => None,
     };
     if let Some(sign) = sign {
         l.round(g, [x + w - 87.0, y + 9.0, 78.0, 26.0], [0.0, 0.0, 0.0, 0.55], 13.0);
         l.text(g, sign, 16.0, 600, WHITE, x + w - 87.0, y + 11.0, Align::Centre, 78.0, 1);
     }
-    if let Some(part) = coming.and_then(|c| c.part()) {
+    if let Some((_, part)) = coming {
         let bar = [x + 13.0, y + h - 8.0, w - 26.0, 4.0];
         l.round(g, bar, [1.0, 1.0, 1.0, 0.3], 2.0);
         l.round(g, [bar[0], bar[1], (bar[2] * part).max(4.0), 4.0], WHITE, 2.0);
@@ -677,6 +681,13 @@ fn wide(c: char) -> f64 {
         c if c.is_uppercase() => 0.64,
         _ => 0.56,
     }
+}
+
+/// How much smaller the names of the sections have to be, so that none touches the next one.
+fn names_fit(s: &State, larger: f64) -> f64 {
+    let names = TAB_X.iter().zip(&s.layout.tabs).map(|(&(x, w), t)| (x + w / 2.0, tr(&t.title).chars().map(wide).sum::<f64>() * 27.0 * larger));
+    let names: Vec<(f64, f64)> = names.collect();
+    names.windows(2).map(|n| (n[1].0 - n[0].0 - 14.0) / ((n[0].1 + n[1].1) / 2.0)).fold(1.0, f64::min)
 }
 
 /// The left and right edge of the tiles in every tab, and of a page that fills the screen. Whatever else is on one
@@ -990,6 +1001,7 @@ pub fn build(s: &State, pics: Pictures, now: f64) -> Layers {
         let g = Group { a: root.a * (1.0 - open), ..root };
         let g = &g;
         let (at, glow) = (s.view.at(now), s.bar_glow.at(now));
+        let size = 27.0 * names_fit(s, base.style.larger);
         for (i, t) in s.layout.tabs.iter().enumerate() {
             let (x, w) = TAB_X.get(i).copied().unwrap_or((1130.0, 100.0));
             let near = (1.0 - (i as f64 - at).abs()).max(0.0) as f32;
@@ -999,7 +1011,7 @@ pub fn build(s: &State, pics: Pictures, now: f64) -> Layers {
                 base.round(&hold, [x - 14.0, 109.0, w + 28.0, 40.0], [1.0, 1.0, 1.0, 0.16], 3.0);
                 base.fill(&hold, [x - 14.0, 146.0, w + 28.0, 3.0], WHITE);
             }
-            base.text(g, &t.title, 27.0, 300, grey(1.0, alpha), x - 40.0, 110.0, Align::Centre, w + 80.0, 1);
+            base.text(g, &t.title, size, 300, grey(1.0, alpha), x - 40.0, 110.0, Align::Centre, w + 80.0, 1);
             if s.settings.high_contrast && i == s.tab {
                 base.fill(g, [x - 14.0, 146.0, w + 28.0, 4.0], YELLOW);
             }

@@ -458,6 +458,8 @@ pub enum Effect {
     Browser,
     /// Look for VacuumTube on this PC.
     TubeLook,
+    /// Get it or a newer one, and install it.
+    GetTube { update: bool },
     /// Get Liner and install it.
     GetLiner,
     /// Look again which apps there are.

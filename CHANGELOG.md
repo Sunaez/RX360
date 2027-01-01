@@ -22,6 +22,9 @@ there instead.
   cut them off. LB, RB and Start are shown too.
 - **Return to Game is the first row of the Guide** while a game is open, so the Guide button and A go back to it. The game is
   not in the list again below.
+- **RX360 gets YouTube for you again.** If you do not have VacuumTube, the free program by shy1132 that the YouTube tile needs,
+  choose Get YouTube, and RX360 downloads it from its own page on GitHub, checks it, installs it and opens it. The tile shows
+  how far it is. Updates work the same way: choose Update now. Nothing is got or updated without asking, or while it is open.
 - **Liner is in Music.** It is a music player with lyrics, by other people, that plays from YouTube Music and needs a free
   account. Choose Get Liner on its tile, and RX360 downloads it from its own page on GitHub, checks it, installs it and opens
   it. Spotify, YouTube Music, Apple Music and SoundCloud are next to it. Tidal and Bandcamp are gone. An app that you had put in

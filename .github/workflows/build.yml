@@ -254,6 +254,24 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: installer/emulators.ps1 -Tests tests/tests.exe
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: RX360
+          path: dist
+      - name: Draw the questions about them
+        shell: pwsh
+        run: |
+          $null = New-Item -ItemType Directory pictures
+          foreach ($x in 'ps2-get', 'ps2-bios') {
+            $p = Start-Process dist/rx360.exe -ArgumentList '--shot', "pictures\$x.png", $x -PassThru
+            if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "$x took too long" }
+          }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: emulators
+          path: pictures/
+          if-no-files-found: error
+          retention-days: 7
 
   release:
     if: startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && github.event_name == 'push')

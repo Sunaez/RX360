@@ -302,11 +302,11 @@ pub fn place_of(_: isize) -> Option<Front> {
 /// to another, and nothing where that cannot be asked.
 #[cfg(windows)]
 pub fn in_front_now() -> Option<isize> {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, IsIconic};
-    // SAFETY: no pointers involved; Windows checks the handle. One that is minimised can still have the keyboard.
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, IsIconic, IsWindowVisible};
+    // SAFETY: no pointers involved; Windows checks the handle. One that is minimised or hidden can still have the keyboard.
     unsafe {
         let w = GetForegroundWindow();
-        Some(if w.is_null() || IsIconic(w) != 0 { 0 } else { w as isize })
+        Some(if w.is_null() || IsIconic(w) != 0 || IsWindowVisible(w) == 0 { 0 } else { w as isize })
     }
 }
 
@@ -429,6 +429,24 @@ pub fn take_front(w: &winit::window::Window) {
     stop_resuming();
     to_front(handle(w) as _);
 }
+
+/// Give the keyboard to the desktop if one of our windows still has it once it is hidden. Windows passes it on to another
+/// window, but if none is open it stays where it is until the user clicks on something.
+#[cfg(windows)]
+pub fn leave_front(w: &winit::window::Window) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetShellWindow};
+    // SAFETY: no pointers involved.
+    let (front, desktop) = unsafe { (GetForegroundWindow(), GetShellWindow()) };
+    let ours = front as isize == handle(w);
+    // installer/focus.ps1 reads this.
+    crate::note!(Debug, "focus", "the dashboard is hidden"; kept_the_keyboard = ours);
+    if ours {
+        to_front(desktop);
+    }
+}
+
+#[cfg(not(windows))]
+pub fn leave_front(_: &winit::window::Window) {}
 
 /// A game that was on its way to the front just now is not any more.
 #[cfg(windows)]

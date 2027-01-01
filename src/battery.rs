@@ -5,6 +5,9 @@
 //!
 //! A controller with a receiver of its own in a USB port is one on a cable to Windows, and always full. Those that are known
 //! here are asked themselves, and nothing is shown for the others, as nobody knows it.
+//!
+//! WinSenseController makes PlayStation controllers into Xbox 360 ones, which have no battery to Windows, and keeps the real ones
+//! to itself. So that program is asked, by the pipe that its own window uses.
 #![cfg_attr(not(windows), allow(dead_code))]
 use crate::pad::{Battery, Pads};
 
@@ -21,7 +24,7 @@ pub struct Reading {
 /// What each of the places says.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Found {
-    /// The controllers themselves.
+    /// The controllers themselves, or the program that stands between them and Windows.
     pub own: Vec<Reading>,
     pub reports: Vec<Reading>,
     pub bluetooth: Vec<Reading>,
@@ -74,6 +77,56 @@ fn cyclone(report: &[u8]) -> Option<Battery> {
     Some(if state == 0 { Battery::Level(step(percent)) } else { Battery::Charging(step(percent)) })
 }
 
+/// What WinSenseController makes of every controller.
+const XBOX_360: Model = (0x045E, 0x028E);
+
+/// The version of its messages that this was written for. If it has another one, it says which.
+const WINSENSE: u32 = 3;
+
+/// A message to WinSenseController that asks what its controllers do: how long it is, and then JSON.
+fn winsense_asks(version: u32) -> Vec<u8> {
+    let text = format!(r#"{{"v":{version},"id":1,"type":"getStatus"}}"#);
+    [&(text.len() as u32).to_le_bytes()[..], text.as_bytes()].concat()
+}
+
+/// What WinSenseController says to that.
+#[derive(Debug, PartialEq)]
+enum Answer {
+    /// The batteries of the controllers that it passes on.
+    Pads(Vec<Battery>),
+    /// It only understands this version.
+    Version(u32),
+}
+
+fn winsense(text: &[u8]) -> Option<Answer> {
+    #[derive(serde::Deserialize)]
+    struct Message {
+        v: u32,
+        status: Option<Status>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Status {
+        controllers: Vec<Controller>,
+    }
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Controller {
+        battery: String,
+        battery_percent: u8,
+    }
+    let m: Message = serde_json::from_slice(text).ok()?;
+    let Some(status) = m.status else { return (m.v != WINSENSE).then_some(Answer::Version(m.v)) };
+    let battery = |c: Controller| match c.battery.as_str() {
+        "discharging" => Battery::Level(step(c.battery_percent)),
+        "charging" => Battery::Charging(step(c.battery_percent)),
+        // On a cable, and done with charging.
+        "full" => Battery::Charging(4),
+        // It is there all the same, so that nobody else is taken for it.
+        _ => Battery::Unknown,
+    };
+    Some(Answer::Pads(status.controllers.into_iter().map(battery).collect()))
+}
+
 /// What to show for each controller: what Windows knows if it is certain which one is meant, and otherwise what was `known`.
 pub fn merge(known: Pads, models: &[Option<Model>], found: &Found) -> Pads {
     let model = |i: usize| models.get(i).copied().flatten();
@@ -85,7 +138,7 @@ pub fn merge(known: Pads, models: &[Option<Model>], found: &Found) -> Pads {
             let mut pads = here().filter(|&n| model(n) == model(i)).count();
             // Some drivers give the model another number, or that of a controller for the Xbox 360. With only one of each there
             // is no doubt.
-            if same.is_empty() && here().count() == 1 && all.len() == 1 && model(i).is_none_or(|m| m.0 == all[0].model.0 || m == (0x045E, 0x028E)) {
+            if same.is_empty() && here().count() == 1 && all.len() == 1 && model(i).is_none_or(|m| m.0 == all[0].model.0 || m == XBOX_360) {
                 (same, pads) = (vec![&all[0]], 1);
             }
             // Two of one model cannot be told apart, unless both are as full.
@@ -136,8 +189,8 @@ mod windows_side {
     use windows_sys::{
         Win32::{
             Devices::{DeviceAndDriverInstallation::*, HumanInterfaceDevice::*},
-            Foundation::{CloseHandle, DEVPROPKEY, GENERIC_READ, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0},
-            Storage::FileSystem::{CreateFileW, FILE_FLAG_OVERLAPPED, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING, ReadFile, WriteFile},
+            Foundation::{CloseHandle, DEVPROPKEY, ERROR_PIPE_BUSY, GENERIC_READ, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0},
+            Storage::FileSystem::{CreateFileW, FILE_FLAG_OVERLAPPED, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_WRITE_DATA, OPEN_EXISTING, ReadFile, SECURITY_ANONYMOUS, SECURITY_SQOS_PRESENT, WriteFile},
             System::{
                 IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED},
                 Threading::{CreateEventW, WaitForSingleObject},
@@ -172,7 +225,7 @@ mod windows_side {
     }
 
     pub(super) fn read() -> Found {
-        Found { own: own(), reports: reports(), bluetooth: bluetooth() }
+        Found { own: own().into_iter().chain(winsense_pads(WINSENSE_PIPE)).collect(), reports: reports(), bluetooth: bluetooth() }
     }
 
     /// Ask the controllers that are known to tell it themselves. No others are opened.
@@ -181,6 +234,50 @@ mod windows_side {
         let parts = interfaces().into_iter().filter(|p| p.to_lowercase().contains(&name));
         let battery = parts.filter_map(|p| Channel::open(&p)?.only((0xFFF0, 0x0040))).find_map(|c| c.ask(&[0x0F, 0xF2], cyclone));
         battery.map(|battery| Reading { model: CYCLONE, battery }).into_iter().collect()
+    }
+
+    const WINSENSE_PIPE: &str = r"\\.\pipe\WinSenseController";
+
+    /// Ask WinSenseController, if it runs. That changes nothing there.
+    pub(super) fn winsense_pads(pipe: &str) -> Vec<Reading> {
+        let pads = match winsense_says(pipe, WINSENSE) {
+            // Perhaps what this needs is the same in that version.
+            Some(Answer::Version(v)) => winsense_says(pipe, v),
+            a => a,
+        };
+        let Some(Answer::Pads(all)) = pads else { return vec![] };
+        all.into_iter().map(|battery| Reading { model: XBOX_360, battery }).collect()
+    }
+
+    fn winsense_says(pipe: &str, version: u32) -> Option<Answer> {
+        let c = (0..3).find_map(|n| {
+            if n > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            match Channel::to_service(pipe) {
+                // It makes room for the next one in a moment.
+                Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY as i32) => None,
+                c => Some(c.ok()),
+            }
+        })??;
+        let mut question = winsense_asks(version);
+        c.pass(&mut question, true, 200).filter(|n| *n == question.len())?;
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(1);
+        let fill = |b: &mut [u8]| {
+            let mut at = 0;
+            while at < b.len() {
+                let left = end.saturating_duration_since(std::time::Instant::now()).as_millis() as u32;
+                at += c.pass(&mut b[at..], false, left).filter(|n| *n > 0)?;
+            }
+            Some(())
+        };
+        let mut len = [0; 4];
+        fill(&mut len)?;
+        // It never sends more than this.
+        let len = Some(u32::from_le_bytes(len) as usize).filter(|n| (1..=64 * 1024).contains(n))?;
+        let mut text = vec![0; len];
+        fill(&mut text)?;
+        winsense(&text)
     }
 
     /// The paths of everything that is there and speaks as keyboards, mice and controllers do.
@@ -221,19 +318,30 @@ mod windows_side {
 
     impl Channel {
         pub fn open(path: &str) -> Option<Self> {
+            Self::with(path, GENERIC_READ | GENERIC_WRITE, 0).ok()
+        }
+
+        /// The pipe of a service. All that there is to write would include making such a pipe, which it lets nobody do. Whoever
+        /// is at the other end is not to act in the name of the user.
+        fn to_service(path: &str) -> std::io::Result<Self> {
+            Self::with(path, GENERIC_READ | FILE_WRITE_DATA, SECURITY_SQOS_PRESENT | SECURITY_ANONYMOUS)
+        }
+
+        fn with(path: &str, access: u32, flags: u32) -> std::io::Result<Self> {
             let path: Vec<u16> = path.encode_utf16().chain([0]).collect();
             // SAFETY: the path ends in a zero, and both are closed in the end.
             unsafe {
-                let file = CreateFileW(path.as_ptr(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, std::ptr::null(), OPEN_EXISTING, FILE_FLAG_OVERLAPPED, std::ptr::null_mut());
+                let file = CreateFileW(path.as_ptr(), access, FILE_SHARE_READ | FILE_SHARE_WRITE, std::ptr::null(), OPEN_EXISTING, FILE_FLAG_OVERLAPPED | flags, std::ptr::null_mut());
                 if file == INVALID_HANDLE_VALUE {
-                    return None;
+                    return Err(std::io::Error::last_os_error());
                 }
                 let event = CreateEventW(std::ptr::null(), 1, 0, std::ptr::null());
                 if event.is_null() {
+                    let e = std::io::Error::last_os_error();
                     CloseHandle(file);
-                    return None;
+                    return Err(e);
                 }
-                Some(Self { file, event, size: (0, 0) })
+                Ok(Self { file, event, size: (0, 0) })
             }
         }
 
@@ -449,6 +557,53 @@ mod tests {
         assert_eq!([say(0x10, 0, 98), say(0x12, 0, 255), cyclone(&[0x12, 0, 98]), cyclone(&[])], [None; 4]);
     }
 
+    /// What WinSenseController 0.8.0 sends.
+    fn status(pads: &[(&str, u8)]) -> String {
+        let pad = |(i, (battery, percent)): (usize, &(&str, u8))| {
+            format!(
+                r#"{{"id":{},"model":"dualSense","key":"0a1b","connection":"bluetooth","battery":"{battery}","batteryPercent":{percent},"rumbleAvailable":true,"shared":false,"connectedSeconds":60}}"#,
+                i + 1
+            )
+        };
+        let pads: Vec<_> = pads.iter().enumerate().map(pad).collect();
+        format!(
+            r#"{{"v":3,"id":1,"type":"status","status":{{"state":"working","offUntilRestart":false,"startsWithWindows":true,"hidHideInstalled":false,"version":"0.8.0","controllers":[{}]}}}}"#,
+            pads.join(",")
+        )
+    }
+
+    #[test]
+    fn what_winsense_says() {
+        let all = [("discharging", 65), ("charging", 15), ("full", 100), ("fault", 0), ("unknown", 0), ("discharging", 5)];
+        assert_eq!(winsense(status(&all).as_bytes()), Some(Answer::Pads(vec![Level(2), Charging(1), Charging(4), Unknown, Unknown, Level(0)])));
+        assert_eq!(winsense(status(&[]).as_bytes()), Some(Answer::Pads(vec![])));
+        assert_eq!(winsense(br#"{"v":4,"id":0,"type":"error","error":"Other versions."}"#), Some(Answer::Version(4)));
+        for bad in [r#"{"v":3,"id":0,"type":"error","error":"No."}"#, r#"{"v":3,"status":{"controllers":[{"battery":"full","batteryPercent":900}]}}"#, "{", ""] {
+            assert_eq!(winsense(bad.as_bytes()), None, "{bad}");
+        }
+        let asks = winsense_asks(3);
+        assert_eq!((asks[..4].to_vec(), &asks[4..]), (vec![33, 0, 0, 0], &br#"{"v":3,"id":1,"type":"getStatus"}"#[..]));
+    }
+
+    #[test]
+    fn a_playstation_controller_has_its_battery_through_winsense() {
+        // To Windows it is on a cable, with no battery. The real one may be on Bluetooth next to it.
+        let windows = [(XBOX_360, Wired)];
+        let real = [((0x054C, 0x0CE6), Level(3))];
+        for model in [Some(XBOX_360), None] {
+            assert_eq!(asked(&[Wired], &[model], &windows, &real, &[(XBOX_360, Level(3))]), [Level(3)], "{model:04X?}");
+        }
+        assert_eq!(asked(&[Wired], &[Some(XBOX_360)], &windows, &[], &[(XBOX_360, Unknown)]), [Unknown]);
+        // Next to an Xbox one that knows its own.
+        let two = [Some(XBOX), Some(XBOX_360)];
+        assert_eq!(asked(&[Unknown, Wired], &two, &[(XBOX, Level(1))], &[], &[(XBOX_360, Charging(2))]), [Level(1), Charging(2)]);
+        // It does not say which player each is, and a real Xbox 360 one has the same number.
+        let same = [Some(XBOX_360); 2];
+        assert_eq!(asked(&[Wired; 2], &same, &[], &[], &[(XBOX_360, Level(3)), (XBOX_360, Level(3))]), [Level(3); 2]);
+        assert_eq!(asked(&[Wired; 2], &same, &[], &[], &[(XBOX_360, Level(3)), (XBOX_360, Level(1))]), [Unknown; 2]);
+        assert_eq!(asked(&[Wired; 2], &same, &[], &[], &[(XBOX_360, Level(3))]), [Unknown; 2]);
+    }
+
     #[test]
     fn windows_knows_what_xinput_does_not() {
         assert_eq!(shown(&[Unknown], &[Some(XBOX)], &[(XBOX, Level(2))], &[]), [Level(2)]);
@@ -549,6 +704,65 @@ mod tests {
         }
         assert_eq!(c.ask(&[0x0F, 0xF2], cyclone), None);
         assert!(Channel::open(&path).is_none());
+    }
+
+    /// A pipe with the same permissions stands in for WinSenseController.
+    #[cfg(windows)]
+    #[test]
+    fn winsense_is_asked() {
+        use super::windows_side::winsense_pads;
+        use windows_sys::Win32::{
+            Foundation::{INVALID_HANDLE_VALUE, LocalFree},
+            Security::{Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW, SECURITY_ATTRIBUTES},
+            Storage::FileSystem::{PIPE_ACCESS_DUPLEX, ReadFile, WriteFile},
+            System::Pipes::*,
+        };
+        // Reading and writing, but not making another pipe of that name, also for administrators.
+        let serve = |name: &str, answers: Vec<(u32, String)>| {
+            let path = format!(r"\\.\pipe\rx360-{name}-{}", std::process::id());
+            let wide: Vec<u16> = path.encode_utf16().chain([0]).collect();
+            let rules: Vec<u16> = "D:P(A;;0x12019b;;;WD)".encode_utf16().chain([0]).collect();
+            // SAFETY: the texts end in a zero, and what Windows makes is freed once the pipes have it.
+            let pipe = unsafe {
+                let mut d = std::ptr::null_mut();
+                assert_ne!(ConvertStringSecurityDescriptorToSecurityDescriptorW(rules.as_ptr(), 1, &mut d, std::ptr::null_mut()), 0);
+                let a = SECURITY_ATTRIBUTES { nLength: size_of::<SECURITY_ATTRIBUTES>() as u32, lpSecurityDescriptor: d, bInheritHandle: 0 };
+                let p = CreateNamedPipeW(wide.as_ptr(), PIPE_ACCESS_DUPLEX, PIPE_TYPE_BYTE | PIPE_WAIT, 1, 4096, 4096, 0, &a);
+                LocalFree(d);
+                p as isize
+            };
+            assert_ne!(pipe, INVALID_HANDLE_VALUE as isize);
+            let it = std::thread::spawn(move || {
+                let p = pipe as _;
+                for (version, answer) in answers {
+                    let (mut b, mut n) = ([0u8; 64], 0);
+                    // SAFETY: the buffers have the length that is given.
+                    unsafe {
+                        ConnectNamedPipe(p, std::ptr::null_mut());
+                        ReadFile(p, b.as_mut_ptr(), 64, &mut n, std::ptr::null_mut());
+                        assert_eq!(&b[..n as usize], winsense_asks(version));
+                        // In pieces, as a pipe may pass it on.
+                        for part in [&(answer.len() as u32).to_le_bytes()[..], &answer.as_bytes()[..20], &answer.as_bytes()[20..]] {
+                            WriteFile(p, part.as_ptr(), part.len() as u32, &mut 0, std::ptr::null_mut());
+                        }
+                        // Until the other side has read it and is gone.
+                        ReadFile(p, b.as_mut_ptr(), 64, &mut n, std::ptr::null_mut());
+                        DisconnectNamedPipe(p);
+                    }
+                }
+            });
+            (path, it)
+        };
+        let now = status(&[("discharging", 75)]);
+        let (path, it) = serve("winsense", vec![(3, now.clone())]);
+        assert_eq!(winsense_pads(&path), all(&[(XBOX_360, Level(3))]));
+        it.join().unwrap();
+        // A later version refuses, says which it is, and is asked again.
+        let refused = r#"{"v":4,"id":0,"type":"error","error":"Other versions."}"#.to_string();
+        let (path, it) = serve("newer", vec![(3, refused), (4, now.replace(r#""v":3"#, r#""v":4"#))]);
+        assert_eq!(winsense_pads(&path), all(&[(XBOX_360, Level(3))]));
+        it.join().unwrap();
+        assert_eq!(winsense_pads(r"\\.\pipe\rx360-nobody"), []);
     }
 
     /// Whatever is plugged in, asking Windows works and ends.

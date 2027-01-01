@@ -28,6 +28,7 @@ public static class Focus {
     public static void Up(byte key) { keybd_event(key, 0, 2, UIntPtr.Zero); }
     // Over the whole screen, as a game or a film is. It stays where it is among the others.
     public static void Fill(IntPtr w) { SetWindowPos(w, IntPtr.Zero, 0, 0, W, H, 0x0014); }
+    public static void Close(IntPtr w) { SendMessage(w, 0x0010, IntPtr.Zero, IntPtr.Zero); } // WM_CLOSE
     // Tell a window that it is active and has the keyboard, though it is behind another one
     public static void Mislead(IntPtr w) {
         SendMessage(w, 0x0086, (IntPtr)1, IntPtr.Zero); // WM_NCACTIVATE
@@ -62,6 +63,9 @@ function Assert-Front([string] $when, [string] $name) {
     if ($front -ne $name) { $wrong.Add("$when`: $front is in front, not $name") }
 }
 
+# With this, closing the dashboard hides it, and RX360 waits for the button of the Guide.
+$null = New-Item -ItemType Directory -Force "$env:APPDATA\RX360"
+@{ startup = $true; check_updates = $false } | ConvertTo-Json | Set-Content "$env:APPDATA\RX360\settings.json"
 $rx = Start-Process (Resolve-Path $New).Path '--debug' -PassThru
 Start-Sleep 6
 $other = $over = $null
@@ -130,6 +134,24 @@ try {
         Assert-Front $when $(if ($open) { 'rx360' } else { 'charmap' })
         Assert-Pads $when $open
     }
+    # Exit the dashboard with no other window open, so that there is none for Windows to give the keyboard to.
+    $other, $over | Where-Object { -not $_.HasExited } | Stop-Process -Force
+    Get-Process notepad -ErrorAction Ignore | Stop-Process -Force
+    (New-Object -ComObject Shell.Application).MinimizeAll()
+    Start-Sleep 2
+    [Focus]::Press(0x11, 0x12, 0x47)
+    Start-Sleep 3
+    [Focus]::Press(0x46)
+    Start-Sleep 3
+    Assert-Pads 'On the dashboard, with nothing else open' $true
+    [Focus]::Close($window) # As its X does, which hides it like Exit Dashboard
+    Start-Sleep 5
+    Save-Screen '5-exit'
+    $hidden = Read-Log | Where-Object { $_ -match '"the dashboard is hidden"' } | Select-Object -Last 1
+    Write-Host "::notice title=Exit::$hidden"
+    if (-not $hidden) { $wrong.Add('The dashboard was not hidden') }
+    Assert-Pads 'After leaving the dashboard with nothing else open' $false
+    Assert-Front 'After leaving the dashboard with nothing else open' 'explorer'
     if ($rx.HasExited) { throw "RX360 stopped with code $($rx.ExitCode)" }
     if (-not (Read-Log | Where-Object { $_ -match 'it was not as it was said to be' })) { $wrong.Add('The wrong message was not noticed') }
 } finally {

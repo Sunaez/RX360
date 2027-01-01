@@ -910,6 +910,7 @@ impl App {
         self.booting = false;
         if let Some(g) = &self.gfx {
             g.main.window.set_visible(false);
+            platform::leave_front(&g.main.window);
         }
         self.set_focus(false, self.overlay_focus);
     }
@@ -2399,6 +2400,10 @@ impl ApplicationHandler<Msg> for App {
             return;
         }
         let overlay = pane == Pane::Guide;
+        // Nobody types into what cannot be seen, though Windows may leave the keyboard there.
+        if !overlay && matches!(ev, WindowEvent::KeyboardInput { .. }) && (self.state.away || g.main.window.is_minimized() == Some(true)) {
+            return;
+        }
         let key = match &ev {
             WindowEvent::KeyboardInput { event, .. } => Some((input::Key::Board(event.physical_key), event.state)),
             WindowEvent::MouseInput { button, state, .. } => Some((input::Key::Mouse(*button), *state)),

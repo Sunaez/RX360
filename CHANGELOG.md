@@ -3,6 +3,13 @@
 What is under a version here is what its release says on GitHub. A version without a section here lists its commits
 there instead.
 
+## 0.9.6
+
+- **The dashboard is silent once you exit it.** With no other window open, Windows left the keyboard and the controller with the
+  dashboard that was hidden. So it went on moving and making sounds until you clicked on something. It now gives them to the desktop.
+- **The battery of a DualSense, DualSense Edge or DualShock 4** is in the Guide if you use it with
+  [WinSenseController](https://github.com/Sunaez/WinSense-Controller). Nothing has to be set for that.
+
 ## 0.9.5
 
 - **The time of a song in the Guide no longer jumps** back and forth between two seconds. It goes as fast as the clock.

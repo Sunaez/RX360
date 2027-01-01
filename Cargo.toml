@@ -84,9 +84,9 @@ windows-sys = { version = "0.61", features = [
 [target.'cfg(not(windows))'.dependencies]
 libc = "0.2"
 
-# A pipe stands in for a controller in the tests.
+# Pipes stand in for a controller and for WinSenseController in the tests.
 [target.'cfg(windows)'.dev-dependencies]
-windows-sys = { version = "0.61", features = ["Win32_System_Pipes"] }
+windows-sys = { version = "0.61", features = ["Win32_Security_Authorization", "Win32_System_Pipes"] }
 
 # The newest glyphon, 0.12, is for wgpu 30. This is that version with the three lines changed that wgpu 31 needs. Once there
 # is a glyphon for wgpu 31, ask for that one above, and take this and the folder away.

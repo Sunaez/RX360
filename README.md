@@ -125,6 +125,10 @@ Bluetooth and one is fuller, neither has a battery, because Windows does not say
 To Windows, a controller with its own receiver in a USB port is on a cable and always full, which is not true. So RX360 shows
 no battery for those, apart from the GameSir Cyclone 2, which it asks itself.
 
+A DualSense, DualSense Edge or DualShock 4 that [WinSenseController](https://github.com/Sunaez/WinSense-Controller) makes into an
+Xbox one also shows its battery, on a cable and on Bluetooth. RX360 asks that program for it, and nothing has to be set there. With
+several of them, they only have a battery while all are as full, as that program does not say which player each of them is.
+
 ## Games, apps and pins
 
 - **Home** shows what you opened last, games and apps together. Only what you open from RX360 counts for apps. The large

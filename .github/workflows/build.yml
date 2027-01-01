@@ -201,6 +201,28 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  # What Defender says of a download, before it was ever started.
+  download:
+    if: github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        time: [1, 2, 3, 4]
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Download them
+        shell: pwsh
+        run: |
+          $raw = 'https://github.com/Sunaez/RX360/raw'; $out = 'https://github.com/Sunaez/RX360/releases/download'
+          installer/download.ps1 -From @{
+            test1 = "$raw/4bd6ab1/test-build/rx360.exe"; test2 = "$raw/1786893/test-build/rx360.exe"; test3 = "$raw/bf7d7aa/test-build/rx360.exe"
+            v094 = "$out/v0.9.4/rx360.exe"; v095 = "$out/v0.9.5/rx360.exe"; v095msi = "$out/v0.9.5/RX360.msi"
+          }
+
   release:
     if: startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && github.event_name == 'push')
     # Nothing is released that takes much longer to start than what everyone has.

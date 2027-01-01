@@ -319,6 +319,7 @@ fn quietly(dir: &Path, kept: &Kept, what: &str, file: &Path) -> Result<(), Strin
     let x = rpcs3::find(dir, kept).filter(|x| x.ours).ok_or_else(|| crate::t!("RPCS3 is not there any more."))?;
     fs::create_dir_all(rpcs3::data(dir)).map_err(|e| e.to_string())?;
     let said = fs::File::create(mistakes(dir)).map_err(|e| e.to_string())?;
+    fresh_log(dir);
     let args = ["--headless".to_string(), what.into(), file.to_string_lossy().into_owned()];
     let child = cover::quiet_start(|| crate::platform::run_with(&x.exe, &args, false, &rpcs3::place(dir), Some(said))).map_err(|e| e.to_string())?;
     let _alone = Alone::with(&child);

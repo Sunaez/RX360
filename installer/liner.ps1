@@ -54,7 +54,10 @@ function Start-Dashboard([int] $n) {
     $began = Get-Date
     while ([Keys]::Front() -ne $rx.Id -and ((Get-Date) - $began).TotalSeconds -lt 60 -and -not $rx.HasExited) { Start-Sleep -Milliseconds 200 }
     $took = [Math]::Round(((Get-Date) - $began).TotalSeconds, 1)
-    Start-Sleep 5
+    # Until the opening is over, only Enter and Back do something.
+    while (-not (Select-String 'the buttons work now' $log -Quiet -ErrorAction Ignore) -and ((Get-Date) - $began).TotalSeconds -lt 60 -and -not $rx.HasExited) { Start-Sleep -Milliseconds 200 }
+    $works = [Math]::Round(((Get-Date) - $began).TotalSeconds, 1)
+    Start-Sleep 1
     $front = @(Front-Name)
     [Keys]::Press(0x27) # Right
     Start-Sleep 1
@@ -65,7 +68,7 @@ function Start-Dashboard([int] $n) {
     Save-Screen "$n-question"
     $opened = @(Get-Content $log -ErrorAction Ignore | Where-Object { $_ -match '"opening something"' }).Count
     $site = Get-CimInstance Win32_Process -Filter "Name = 'msedge.exe'" | ForEach-Object { if ($_.CommandLine -match 'https://[a-z.]+') { $Matches[0] } } | Select-Object -First 1
-    Say "Start $n`: in front after $took seconds, then $($front -join ' and ') got the keys, and it opened $opened things $site"
+    Say "Start $n`: in front after $took seconds and ready after $works, then $($front -join ' and ') got the keys, and it opened $opened things $site"
     if ($opened) { $script:wrong += "start $n" }
     # A browser that was opened would be in front at the next one.
     Get-Process msedge -ErrorAction Ignore | Stop-Process -Force -ErrorAction Ignore

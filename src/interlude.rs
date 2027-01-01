@@ -3,6 +3,7 @@
 use crate::{
     anim::{self, Ease, Tween},
     lang::tr,
+    note,
     scene::{Align, Group, HUGE, Layer, WHITE, accent, gamer, grey, rgb},
     state::{Action, Effect, State},
 };
@@ -93,6 +94,9 @@ impl State {
         // Whoever signs in by themselves is welcomed once the launcher has opened.
         if i.kind == Kind::Opening && self.people.auto.is_some() {
             self.signing_in(now);
+        }
+        if self.interlude.is_none() && i.kind.then().is_none() {
+            note!(Debug, "start", "the buttons work now");
         }
     }
 

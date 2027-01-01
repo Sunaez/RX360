@@ -8,8 +8,8 @@ there instead.
 - **Every press of the Guide button counts**, however fast they come. Those within a third of a second of the last one, and
   those while the Guide closed, did nothing. Now the Guide turns round where it is and opens again.
 - **The first press after a while counts sooner.** RX360 looked at a controller that had been lying still for 20 seconds every
-  15 milliseconds. Now it does so every 8, which is as often as the controller says anything. While a game is in front,
-  nothing changes.
+  15 milliseconds. Now it does so every 8, which is as often as the controller says anything. While a game is in front, it
+  does so only for three seconds after the Guide button, and otherwise every 30 as before.
 - **The newest version of wgpu**, 31, draws RX360. Everything looks the same as before.
 
 ## 0.9.3

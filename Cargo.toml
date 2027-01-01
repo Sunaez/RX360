@@ -7,7 +7,7 @@ description = "RX360, a game launcher"
 repository = "https://github.com/Sunaez/RX360"
 
 [dependencies]
-wgpu = "30"
+wgpu = "31"
 winit = "0.30"
 glyphon = "0.12"
 bytemuck = { version = "1", features = ["derive"] }
@@ -80,6 +80,11 @@ windows-sys = { version = "0.61", features = [
 
 [target.'cfg(not(windows))'.dependencies]
 libc = "0.2"
+
+# The newest glyphon, 0.12, is for wgpu 30. This is that version with the three lines changed that wgpu 31 needs. Once there
+# is a glyphon for wgpu 31, ask for that one above, and take this and the folder away.
+[patch.crates-io]
+glyphon = { path = "vendor/glyphon" }
 
 [profile.release]
 lto = "thin"

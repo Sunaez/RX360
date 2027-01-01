@@ -166,7 +166,7 @@ impl View {
         let size = window.inner_size();
         let mut config =
             surface.get_default_config(&gpu.adapter, size.width.max(1), size.height.max(1)).ok_or("this GPU cannot draw to the window")?;
-        config.format = caps.formats.iter().copied().find(|f| !f.is_srgb()).ok_or("no usable window format")?;
+        config.format = caps.formats.iter().copied().find(|f| !f.has_srgb_suffix()).ok_or("no usable window format")?;
         // V-sync, strictly: every refresh gets one whole frame, at whatever rate the screen runs.
         config.present_mode = wgpu::PresentMode::Fifo;
         config.desired_maximum_frame_latency = pace::frames_in_flight(refresh_rate(&window));

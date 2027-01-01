@@ -6,6 +6,7 @@ mod anim;
 mod apps;
 mod art;
 mod audio;
+mod battery;
 mod brands;
 mod friends;
 mod gamer;

@@ -4,6 +4,7 @@ use crate::{
     anim::{Ease, Tween},
     audio::Sound,
     friends::Stage,
+    pad::Battery,
     play::Open,
     settings::{Item, Page},
     shelf::keep_in_view,
@@ -21,6 +22,8 @@ pub const OPENING: f64 = 0.460;
 pub const CLOSING: f64 = 0.280;
 /// One press can arrive twice, from the controller and from the system. Count it once.
 const DEBOUNCE: f64 = 0.350;
+/// How long the bar of an almost empty battery is on, and off.
+const FLASH: f64 = 0.5;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum MediaKey {
@@ -583,6 +586,25 @@ impl State {
         self.guide.as_ref().is_some_and(|g| g.closing.is_some() || now < g.opened + OPENING || self.joins() && self.join_times().1.is_some_and(|t| now < t + CLOSING) || !g.shift.done(now) || !g.nudge.done(now))
     }
 
+    /// Which controller the Guide shows: the one used last, or the first there is.
+    pub(crate) fn guide_pad(&self) -> Option<u8> {
+        self.pad_used.or_else(|| self.pads.and_then(|p| p.iter().position(Option::is_some)).map(|i| i as u8 + 1))
+    }
+    pub(crate) fn guide_battery(&self) -> Option<Battery> {
+        self.pads?.get(self.guide_pad()? as usize - 1).copied().flatten()
+    }
+
+    /// The bar of an almost empty battery is on for half a second, and then off for as long.
+    pub(crate) fn battery_lit(&self, now: f64) -> bool {
+        self.guide.as_ref().is_none_or(|g| ((now - g.opened) / FLASH).floor() as i64 % 2 == 0)
+    }
+    /// When that changes next, if it is to be seen.
+    pub(crate) fn battery_due(&self, now: f64) -> Option<f64> {
+        let g = self.guide.as_ref().filter(|g| g.closing.is_none() && !g.is_window())?;
+        let empty = matches!(self.guide_battery()?, Battery::Level(0) | Battery::Charging(0));
+        empty.then(|| g.opened + (((now - g.opened) / FLASH).floor() + 1.0) * FLASH)
+    }
+
     /// The song's progress moves by itself, slowly.
     pub(crate) fn player_due(&self, now: f64) -> Option<f64> {
         let shown = self.guide.as_ref().is_some_and(|g| g.page == MUSIC && g.closing.is_none());
@@ -1067,6 +1089,21 @@ mod tests {
         s.power_press(true, 6.0);
         select(&mut s, "Sleep", 6.1);
         assert!(s.take_effects().contains(&Effect::Power(Power::Sleep)));
+    }
+
+    #[test]
+    fn an_almost_empty_battery_flashes_while_the_guide_is_open() {
+        for over in [false, true] {
+            let mut s = open(over);
+            let at = s.guide.as_ref().unwrap().opened;
+            s.pads = Some(crate::pad::first([Some(Battery::Level(1)), Some(Battery::Level(0))]));
+            assert_eq!(s.battery_due(at + 2.1), None, "only the first one is low, and that is shown");
+            s.pad_used = Some(2);
+            assert_eq!([2.1, 2.6, 3.1].map(|t| s.battery_lit(at + t)), [true, false, true]);
+            assert!(matches!(s.wake(at + 2.1), crate::state::Wake::At(t) if (t - at - 2.5).abs() < 1e-6), "drawn again only when it changes");
+            s.guide_press(over, at + 3.0);
+            assert_eq!(s.battery_due(at + 3.1), None, "it closes");
+        }
     }
 
     #[test]

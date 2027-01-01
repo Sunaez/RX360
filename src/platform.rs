@@ -559,16 +559,29 @@ mod xinput {
 
     type TurnOff = unsafe extern "system" fn(u32) -> u32;
 
+    /// What XInputGetCapabilitiesEx fills in: the public struct, and who made the controller.
+    #[repr(C)]
+    struct Capabilities {
+        public: XINPUT_CAPABILITIES,
+        vendor: u16,
+        product: u16,
+        version: u16,
+        unknown: u16,
+        more: u32,
+    }
+    type GetCapabilities = unsafe extern "system" fn(u32, u32, u32, *mut Capabilities) -> u32;
+
     pub struct XInput {
         state: GetState,
         battery: Option<GetBattery>,
         off: Option<TurnOff>,
+        capabilities: Option<GetCapabilities>,
     }
 
     impl XInput {
         pub fn load() -> Option<Self> {
             // The first is part of Windows 8 and later, the others come with older games.
-            let lib = ["xinput1_4.dll", "xinput1_3.dll", "xinput9_1_0.dll"].into_iter().find_map(super::system_library)?;
+            let (name, lib) = ["xinput1_4.dll", "xinput1_3.dll", "xinput9_1_0.dll"].into_iter().find_map(|n| Some((n, super::system_library(n)?)))?;
             // SAFETY: these are the documented signatures. Ordinal 100 is XInputGetState plus the Guide
             // button; it is undocumented, so fall back to the public function.
             unsafe {
@@ -576,7 +589,10 @@ mod xinput {
                 let battery = GetProcAddress(lib, c"XInputGetBatteryInformation".as_ptr().cast());
                 // Undocumented as well: XInputPowerOffController. The library of Windows and 1_3 have it.
                 let off = GetProcAddress(lib, 103 as *const u8);
+                // And XInputGetCapabilitiesEx, which only the library of Windows has.
+                let capabilities = if name == "xinput1_4.dll" { GetProcAddress(lib, 108 as *const u8) } else { None };
                 Some(Self {
+                    capabilities: capabilities.map(|f| std::mem::transmute::<unsafe extern "system" fn() -> isize, GetCapabilities>(f)),
                     off: off.map(|f| std::mem::transmute::<unsafe extern "system" fn() -> isize, TurnOff>(f)),
                     state: std::mem::transmute::<unsafe extern "system" fn() -> isize, GetState>(state),
                     battery: battery.map(|f| std::mem::transmute::<unsafe extern "system" fn() -> isize, GetBattery>(f)),
@@ -609,6 +625,19 @@ mod xinput {
             self.off.is_some_and(|f| unsafe { f(i) } == 0)
         }
 
+        /// Who made it, and which one of theirs it is.
+        pub fn model(&self, i: u32) -> Option<crate::battery::Model> {
+            // SAFETY: fills a plain struct. The first argument is always 1.
+            let c = unsafe {
+                let mut c: Capabilities = std::mem::zeroed();
+                if (self.capabilities?)(1, i, 0, &mut c) != 0 {
+                    return None;
+                }
+                c
+            };
+            (c.vendor != 0).then_some((c.vendor, c.product))
+        }
+
         pub fn battery(&self, i: u32) -> Option<Battery> {
             // SAFETY: fills a plain struct.
             let b = unsafe {
@@ -620,7 +649,7 @@ mod xinput {
             };
             Some(match b.BatteryType {
                 BATTERY_TYPE_WIRED => Battery::Wired,
-                BATTERY_TYPE_ALKALINE | BATTERY_TYPE_NIMH => Battery::Level(b.BatteryLevel.min(3)),
+                BATTERY_TYPE_ALKALINE | BATTERY_TYPE_NIMH => Battery::Level(crate::battery::xinput_step(b.BatteryLevel)),
                 _ => Battery::Unknown,
             })
         }

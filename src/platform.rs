@@ -649,7 +649,7 @@ mod xinput {
             };
             Some(match b.BatteryType {
                 BATTERY_TYPE_WIRED => Battery::Wired,
-                BATTERY_TYPE_ALKALINE | BATTERY_TYPE_NIMH => Battery::Level(b.BatteryLevel.min(3)),
+                BATTERY_TYPE_ALKALINE | BATTERY_TYPE_NIMH => Battery::Level(crate::battery::xinput_step(b.BatteryLevel)),
                 _ => Battery::Unknown,
             })
         }

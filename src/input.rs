@@ -1,7 +1,7 @@
 //! Reads controllers on their own threads: Xbox 360 and compatible ones through XInput, and any other through
 //! gilrs, which is only for those who have no controller of the first kind.
 use crate::{
-    battery::bars,
+    battery::step,
     pad::{Battery, Pad, Pads, Snap, bit},
     state::Action,
 };
@@ -224,10 +224,10 @@ fn battery(p: PowerInfo) -> Battery {
     match p {
         PowerInfo::Unknown => Battery::Unknown,
         PowerInfo::Wired => Battery::Wired,
-        PowerInfo::Charging(n) => Battery::Charging(bars(n)),
+        PowerInfo::Charging(n) => Battery::Charging(step(n)),
         // Also said of one that is full and not on a cable.
-        PowerInfo::Charged => Battery::Level(3),
-        PowerInfo::Discharging(n) => Battery::Level(bars(n)),
+        PowerInfo::Charged => Battery::Level(4),
+        PowerInfo::Discharging(n) => Battery::Level(step(n)),
     }
 }
 
@@ -476,7 +476,7 @@ mod tests {
         assert_eq!(f.put(By::XInput, pads(&[1])), Some((pads(&[1]), By::XInput)), "at once");
         assert_eq!(f.put(By::Others, pads(&[])), None);
         assert_eq!(f.put(By::XInput, pads(&[])), Some((pads(&[]), By::Others)), "it is gone again");
-        assert_eq!([0, 15, 50, 100].map(|n| battery(PowerInfo::Discharging(n))), [0, 1, 2, 3].map(Battery::Level));
-        assert_eq!([PowerInfo::Charging(50), PowerInfo::Charged, PowerInfo::Wired].map(battery), [Battery::Charging(2), Battery::Level(3), Battery::Wired]);
+        assert_eq!([0, 15, 50, 80, 100].map(|n| battery(PowerInfo::Discharging(n))), [0, 1, 2, 3, 4].map(Battery::Level));
+        assert_eq!([PowerInfo::Charging(50), PowerInfo::Charged, PowerInfo::Wired].map(battery), [Battery::Charging(2), Battery::Level(4), Battery::Wired]);
     }
 }

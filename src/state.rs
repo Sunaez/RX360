@@ -1726,7 +1726,7 @@ impl State {
             Wake::Now => return Wake::Now,
             Wake::Never => None,
         };
-        let next = [toast, self.friends_due(), self.player_due(now), self.starting_wake(now)].into_iter().flatten().fold(f64::MAX, f64::min);
+        let next = [toast, self.friends_due(), self.player_due(now), self.starting_wake(now), self.battery_due(now)].into_iter().flatten().fold(f64::MAX, f64::min);
         if next == f64::MAX { Wake::Never } else { Wake::At(next) }
     }
 }

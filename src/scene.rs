@@ -1571,21 +1571,12 @@ fn guide(l: &mut Layer, s: &State, pics: Pictures, now: f64) {
     gamer(l, s, top, [616.0, 146.0, 48.0, 48.0], picture.filter(|_| !s.signed_out));
     l.raw(top, &s.clock, 21.0, 600, light, 790.0, 164.0, Align::Left, 115.0, 1);
 
-    // Which controller this is: the one used last, or the first there is.
-    let number = s.pad_used.or_else(|| s.pads.and_then(|p| p.iter().position(Option::is_some)).map(|i| i as u8 + 1));
-    if let Some(n) = number {
+    if let Some(n) = s.guide_pad() {
         ring_of_light(l, s, top, (924.0, 179.0), 19.0, (Some(n), None), 1.0);
     }
 
-    let battery = number.and_then(|n| s.pads?.get(n as usize - 1).copied().flatten());
-    if let Some(Battery::Level(n) | Battery::Charging(n)) = battery {
-        // A small battery with up to three bars.
-        l.fill(top, [950.0, 172.0, 28.0, 14.0], light);
-        l.fill(top, [978.0, 176.0, 3.0, 6.0], light);
-        l.fill(top, [952.0, 174.0, 24.0, 10.0], [0.05, 0.05, 0.05, 1.0]);
-        for i in 0..n {
-            l.fill(top, [953.0 + i as f64 * 8.0, 175.0, 6.0, 8.0], light);
-        }
+    if let Some(b) = s.guide_battery() {
+        battery(l, top, b, s.battery_lit(now));
     }
 
     let x = gd.shift.at(now);
@@ -1772,6 +1763,31 @@ fn arcs(pads: Option<Pads>, player: Option<u8>) -> (Kind, Option<u8>) {
     (kind, place.and_then(|n| all.get(n)).copied())
 }
 
+/// A small battery next to the ring of light, with up to three bars, and a bolt over them for one on a cable. Of an almost
+/// empty one the bar goes on and off: `lit`.
+fn battery(l: &mut Layer, g: &Group, b: Battery, lit: bool) {
+    let (light, red, green, dark) = (hex(0xE8EAEB), hex(0xF0342B), hex(0x6CCB1F), [0.05, 0.05, 0.05, 1.0]);
+    let (bars, colour) = match b {
+        Battery::Unknown => return,
+        Battery::Wired => (0, light),
+        Battery::Level(0) | Battery::Charging(0) => (lit as u8, red),
+        Battery::Level(1) | Battery::Charging(1) => (1, red),
+        Battery::Level(n @ (2 | 3)) | Battery::Charging(n @ (2 | 3)) => (n, light),
+        Battery::Level(_) | Battery::Charging(_) => (3, green),
+    };
+    l.fill(g, [950.0, 172.0, 28.0, 14.0], light);
+    l.fill(g, [978.0, 176.0, 3.0, 6.0], light);
+    l.fill(g, [952.0, 174.0, 24.0, 10.0], dark);
+    for i in 0..bars {
+        l.fill(g, [953.0 + i as f64 * 8.0, 175.0, 6.0, 8.0], colour);
+    }
+    if matches!(b, Battery::Wired | Battery::Charging(_)) {
+        let bolt = [954.0, 169.0, 20.0, 20.0];
+        l.tinted(g, bolt, "icon:bolt-edge".into(), dark);
+        l.tinted(g, bolt, "icon:bolt".into(), hex(0xFFD21F));
+    }
+}
+
 /// What a trophy is made of, where the light falls on it.
 pub(crate) fn metal(g: Grade) -> Rgba {
     match g {
@@ -1935,6 +1951,28 @@ mod tests {
             assert!(p.w * 1.08 + 22.0 < NOTICE_AREA[2] && NOTICE_Y + p.h / 2.0 + 15.0 < NOTICE_AREA[1] + NOTICE_AREA[3] && NOTICE_Y - p.h / 2.0 - 7.0 > NOTICE_AREA[1]);
         }
         assert!(!measure("Achievement unlocked", long, 1.0).wraps, "that has two lines already");
+    }
+
+    #[test]
+    fn a_battery_has_the_bars_and_the_bolt_it_should() {
+        let g = Group { x: 0.0, y: 0.0, s: 1.0, a: 1.0, clip: HUGE };
+        let drawn = |b, lit| {
+            let mut l = Layer::default();
+            battery(&mut l, &g, b, lit);
+            let bolt = l.quads.iter().filter(|q| q.image.is_some()).count();
+            let bars: Vec<_> = l.quads.iter().skip(3).filter(|q| q.image.is_none()).map(|q| q.from).collect();
+            assert!(bars.windows(2).all(|w| w[0] == w[1]));
+            let colour = bars.first().map_or("none", |c| if c[0] > 0.8 && c[1] > 0.8 { "white" } else if c[0] > c[1] { "red" } else { "green" });
+            (bars.len(), colour, bolt > 0)
+        };
+        let steps = [(1, "red"), (1, "red"), (2, "white"), (3, "white"), (3, "green")];
+        for (i, (n, colour)) in steps.into_iter().enumerate() {
+            assert_eq!(drawn(Battery::Level(i as u8), true), (n, colour, false));
+            assert_eq!(drawn(Battery::Charging(i as u8), true), (n, colour, true));
+        }
+        assert_eq!([0, 1].map(|n| drawn(Battery::Level(n), false).0), [0, 1], "only the one that is almost empty goes off");
+        assert_eq!(drawn(Battery::Wired, true), (0, "none", true));
+        assert_eq!(drawn(Battery::Unknown, true), (0, "none", false));
     }
 
     #[test]

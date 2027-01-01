@@ -71,6 +71,9 @@ fn icon_paths(name: &str) -> &'static str {
         "resume" => r##"<path fill="#fff" d="M8 5l11 7-11 7z"/>"##,
         "pause" => r##"<path fill="#fff" d="M7 5h3v14H7zM14 5h3v14h-3z"/>"##,
         "mute" => r#"<path d="M4 9.500h4l5-4.500v14l-5-4.500H4zM16.500 9.500l5 5M21.500 9.500l-5 5"/>"#,
+        // Over a battery, with a dark edge around it
+        "bolt" => r##"<path fill="#fff" stroke="none" d="M14 1.500L7.800 12.800h3.600L10 22.500l6.200-11.300h-3.600z"/>"##,
+        "bolt-edge" => r##"<path fill="#fff" stroke-width="2.600" d="M14 1.500L7.800 12.800h3.600L10 22.500l6.200-11.300h-3.600z"/>"##,
         "search" => r#"<circle cx="10" cy="10" r="6.500"/><path d="M15 15l6 6"/>"#,
         _ => MISSING,
     }

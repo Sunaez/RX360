@@ -5,8 +5,10 @@ there instead.
 
 ## 0.9.2
 
-- **The battery of more controllers.** The Guide shows three bars next to the ring of light for a controller on Bluetooth
-  too, if Windows knows how full it is, and also while it is charging.
+- **The battery of every controller** is next to the ring of light in the Guide. It reads from Windows, so that one on
+  Bluetooth has it too, if Windows knows how full it is.
+- It has three green bars from 90%, three from 70%, two from 30%, and one red bar below that, which flashes below 10%.
+- A controller on a cable has a lightning bolt in its battery, over the bars if it tells how full it is.
 
 ## 0.9.1
 

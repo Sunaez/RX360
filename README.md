@@ -117,8 +117,10 @@ Up to four Xbox 360 or other XInput controllers work at once, plugged in at any 
 with a program that makes it an Xbox one for Windows. Without an Xbox one, up to eight PlayStation, Switch and other
 controllers work as they are.
 
-The Guide shows the battery of a wireless controller in three bars next to the ring of light, if Windows knows how full it
-is. If two of the same model are on Bluetooth and one is fuller, it shows neither, because Windows does not say which is which.
+The Guide shows the battery of the controller next to the ring of light, as Windows knows it: three green bars from 90%, three
+white ones from 70%, two from 30%, and one red bar below that, which flashes below 10%. A controller on a cable has a lightning
+bolt, over the bars if it tells how full it is. If two of the same model are on Bluetooth and one is fuller, neither has a
+battery, because Windows does not say which is which.
 
 ## Games, apps and pins
 

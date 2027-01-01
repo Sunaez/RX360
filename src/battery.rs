@@ -22,13 +22,29 @@ pub struct Found {
     pub bluetooth: Vec<Reading>,
 }
 
-/// Three bars, in the steps that XInput has, too.
-pub fn bars(percent: u8) -> u8 {
+/// What the Guide tells apart: one red bar that flashes, one red bar, two bars, three, and three green ones.
+pub fn step(percent: u8) -> u8 {
     match percent {
-        0..=5 => 0,
-        6..=20 => 1,
-        21..=70 => 2,
-        _ => 3,
+        0..=9 => 0,
+        10..=29 => 1,
+        30..=69 => 2,
+        70..=89 => 3,
+        _ => 4,
+    }
+}
+
+/// XInput has only four: empty, low, medium and full.
+pub fn xinput_step(level: u8) -> u8 {
+    [0, 1, 2].get(usize::from(level)).copied().unwrap_or(4)
+}
+
+/// What a battery report means. Without a percentage, a controller on a cable is known to be on one, at least.
+fn told(wired: bool, charging: bool, percent: Option<u8>) -> Battery {
+    match percent.map(step) {
+        Some(n) if wired || charging => Battery::Charging(n),
+        Some(n) => Battery::Level(n),
+        None if wired => Battery::Wired,
+        None => Battery::Unknown,
     }
 }
 
@@ -38,7 +54,7 @@ pub fn merge(known: Pads, models: &[Option<Model>], found: &Found) -> Pads {
     std::array::from_fn(|i| {
         let was = known[i]?;
         let here = || (0..known.len()).filter(|&n| known[n].is_some());
-        let level = |all: &[Reading]| {
+        let certain = |all: &[Reading]| {
             let mut same: Vec<_> = all.iter().filter(|r| Some(r.model) == model(i)).collect();
             let mut pads = here().filter(|&n| model(n) == model(i)).count();
             // Some drivers give the model another number. With only one of each there is no doubt.
@@ -47,11 +63,14 @@ pub fn merge(known: Pads, models: &[Option<Model>], found: &Found) -> Pads {
             }
             // Two of one model cannot be told apart, unless both are as full.
             let b = same.first()?.battery;
-            (same.len() == pads && same.iter().all(|r| r.battery == b) && matches!(b, Battery::Level(_) | Battery::Charging(_))).then_some(b)
+            (same.len() == pads && same.iter().all(|r| r.battery == b)).then_some(b)
         };
         // A mouse has a battery there as well, so only the very same model counts.
         let bluetooth: Vec<_> = found.bluetooth.iter().copied().filter(|r| Some(r.model) == model(i)).collect();
-        Some(level(&found.reports).or_else(|| level(&bluetooth)).unwrap_or(was))
+        let full = |b: &Battery| matches!(b, Battery::Level(_) | Battery::Charging(_));
+        let report = certain(&found.reports);
+        // If nobody knows how full it is, Windows still knows better than XInput whether it is on a cable.
+        Some(report.filter(full).or_else(|| certain(&bluetooth)).or(Some(was).filter(full)).or(report).unwrap_or(was))
     })
 }
 
@@ -126,24 +145,23 @@ mod windows_side {
         let all = (0..all.Size().unwrap_or(0)).filter_map(|i| all.GetAt(i).ok());
         all.filter_map(|c| {
             let model = (c.HardwareVendorId().ok()?, c.HardwareProductId().ok()?);
-            Some(Reading { model, battery: report(&c).unwrap_or(Battery::Unknown) })
+            let (charging, percent) = report(&c).unwrap_or_default();
+            Some(Reading { model, battery: told(!c.IsWireless().unwrap_or(false), charging, percent) })
         })
         .collect()
     }
 
-    fn report(c: &RawGameController) -> windows::core::Result<Battery> {
+    /// Whether it is charging, and how full it is. Nothing is an error here if it has no battery.
+    fn report(c: &RawGameController) -> windows::core::Result<(bool, Option<u8>)> {
         let r = c.TryGetBatteryReport()?;
         let status = r.Status()?;
         if status == BatteryStatus::NotPresent {
-            return Ok(Battery::Wired);
+            return Ok((false, None));
         }
         let full = r.FullChargeCapacityInMilliwattHours()?.Value()?;
         let left = r.RemainingCapacityInMilliwattHours()?.Value()?;
-        if full <= 0 {
-            return Ok(Battery::Unknown);
-        }
-        let n = bars((left as f64 / full as f64 * 100.0).round().clamp(0.0, 100.0) as u8);
-        Ok(if status == BatteryStatus::Charging { Battery::Charging(n) } else { Battery::Level(n) })
+        let percent = (full > 0).then(|| (left as f64 / full as f64 * 100.0).round().clamp(0.0, 100.0) as u8);
+        Ok((status == BatteryStatus::Charging, percent))
     }
 
     /// The controllers, mice and keyboards on Bluetooth that are connected and tell how full they are.
@@ -169,7 +187,7 @@ mod windows_side {
                 if let Some(percent) = property(device, &BATTERY).filter(|p| *p <= 100)
                     && property(device, &CONNECTED) != Some(0)
                 {
-                    out.push(Reading { model, battery: Battery::Level(bars(percent)) });
+                    out.push(Reading { model, battery: Battery::Level(step(percent)) });
                 }
                 done.push(address);
             }
@@ -228,8 +246,15 @@ mod tests {
     }
 
     #[test]
-    fn a_percentage_is_three_bars() {
-        assert_eq!([0, 5, 6, 20, 21, 70, 71, 100].map(bars), [0, 0, 1, 1, 2, 2, 3, 3]);
+    fn a_percentage_is_one_of_five_steps() {
+        assert_eq!([0, 9, 10, 29, 30, 69, 70, 89, 90, 100].map(step), [0, 0, 1, 1, 2, 2, 3, 3, 4, 4]);
+        assert_eq!([0, 1, 2, 3].map(xinput_step), [0, 1, 2, 4]);
+    }
+
+    #[test]
+    fn a_cable_is_told_with_or_without_how_full_it_is() {
+        assert_eq!([told(true, false, None), told(true, false, Some(50)), told(true, true, Some(95))], [Wired, Charging(2), Charging(4)]);
+        assert_eq!([told(false, false, None), told(false, false, Some(50)), told(false, true, Some(50))], [Unknown, Level(2), Charging(2)]);
     }
 
     #[test]
@@ -239,6 +264,8 @@ mod tests {
         assert_eq!(shown(&[Unknown], &[Some(XBOX)], &[(XBOX, Unknown)], &[(XBOX, Level(1))]), [Level(1)], "only Bluetooth says it");
         assert_eq!(shown(&[Level(3)], &[Some(XBOX)], &[(XBOX, Unknown)], &[]), [Level(3)], "only XInput says it");
         assert_eq!(shown(&[Wired], &[Some(XBOX)], &[(XBOX, Wired)], &[]), [Wired], "it has none");
+        assert_eq!(shown(&[Wired], &[Some(XBOX)], &[(XBOX, Unknown)], &[]), [Unknown], "XInput takes it for one on a cable");
+        assert_eq!(shown(&[Unknown], &[Some(XBOX)], &[(XBOX, Wired)], &[]), [Wired], "it is on a cable after all");
         assert_eq!(shown(&[], &[], &[(XBOX, Level(2))], &[]), [], "nobody is there");
     }
 
@@ -286,7 +313,7 @@ mod tests {
         println!("{all:04X?}");
         assert!(windows::Gaming::Input::RawGameController::RawGameControllers().and_then(|c| c.Size()).is_ok());
         assert!(super::windows_side::ids("ROOT").iter().all(|id| id.contains('\\')));
-        assert!(all.bluetooth.iter().all(|r| matches!(r.battery, Level(0..=3))));
+        assert!(all.bluetooth.iter().all(|r| matches!(r.battery, Level(0..=4))));
         look();
         assert_eq!(merge(Pads::default(), &[], &found()), Pads::default());
     }

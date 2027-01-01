@@ -76,17 +76,24 @@ try {
         throw "Something was opened without a question, and $(Front-Name) is in front"
     }
     [Keys]::Press($enter)
-    Start-Sleep 8
+    # RX360 does not write down which links it opens, so the browser has to tell.
+    $repo = ([uri] $what.Page).AbsolutePath -replace '^/([^/]+/[^/]+)/.*', '$1'
+    for ($i = 0; $i -lt 20 -and -not $opened; $i++) {
+        Start-Sleep 1
+        $opened = @(Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -and $_.CommandLine.Contains($what.Page) } | ForEach-Object CommandLine)
+        $opened += @(Get-Process | Where-Object { $_.MainWindowTitle -match [regex]::Escape($repo) } | ForEach-Object MainWindowTitle)
+    }
+    Start-Sleep 5
     Save-Screen '3-page'
-    $opened = @(Get-Content $log | Where-Object { $_ -match '"opening something"' })
-    Say "Opened: $opened"
-    if ($opened.Count -ne 1 -or -not $opened[0].Contains($what.Page)) { throw 'Its page was not opened' }
+    Say "Opened: $($opened -join ' | ')"
+    if (-not $opened) { throw 'Its page was not opened' }
     Say "In front is $(Front-Name)"
     # Defender found something up to half a minute after the installers that RX360 used to run.
     Start-Sleep 75
     if ($rx.HasExited) { throw "RX360 stopped with code $($rx.ExitCode)" }
     if (Find-It) { throw 'It was installed' }
     if (Get-ChildItem $home360 -Recurse -Include *.exe, *.msi) { throw 'A program was downloaded' }
+    Say 'RX360 still runs, and nothing was downloaded or installed'
 } finally {
     if (Test-Path $log) { Get-Content $log | Where-Object { $_ -match ' (liner|youtube|play|focus) ' } | ForEach-Object { Write-Host $_ } }
     $threats = @(Get-MpThreatDetection -ErrorAction Ignore)

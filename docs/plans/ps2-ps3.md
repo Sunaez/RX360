@@ -11,6 +11,8 @@ PS2 and PS3 games in My Games, started with one press of A, as Xbox 360 games ar
   gets them, sets them up, updates and closes them. Nobody sees their windows.
 - **Any game, not a chosen few.** RX360 looks at the files themselves to see which console a game is for, and finds names, covers and
   good settings in lists that other people keep for thousands of games.
+- **The same choices as for Xbox 360 games:** frame rate, quality, sharpening, V-Sync and more, for all games or for one. PS2 games also have
+  their 60 fps codes.
 - **Only one thing for each console has to come from the user:** the BIOS of their own PS2, and one file from Sony for the PS3.
 
 | | Questions the first time | What only the user can do | Presses after that |
@@ -63,6 +65,7 @@ I checked these lists today:
 | **Cover** | 10,215 of 12,838 discs, free and without a key | 20 of 24 discs I tried at random, free and without a key |
 | **Picture behind it** | From SteamGridDB, if there is a key | In many games themselves |
 | **Good settings** | Built into PCSX2, used by itself | A list for 2,302 games |
+| **60 fps codes** | 482 games | 283 games, most only with the game's update |
 | **How well it runs** | Notes for about 3,000 discs | A list of 6,811 games |
 
 If no cover is found, the tile shows the name, as for any other game, and Y looks for one.
@@ -128,9 +131,7 @@ It starts each game, waits until there is a picture, and closes it. So it also f
 are known not to work are left out.
 
 **The honest limit:** the PS3 is hard on a PC. Of the 3,010 discs on RPCS3's list, 2,131 can be played to the end and 822 start but
-have problems. And "playable" there means on a good PC. X > *PS3 Settings* says it in one line:
-
-![One game](img/one-game.jpg)
+have problems. And "playable" there means on a good PC. X > *PS3 Settings* says it in one line, under *Notes about this game*.
 
 Only a game that does not get as far as playing asks first: "{Game} does not work with RPCS3 yet", *Try it anyway* or *Leave it*.
 
@@ -166,9 +167,60 @@ something asks the same question as the game would, so everything can also be do
 
 ![Settings for console games](img/consoles.jpg)
 
-Each console opens a page with the same rows in the same order: *Quality*, *V-Sync*, *Look for a newer ...*, *Update
-automatically*, *Go back to the version before*, *Use my own ...*. The PS3 also has *Get games ready*. Under X, one game has
-*Quality*, *Safer settings*, *Notes about this game* and *Forget my choices*. Everything else the emulators can do is left out on purpose.
+### The same choices as with Xenia
+
+Each console has a page with the choices for all its games, and each game has its own under X. Left and right change a value, as they do for Xbox
+360 games now. A choice for one game comes before the one for all, and *Forget my choices* takes it back.
+
+| | Xbox 360 now | PS2 | PS3 |
+|---|---|---|---|
+| **Optimised settings** | A1eNaz's list | What PCSX2 knows about the game | RPCS3's list |
+| **Frame rate** | For some games | The 60 fps codes | The codes for a higher frame rate |
+| **Widescreen** | | On or off | The PS3 has it already |
+| **Quality** | Automatic, Performance, High, Highest | The same | The same |
+| **Sharpening** | Automatic, Off, Sharpen, Upscale | The same | The same |
+| **V-Sync** | Automatic, On, Off | The same | The same |
+| **Graphics** | Automatic, DirectX 12, Vulkan | The same, and DirectX 11 | Vulkan, or OpenGL for old cards |
+| **Codes** | | All codes for this game, one by one | The same |
+| **Safer settings** | For one game | The same | The same |
+| **Notes about this game** | A1eNaz's page | PCSX2's wiki | How well it runs, and RPCS3's wiki |
+| **Updates, going back, my own** | Yes | The same | The same |
+
+![PS2 settings for all games](img/ps2-settings.jpg)
+
+![Settings of one PS2 game](img/ps2-game.jpg)
+
+**For everything else**, *Use my own PCSX2* plays with one that the user has set up, with every setting it has. RX360 then changes nothing in it.
+That is how it is with Xenia now.
+
+### 60 fps on the PS2
+
+**Yes, and nobody has to look for codes.** PCSX2 comes with them: for 766 discs, which are 482 games. I counted them in the version RX360 would
+get. Among them are *GTA San Andreas*, *Vice City*, *Kingdom Hearts II*, *Silent Hill 2*, *Black* and *Need for Speed Underground 2*. In some, such as *Burnout 3*, it is only for the menus. Many other PS2 games already run at
+60 fps, and need none.
+
+- **For all games:** *Frame rate* > *60 fps if possible*. Games without a code are played as they are.
+- **For one game:** *Frame rate*. If there is no code it says "None known".
+- **The speed is set as well.** Most of these codes need a faster PS2 than the real one, and say by how much. Used alone, they make the game
+  stutter. RX360 reads the number and sets it.
+- **Off at first**, as with Xenia, because a few games show mistakes with them and a slow PC gets slower.
+- **European discs** ran at 50 pictures a second on the console. Their code often brings 50, not 60. RX360 shows the number that is true.
+
+***Codes* has all the others**, such as no blur or skipped cutscenes:
+
+![Codes](img/ps2-codes.jpg)
+
+*Add codes from a file* takes codes that somebody else made for PCSX2 (`.pnach`). RX360 checks that they are for this game.
+
+### A higher frame rate on the PS3
+
+RPCS3 keeps a list as well: codes for a higher frame rate for 283 games, such as *Demon's Souls* and *Red Dead Redemption*. It works the same way, but there are two limits:
+
+- **Most need the game's last update.** Of 702 discs and downloads with such a code, only 96 can use it as they came. For the others, RX360 says
+  "Needs the update of this game", and not that there is no code. Whether it can also get that update from Sony is to be found out.
+- **It takes a fast PC**, as the PS3 is hard work already at 30.
+
+![Settings of one PS3 game](img/ps3-game.jpg)
 
 ## Rules
 
@@ -182,6 +234,8 @@ automatically*, *Go back to the version before*, *Use my own ...*. The PS3 also 
    to look for it by that name.
 8. **Every message says what to do next**, and that saved games are safe when someone could doubt it.
 
+A code changes how a game runs. Those for more lives or money are in RPCS3's list too. They are only under *Codes*, and always off at first.
+
 RX360 has no games, no BIOS and no file of Sony's in it, does not fetch games or a BIOS from anybody, and does not say where to find
 them. The README says so.
 
@@ -191,19 +245,18 @@ Each step is a release that is useful by itself.
 
 | | What | Done when |
 |---|---|---|
-| 1 | **Proof.** Both emulators started by hand with the settings RX360 would write | On your PC: no window, no question, the controller works, the Guide opens over it, it closes cleanly |
+| 1 | **Proof.** PCSX2 started by a small test program with the settings RX360 would write | On your PC: a 60 fps code works, no window, no question, the controller works, the Guide opens over it, it closes cleanly |
 | 2 | **Shared parts**, tried out on Xenia: folders that are found, the line while waiting, the page *Console games* | Xbox 360 games work exactly as before, and are easier to add |
 | 3 | **PS2** | Somebody who never used an emulator gets from *Add a game* to playing with a controller only |
-| 4 | **PS3** | The same |
+| 4 | **PS3**, with the same small test first | The same |
 | 5 | **Get PS3 games ready**, marks in the corner of covers | Five games in one evening, without anybody there |
 
 Later, if wanted: achievements for PS2 games with an account at RetroAchievements, trophies for PS3 games, and going on where you stopped.
 
 **PS2 first**, as it is closer to Xenia and runs well on far more PCs.
 
-## To decide
+## Decided
 
-1. **Sony's file.** The plan opens Sony's page, because the user accepts Sony's terms there. RX360 could instead fetch the file from
-   Sony's own server after a Yes, so that nobody leaves the app. That is easier, but then RX360 stands between the user and those terms. I would begin
-   with the page.
-2. **What you can test with:** a PS2 BIOS of your own, a few games for each console, and what graphics card and processor your PC has.
+- **Sony's file** comes from Sony's page, in the browser.
+- **PS2 first**, which can be tested.
+- **Frame rate** is a choice, and off at first.

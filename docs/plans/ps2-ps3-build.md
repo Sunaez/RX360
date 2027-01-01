@@ -95,27 +95,47 @@ Both count controllers by XInput's numbers, which are the ones RX360 keeps.
 
 ## 1. PS2, with PCSX2
 
-The best fit after Xenia. Its command line has all that is needed: `-batch`, `-nogui`, `-fullscreen`, `-datapath`,
-`-logfile`, `-gamecfg` and the file.
+The best fit after Xenia. Read in the source of the release, v2.6.3, and looked for in its program: `-batch`, `-nogui`, `-fullscreen`, `-fastboot`,
+`-portable`, `-logfile`, `--` and the file. **`-datapath` and `-gamecfg` are only in newer code, not in 2.6.3.** They are not needed, see 3.
 
 1. **Get it** from the releases of `PCSX2/pcsx2` on GitHub, by the same path as Xenia. Pick stable releases only.
 2. **BIOS.** PCSX2 needs one from the user's own console, and RX360 must not offer or link to any. Look for one
    first, then ask once, check its size and contents, and copy it to `pcsx2\bios`. PCSX2's guide to reading it from a console is
    `docs/setup/bios` on its site; that is the only link.
-3. **No first-run wizard.** RX360 writes `PCSX2.ini` itself, with `SetupWizardIncomplete = false`, the BIOS folder and the
-   controllers. PCSX2 throws the file away if its version number is not the one it expects, so take that from a file it made
-   itself.
+3. **One settings file, written before each start.** `-portable` keeps all data beside the program. RX360 writes `inis\PCSX2.ini` anew
+   every time, from what is chosen for all games, for this game and by this person. So nothing of the last game is left in it, and there is no need for a
+   file for each game. Needed: `UI/SettingsVersion = 1`, or PCSX2 throws the file away, and the lines under *Proof*. What is missing in
+   it has PCSX2's own value. A newer PCSX2 may want another number: read it from a file that it made itself.
 4. **Read the games.** ISO: `SYSTEM.CNF` on the disc names the serial, such as `SLUS-20062`. PCSX2 comes with
    `GameIndex.yaml`, with names for 12,645 serials; use `name-en` where there is one. CHD, CSO and others: go by the
    file name at first, and take the serial from the log after the first start. `on_disc` in `title.rs` shows how to read a disc, but the Xbox's format is another one.
 5. **Covers.** `raw.githubusercontent.com/xlenore/ps2-covers/main/covers/default/<serial>.jpg`, the list PCSX2 users take: 10,215 of 12,838,
    by its own count. No key. Then SteamGridDB by title, with the user's key. Ask its keeper before RX360 uses it for everybody.
-6. **One person, one set of saves.** Give each person a `-datapath` of their own with their memory cards, all pointing at the
-   one BIOS folder. No profile has to be made.
+6. **One person, one set of saves.** `Folders/MemoryCards` and `Folders/Savestates` name that person's folder. The BIOS folder is the same for all.
+   No profile has to be made.
 7. **Controllers.** Write up to four into the settings (`[Pad1]` and on), in the order of the Guide's controller numbers. More than two
    need `MultitapPort1`. Set it only if three or more are on when the game starts. **To test:** that games for two do not mind.
-8. **Settings.** PCSX2 has fixes for single games built in and uses them itself, so no wiki is needed. Offer: resolution,
-   widescreen patches, V-Sync, DirectX/Vulkan. Pass those for one game with `-gamecfg`.
+8. **Settings.** All in `EmuCore` and `EmuCore/GS`:
+
+   | Row | Written |
+   |---|---|
+   | Optimised settings | `EnableGameFixes`, `EnablePatches`. PCSX2 has them on. They come from its `GameIndex.yaml` |
+   | Frame rate | The name of the code under `[Patches]`, `Enable = 60 FPS`, and `EmuCore/Speedhacks/EECycleRate` |
+   | Widescreen | `EnableWideScreenPatches`, `AspectRatio = 16:9` |
+   | Quality | `upscale_multiplier`: 1, 2, 3, 4. To be settled by trying |
+   | Sharpening | `CASMode`: 0, 1, 2 |
+   | V-Sync | `VsyncEnable` |
+   | Graphics | `Renderer`: -1 automatic, 3 DirectX 11, 15 DirectX 12, 14 Vulkan, 13 the software one for *Safer* |
+
+   **Codes.** `resources\patches.zip` in PCSX2 has 4,471 files for 4,257 discs, named `<serial>_<CRC>.pnach`, with a heading for each code. 808 files have
+   one for the frame rate, mostly `60 FPS`, `50 FPS` or `50/60 FPS`; take every heading with "fps" but menus, crashes, cutscenes, split screen, 30 FPS and the one
+   that only shows the number. The CRC is that of the program on the disc: all its 32-bit words put together with XOR. 38 discs with such a code have more
+   than one file, so the serial alone is not enough. PCSX2 uses a code if its heading is in the list `Patches/Enable`.
+
+   **The speed.** The description of a code names it: 130 % in 367 of them, 180 % in 152, 300 % in 10. These are 1, 2 and 3 for `EECycleRate`. 221 say
+   that more speed is needed but no number; begin with 1. 66 say nothing; leave it at 0.
+
+   **A file of the user's own** goes to `patches\<serial>_<CRC>.pnach`. PCSX2 then takes that file *instead of* its own, so write both into it.
 9. **Notes:** `compat` in `GameIndex.yaml` is there for 2,971 of its 12,919 entries, nearly all of them good. Ask first only for 1 and 2.
 10. **When it fails:** read the log given with `-logfile`. "Safer" means the software renderer.
 
@@ -148,6 +168,14 @@ More work than the PS2, mostly because of firmware, the ways games are stored, a
 8. **Settings.** RPCS3 has what A1eNaz's list is for Xenia: a database with a configuration for single games, at
    `api.rpcs3.net/config/?api=v1`. Fetch and keep it like the wiki pages, lay the user's choices over it, and pass the result
    with `--config`. Asked live: 2,302 games, 1,136 of them discs, none with more than 328 characters.
+
+   **Codes.** `rpcs3.net/compatibility?patch&api=v1&v=1.2` answers with one YAML text of 3.5 MB and its SHA-256: 2,792 codes, 1,122 serials, 476
+   titles. 633 are for the frame rate, mostly `Unlock FPS` and `60 FPS`. Put it in `patches\patch.yml`, and what is on into
+   `config\patch_config.yml`: hash, name, title, serial, version, `Enabled: true`. It repeats the names of anchors, which some YAML readers refuse; the
+   one RX360 takes has to allow that. Each code is for one version of a game, `01.00` being the disc: only 96 of 702 serials have one for that or for all
+   versions. 246 of the notes also name `Vblank Rate`, and 71 the frame limit. Those have to be set with it, so show only codes whose notes were understood.
+
+   **To find out:** whether the update of a game can be had from Sony's own server, and may be. It is a package like those from the Store.
 9. **Say what to expect.** RPCS3's list has 6,811 entries, of which 5,165 are Playable and 1,421 Ingame. Show this under X,
    and ask before starting one that is known not to work.
 10. **Slow first start.** RPCS3 compiles a game the first time, which can take many minutes. The launch screen gives up after

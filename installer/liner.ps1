@@ -35,14 +35,20 @@ function Say([string] $text) { Write-Host "::notice title=Liner::$text" }
 $home360 = "$env:APPDATA\RX360"
 $log = "$home360\logs\rx360.log"
 $null = New-Item -ItemType Directory -Force $home360
-# The dashboard opens on Music, where the large tile is selected.
+# The dashboard opens on Music, with Spotify selected. Liner is to the right of it.
 '{"start_section": "music"}' | Set-Content "$home360\settings.json"
+# GitHub turns off most of Defender on these machines. What it makes of this is what matters here. It sends no files.
+Set-MpPreference -DisableRealtimeMonitoring $false -DisableBehaviorMonitoring $false -DisableIOAVProtection $false -MAPSReporting Advanced -SubmitSamplesConsent NeverSend -ErrorAction Continue
+Get-MpPreference | Select-Object -ExpandProperty ExclusionPath -ErrorAction Ignore | ForEach-Object { Remove-MpPreference -ExclusionPath $_ -ErrorAction Continue }
+for ($i = 0; $i -lt 30 -and -not (Get-MpComputerStatus).RealTimeProtectionEnabled; $i++) { Start-Sleep 1 }
 $defender = Get-MpComputerStatus -ErrorAction Ignore
-Say "Defender is on: $($defender.AntivirusEnabled), and watches what programs do: $($defender.BehaviorMonitorEnabled), $($defender.RealTimeProtectionEnabled)"
+Say "Defender is on: $($defender.AntivirusEnabled), looks at files: $($defender.RealTimeProtectionEnabled), watches what programs do: $($defender.BehaviorMonitorEnabled), signatures of $($defender.AntivirusSignatureLastUpdated)"
 if (Find-Liner) { throw 'Liner is installed already, so this shows nothing' }
 $rx = Start-Process (Resolve-Path $New).Path '--debug' -PassThru
 try {
     Start-Sleep 12
+    [Keys]::Press(0x27) # Right
+    Start-Sleep 1
     Save-Screen '1-music'
     [Keys]::Press(0x0D)
     Start-Sleep 2

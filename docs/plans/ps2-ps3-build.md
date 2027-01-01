@@ -202,7 +202,11 @@ More work than the PS2, mostly because of firmware, the ways games are stored, a
    next. Keep for each game and version of RPCS3 that it was done, as a new RPCS3 may have to do it again. **To test:** how often that
    happens. If with every version, look for new ones monthly.
 
-Later: trophies, next to achievements.
+**Trophies** are in `src/ps3/trophies.rs`. A game has a set of them in `PS3_GAME\TROPDIR\<set>\TROPHY.TRP`, which RPCS3
+unpacks to `dev_hdd0\home\<person>\trophy\<set>`: `TROPCONF.SFM` is the list as XML, `TROPUSR.DAT` says which are unlocked
+and when, and `TROP000.PNG` and so on are the pictures. RPCS3 writes the second one at the moment something is unlocked, so
+RX360 looks at it every three seconds while a game runs. RPCS3's own message is turned off. The names of the sets are kept
+with what was found in the folders, as they can be read from a locked ISO too.
 
 **Done when:** all nine points hold for a game in a folder, with nothing asked but the emulator and the firmware.
 
@@ -211,12 +215,15 @@ discs: finding them, starting one from its tile, full screen at about 60 frames 
 closing it and coming back to its tile, and RPCS3's error windows told in RX360's words. RPCS3, its lists and covers were
 fetched from the live services, and the code list was read as RPCS3 reads it for all 1,122 games. A made-up `PS3UPDAT.PUP`
 was found in Downloads, refused by RPCS3, and the user told so.
+A made-up set of four trophies was listed before the first start and after it, and each was noticed within seconds while the
+game ran.
 
 **To test**, on a real PC: Sony's real file going in, any real game, updates from `.pkg` files, codes at work in a game,
+trophies of a real game, the message about one over a game (Wine has no see-through windows),
 the count of parts during a long first start, controllers, sound, the Guide over a PS3 game, and whether RPCS3's own
 loading page stays out of sight. Wine gave the right order of windows, but its screen does not follow that order.
 
-**Left for later:** getting all games ready in advance, trophies, games from the PlayStation Store, and fetching game
+**Left for later:** getting all games ready in advance, games from the PlayStation Store, and fetching game
 updates from Sony.
 
 ## What each step also needs

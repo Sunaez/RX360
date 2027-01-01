@@ -21,6 +21,8 @@ there instead.
 - Settings > PS3 and X > PS3 Settings have the same choices, with **60 fps** and other codes from RPCS3's list, updates for a
   game, and how well it runs. RX360 says so before it starts one that does not work yet, or a copy without its key.
 - Saved PS3 games are those of whoever plays, and go along with their profile.
+- **PS3 trophies** are in Achievements, with their pictures: bronze, silver, gold and platinum. RX360 tells you when you
+  unlock one, also over the game. They need no account, and everyone has their own.
 - Settings has three rows of tiles now, to make room for both.
 
 ## 0.8.8

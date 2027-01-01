@@ -251,7 +251,7 @@ Each step is a release that is useful by itself.
 | 4 | **PS3**, with the same small test first | The same |
 | 5 | **Get PS3 games ready**, marks in the corner of covers | Five games in one evening, without anybody there |
 
-Later, if wanted: achievements for PS2 games with an account at RetroAchievements, trophies for PS3 games, and going on where you stopped.
+Later, if wanted: achievements for PS2 games with an account at RetroAchievements, and going on where you stopped.
 
 **PS2 first**, as it is closer to Xenia and runs well on far more PCs.
 

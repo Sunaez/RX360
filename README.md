@@ -236,12 +236,13 @@ and looks after for you. RX360 has no games, no keys and nothing of Sony's: use 
   and safer settings, for all games or for one, with how well it runs and a page of notes.
 - **Nothing of RPCS3 to click away.** RX360 hides its windows and messages, and says what matters in its own words.
 - **Saved games.** Everyone with a profile has their own. Settings > PS3 > Saved games brings some along from another RPCS3.
+- **Trophies** are in [Achievements](#achievements), next to those of your other games. RX360 tells you when you unlock one.
 - **Updates** are looked for once a week, and the version before is kept. Or use your own RPCS3, which RX360 leaves as it is.
 
 The PS3 is hard on a PC. RPCS3 needs Windows 10 or newer, a graphics card with Vulkan, and
 [Microsoft's Visual C++ Redistributable](https://aka.ms/vc14/vc_redist.x64.exe). A processor with six or more cores is a good
 start. Not every game can be played to the end, and RX360 says so before it starts one that is known not to work. Games from
-the PlayStation Store and the list of trophies are not supported yet.
+the PlayStation Store are not supported yet.
 
 ## YouTube
 
@@ -341,8 +342,8 @@ say.
 
 ## Achievements
 
-Open the Guide, go to Profile and choose Achievements. All your installed Steam games are there, and the Xbox 360 games you
-have played, the last played first, with how many achievements you have in each. Choose a game to see them. You can also press X on a game and choose
+Open the Guide, go to Profile and choose Achievements. All your installed Steam games are there, and the Xbox 360 and PS3
+games you have played, the last played first, with how many achievements you have in each. Choose a game to see them. You can also press X on a game and choose
 Achievements. Those on Steam use the same Steam key as Friends.
 
 A game's achievements are a grid of their pictures, with the words of the one you are on below: what it is for, how many
@@ -356,6 +357,11 @@ kept on your PC, so that it is there at once the next time.
 Those of **Xbox 360 games** need no key and are sent nowhere: RX360 reads them from the files the games write into your
 profile. A game has to be started once before it has any to show. They have their gamerscore, which is only ever what the
 games gave you. Xenia keeps the pictures of unlocked ones, so locked ones have a trophy instead.
+
+Those of **PS3 games** are trophies: bronze, silver, gold and platinum, with how many of each you have at the top. They need
+no account and are sent nowhere, and everyone with a profile has their own. They stay on this PC and do not go to your
+PlayStation account. RX360 only reads what RPCS3 writes down. Most games can show theirs before you play them, but a
+locked ISO file has to be started once. Some of the first PS3 games have none.
 
 ## Starting with Windows
 

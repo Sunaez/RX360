@@ -239,7 +239,7 @@ mod tests {
         let known = built_in("de");
         let mut missing = vec![];
         let of = |dir: &str| std::fs::read_dir(dir).unwrap().flatten().map(|f| f.path()).collect::<Vec<_>>();
-        for f in [of("src"), of("src/xbox"), of("src/ps2"), of("src/emu")].concat().into_iter().filter(|f| f.extension().is_some_and(|e| e == "rs")) {
+        for f in [of("src"), of("src/xbox"), of("src/ps2"), of("src/ps3"), of("src/emu")].concat().into_iter().filter(|f| f.extension().is_some_and(|e| e == "rs")) {
             let code = std::fs::read_to_string(&f).unwrap();
             let code = code.split("mod tests {").next().unwrap();
             for start in ["t!(\"", "tr(\"", ".say(\"", "fill(\""] {

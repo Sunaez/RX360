@@ -32,6 +32,7 @@ mod picker;
 mod platform;
 mod play;
 mod ps2;
+mod ps3;
 mod recall;
 mod render;
 mod report;
@@ -101,6 +102,7 @@ pub enum Msg {
     Update(update::Event),
     Xbox(xbox::work::Event),
     Ps2(ps2::work::Event),
+    Ps3(ps3::work::Event),
     /// The window to choose a file for a PS2 game was closed without one.
     ChoseNothing,
     Media(media::Now),
@@ -360,8 +362,8 @@ struct Found {
     proxy: Proxy,
     download: bool,
     key: String,
-    /// From the stores and the user's own list, then those for Xenia and for PCSX2.
-    parts: [Mutex<Vec<Game>>; 3],
+    /// From the stores and the user's own list, then those for Xenia, PCSX2 and RPCS3.
+    parts: [Mutex<Vec<Game>>; 4],
 }
 
 impl Found {
@@ -396,7 +398,7 @@ impl Found {
 
 /// List the games at once, then fill in missing artwork and details as they arrive. `xbox` are the folders with Xbox
 /// 360 games.
-fn scan_games(dir: PathBuf, proxy: Proxy, xbox: Vec<PathBuf>, ps2: ps2::pcsx2::Kept, download: bool, key: String) {
+fn scan_games(dir: PathBuf, proxy: Proxy, xbox: Vec<PathBuf>, ps2: ps2::pcsx2::Kept, ps3: Vec<PathBuf>, download: bool, key: String) {
     let scan = SCAN.fetch_add(1, Ordering::Relaxed) + 1;
     std::thread::spawn(move || {
         let since = Instant::now();
@@ -405,13 +407,18 @@ fn scan_games(dir: PathBuf, proxy: Proxy, xbox: Vec<PathBuf>, ps2: ps2::pcsx2::K
             let _ = proxy.send_event(Msg::Mistake(p));
         }
         apps::saved_icons(&dir.join("icons"), &mut games);
-        let found = Arc::new(Found { scan, dir: dir.clone(), proxy: proxy.clone(), download, key, parts: [Mutex::new(games), Mutex::default(), Mutex::default()] });
-        // Both kinds of discs are looked for side by side. What was there last time is known at once, so that all of
+        let found = Arc::new(Found { scan, dir: dir.clone(), proxy: proxy.clone(), download, key, parts: [Mutex::new(games), Mutex::default(), Mutex::default(), Mutex::default()] });
+        // All kinds of discs are looked for side by side. What was there last time is known at once, so that all of
         // it is in the first list.
         let (ready, known) = mpsc::channel();
         let (f, folders) = (found.clone(), ps2::pcsx2::folders(&ps2.folders, &xbox));
+        // Some have games for every console in one folder.
+        let (f3, ready3) = (found.clone(), ready.clone());
+        let others: Vec<PathBuf> = ps2.folders.iter().chain(&xbox).cloned().collect();
+        let ps3 = ps2::pcsx2::folders(&ps3, &others);
+        std::thread::spawn(move || scan_ps3(&f3, &ps3, || _ = ready3.send(())));
         std::thread::spawn(move || scan_ps2(&f, &ps2, &folders, || _ = ready.send(())));
-        let _ = known.recv();
+        let _ = (known.recv(), known.recv());
         let (first, last) = (std::cell::Cell::new(true), std::cell::RefCell::new(vec![]));
         let of = |v: &[Game], s: library::Source| v.iter().filter(|g| g.source == s).cloned().collect::<Vec<_>>();
         let n = xbox::work::games(xbox::work::SITES, &dir, &xbox, |list, pages| {
@@ -420,7 +427,7 @@ fn scan_games(dir: PathBuf, proxy: Proxy, xbox: Vec<PathBuf>, ps2: ps2::pcsx2::K
             let Some(missing) = found.show() else { return false };
             if first.replace(false) {
                 let own = found.parts[0].lock().unwrap().clone();
-                note!(Info, "games", "listed the games"; games = own.len(), xbox_360 = n, ps2 = found.parts[2].lock().unwrap().len(), ms = since.elapsed().as_millis());
+                note!(Info, "games", "listed the games"; games = own.len(), xbox_360 = n, ps2 = found.parts[2].lock().unwrap().len(), ps3 = found.parts[3].lock().unwrap().len(), ms = since.elapsed().as_millis());
                 found.fill_in(own, missing.iter().filter(|g| !g.source.emulated()).cloned().collect());
             }
             last.replace(of(&missing, library::Source::Xbox));
@@ -458,6 +465,30 @@ fn scan_ps2(found: &Found, kept: &ps2::pcsx2::Kept, folders: &[PathBuf], ready: 
     }
     let _ = found.proxy.send_event(Msg::Ps2(ps2::work::Event::Found(n)));
     let mut games = found.parts[2].lock().unwrap().clone();
+    let missing = art::use_saved(&found.dir.join("art"), &mut games);
+    found.fill_in(games, missing);
+}
+
+/// Look for PS3 games, in the same way.
+fn scan_ps3(found: &Found, folders: &[PathBuf], ready: impl Fn()) {
+    let (since, first) = (Instant::now(), std::cell::Cell::new(true));
+    let n = ps3::work::games(&found.dir, folders, |list, more| {
+        *found.parts[3].lock().unwrap() = list;
+        let told = found.proxy.send_event(Msg::Ps3(ps3::work::Event::More(more))).is_ok();
+        if first.replace(false) {
+            ready();
+            return told && found.is_newest();
+        }
+        told && found.show().is_some()
+    });
+    if !found.is_newest() {
+        return;
+    }
+    if !folders.is_empty() {
+        note!(Info, "ps3.games", "looked for PS3 games"; folders = folders.len(), games = n, ms = since.elapsed().as_millis());
+    }
+    let _ = found.proxy.send_event(Msg::Ps3(ps3::work::Event::Found(n)));
+    let mut games = found.parts[3].lock().unwrap().clone();
     let missing = art::use_saved(&found.dir.join("art"), &mut games);
     found.fill_in(games, missing);
 }
@@ -562,7 +593,7 @@ impl App {
 
     fn scan(&self) {
         let s = &self.state.settings;
-        scan_games(self.dir.clone(), self.proxy.clone(), self.state.xbox.kept.folders.clone(), self.state.ps2.kept.clone(), s.download_artwork, s.steamgriddb_key.clone());
+        scan_games(self.dir.clone(), self.proxy.clone(), self.state.xbox.kept.folders.clone(), self.state.ps2.kept.clone(), self.state.ps3.kept.folders.clone(), s.download_artwork, s.steamgriddb_key.clone());
     }
 
     /// Starting is over: do what could wait until then. Later calls do nothing.
@@ -586,6 +617,8 @@ impl App {
         self.state.check_xenia();
         self.ps2(ps2::work::Ask::Look);
         self.state.check_pcsx2();
+        self.ps3(ps3::work::Ask::Look);
+        self.state.check_rpcs3();
         self.find_steam();
         self.state.make_pending();
         self.state.first_friends(self.now());
@@ -631,13 +664,37 @@ impl App {
         if matches!(ask, Ask::Find { .. }) {
             kept.folders = ps2::pcsx2::folders(&kept.folders, &self.state.xbox.kept.folders);
         }
-        let screen = self.gfx.as_ref().map_or_else(Default::default, |g| {
-            let rows = g.main.window.current_monitor().map_or(g.main.config.height, |m| m.size().height);
-            ps2::config::Screen { rows, small: g.gpu.small, mute: false }
-        });
-        let pc = Pc { screen, pads: self.pads.here() };
+        let pc = Pc { screen: self.screen_for_games(), pads: self.pads.here() };
         ps2::work::heed(&ask);
         self.away(move |dir, proxy| ps2::work::run(&Default::default(), &dir, &kept, ask, pc, |e| proxy.send_event(Msg::Ps2(e)).is_ok()));
+    }
+
+    fn ps3(&mut self, ask: ps3::work::Ask) {
+        use ps3::work::{Ask, Pc};
+        let mut kept = self.state.ps3.kept.clone();
+        if ask == Ask::Save {
+            let file = self.dir.join(ps3::rpcs3::KEPT);
+            return self.saver.replace("That was not saved", "ps3", move || library::save(&file, &kept));
+        }
+        if let Ask::Start(s) = &ask {
+            let browser = self.state.ps3.seen.rpcs3.as_ref().map_or(String::new(), |x| x.exe.to_string_lossy().into_owned());
+            let before = recall::open().iter().map(|w| w.window).collect();
+            self.launches.push(recall::Launch { title: s.title.clone(), target: s.target.clone(), app: false, at: library::unix_now(), before, browser, window: None });
+        }
+        if ask == Ask::Find {
+            kept.folders = [&kept.folders, &self.state.ps2.kept.folders, &self.state.xbox.kept.folders].into_iter().flatten().cloned().collect();
+        }
+        let pc = Pc { screen: self.screen_for_games(), pads: self.pads.for_ps3(), language: lang::code(&self.state.settings.language) };
+        ps3::work::heed(&ask);
+        self.away(move |dir, proxy| ps3::work::run(&Default::default(), &dir, &kept, ask, pc, |e| proxy.send_event(Msg::Ps3(e)).is_ok()));
+    }
+
+    /// What an emulator has to know of the screen the dashboard is on.
+    fn screen_for_games(&self) -> ps2::config::Screen {
+        self.gfx.as_ref().map_or_else(Default::default, |g| {
+            let rows = g.main.window.current_monitor().map_or(g.main.config.height, |m| m.size().height);
+            ps2::config::Screen { rows, small: g.gpu.small, mute: false }
+        })
     }
 
     /// Put what helps to find a mistake into one file, and show it.
@@ -651,9 +708,10 @@ impl App {
             ("graphics", self.gfx.as_ref().map_or(String::new(), |g| g.gpu.name.clone())),
             ("screen", screen),
             ("language", lang::code(&s.settings.language)),
-            ("games", format!("{}, {} for Xbox 360, {} for PS2", count(None), count(Some(library::Source::Xbox)), count(Some(library::Source::Ps2)))),
+            ("games", format!("{}, {} for Xbox 360, {} for PS2, {} for PS3", count(None), count(Some(library::Source::Xbox)), count(Some(library::Source::Ps2)), count(Some(library::Source::Ps3)))),
             ("xenia", x.seen.xenia.as_ref().map_or("none".into(), |h| if h.ours { x.kept.build.clone().unwrap_or_default() } else { "the user's own".into() })),
             ("pcsx2", s.ps2.seen.pcsx2.as_ref().map_or("none".into(), |h| format!("{}, {} BIOS", if h.ours { s.ps2.kept.build.as_deref().unwrap_or("") } else { "the user's own" }, s.ps2.seen.bios.len()))),
+            ("rpcs3", s.ps3.seen.rpcs3.as_ref().map_or("none".into(), |h| format!("{}, Sony's file {}", if h.ours { s.ps3.kept.build.as_deref().unwrap_or("") } else { "the user's own" }, s.ps3.seen.sony.as_deref().unwrap_or("none")))),
         ];
         let people = s.people.list.iter().flat_map(|p| [p.name.clone(), p.xbox.as_ref().map_or(String::new(), |i| i.gamertag.clone())]);
         let names: Vec<String> = people.chain([s.gamertag(), platform::user_name()]).chain(s.accounts.iter().map(|a| a.profile.name.clone())).collect();
@@ -813,6 +871,7 @@ impl App {
             }
             // Steam may have started, or someone else signed in, since this program did.
             self.find_steam();
+            self.state.back_ps3(now);
         }
         w.set_minimized(false);
         platform::take_front(w);
@@ -822,6 +881,7 @@ impl App {
             self.state.check_for_update(false, now);
             self.state.check_xenia();
             self.state.check_pcsx2();
+            self.state.check_rpcs3();
             self.state.offer_update(now);
         }
     }
@@ -1114,6 +1174,7 @@ impl App {
                     self.scan();
                     self.xbox(xbox::work::Ask::Look);
                     self.ps2(ps2::work::Ask::Look);
+                    self.ps3(ps3::work::Ask::Look);
                     self.find_steam();
                     scan_apps(self.dir.clone(), self.proxy.clone());
                     check_tube(self.proxy.clone());
@@ -1189,23 +1250,27 @@ impl App {
                 Effect::Choose(what) => {
                     let owner = self.gfx.as_ref().map_or(0, |g| platform::handle(&g.main.window));
                     self.away(move |dir, proxy| {
-                        if matches!(what, File::XboxFolder | File::Ps2Folder) {
-                            if let Some(p) = platform::choose_folder(owner) {
+                        if matches!(what, File::XboxFolder | File::Ps2Folder | File::Ps3Folder | File::Ps3Saves) {
+                            let title = if what == File::Ps3Saves { "Choose the folder of the other RPCS3" } else { "Choose a folder with games" };
+                            if let Some(p) = platform::choose_folder(owner, title) {
                                 let _ = proxy.send_event(Msg::Chosen(what, p, None));
                             }
                             return;
                         }
-                        let program = matches!(what, File::Program(_) | File::Xenia | File::Pcsx2);
+                        let program = matches!(what, File::Program(_) | File::Xenia | File::Pcsx2 | File::Rpcs3);
                         let kind = match what {
                             _ if program => platform::Pick::Program,
                             File::Profile => platform::Pick::Profile,
                             File::Bios => platform::Pick::Bios,
                             File::Ps2Card => platform::Pick::Card,
                             File::Ps2Codes => platform::Pick::Codes,
+                            File::Sony => platform::Pick::Sony,
+                            File::Ps3Update => platform::Pick::Update,
+                            File::Ps3Codes => platform::Pick::Ps3Codes,
                             _ => platform::Pick::Picture,
                         };
                         let Some(p) = platform::choose_file(owner, kind) else {
-                            if matches!(what, File::Pcsx2 | File::Bios) {
+                            if matches!(what, File::Pcsx2 | File::Bios | File::Rpcs3 | File::Sony) {
                                 let _ = proxy.send_event(Msg::ChoseNothing);
                             }
                             return;
@@ -1284,6 +1349,7 @@ impl App {
                     self.xbox(ask);
                 }
                 Effect::Ps2(ask) => self.ps2(ask),
+                Effect::Ps3(ask) => self.ps3(ask),
                 Effect::Cover(game) => {
                     if let Some(g) = &self.gfx {
                         // If the dashboard is not on the screen, the game simply runs on where it is.
@@ -1423,6 +1489,15 @@ impl App {
             File::Bios => return self.ps2(ps2::work::Ask::Bios(path)),
             File::Ps2Card => return self.state.ps2_card(path),
             File::Ps2Codes => return self.state.ps2_codes(path),
+            File::Ps3Folder => return self.state.ps3_folder(path, now),
+            File::Rpcs3 => {
+                let good = ps3::rpcs3::is_rpcs3(&path);
+                return self.state.own_rpcs3(path, good, now);
+            }
+            File::Sony => return self.state.ps3_sony(path, now),
+            File::Ps3Saves => return self.state.ps3_saves(path),
+            File::Ps3Update => return self.state.ps3_package(path, now),
+            File::Ps3Codes => return self.state.ps3_codes(path),
             // It was looked through where it was chosen.
             File::Profile => return,
             File::Background => "background",
@@ -1457,6 +1532,7 @@ impl App {
                     (p.xbox, p.plain) = (pack.note.xbox.clone(), pack.note.plain);
                 }
                 pack.put_cards(&self.dir, &id)?;
+                pack.put_home(&self.dir, &id)?;
                 pack.put_person(&people::home(&self.dir, &id))
             });
             self.save_people();
@@ -1469,7 +1545,7 @@ impl App {
             self.state.say(t!("{} is here now. Find them under Switch profile", name), now);
         } else {
             let who = self.state.people.list.iter().find(|p| p.xbox.as_ref().is_some_and(|x| xbox::profile::Xuid::parse(&x.xuid) == pack.xuid())).map(|p| p.id.clone());
-            let r = who.map_or(Ok(0), |w| pack.put_cards(&self.dir, &w));
+            let r = who.map_or(Ok(0), |w| Ok::<_, String>(pack.put_cards(&self.dir, &w)? + pack.put_home(&self.dir, &w)?));
             if !self.check("The profile was not added", r.map(drop)) {
                 return;
             }
@@ -2018,7 +2094,18 @@ impl ApplicationHandler<Msg> for App {
                 self.state.ps2_event(e, now);
                 self.after(el);
             }
-            Msg::ChoseNothing => self.state.chose_no_ps2_file(),
+            Msg::Ps3(e) => {
+                if let ps3::work::Event::Ended { target, .. } | ps3::work::Event::NotStarted { target, .. } = &e {
+                    self.launches.retain(|l| l.target != *target);
+                }
+                let now = self.now();
+                self.state.ps3_event(e, now);
+                self.after(el);
+            }
+            Msg::ChoseNothing => {
+                self.state.chose_no_ps2_file();
+                self.state.chose_no_ps3_file();
+            }
             Msg::Tube(e) => {
                 let now = self.now();
                 self.state.tube_event(e, now);
@@ -2415,6 +2502,7 @@ fn main() {
     }
     let kept = xbox::xenia::Kept::read(&dir, &mut problems);
     let ps2_kept = ps2::pcsx2::Kept::read(&dir, &mut problems);
+    let ps3_kept = ps3::rpcs3::Kept::read(&dir, &mut problems);
     let layout = match fs::read_to_string(dir.join("layout.json")) {
         Ok(t) => Layout::parse(&t).unwrap_or_else(|e| {
             problems.push(library::Problem::Layout(e.to_string()));
@@ -2438,7 +2526,7 @@ fn main() {
     platform::watch_hotkey(move || press.send_event(Msg::Hotkey).is_ok());
     let show = proxy.clone();
     std::thread::spawn(move || while calls.recv().is_ok() && show.send_event(Msg::Show).is_ok() {});
-    scan_games(dir.clone(), proxy.clone(), kept.folders.clone(), ps2_kept.clone(), settings.download_artwork, settings.steamgriddb_key.clone());
+    scan_games(dir.clone(), proxy.clone(), kept.folders.clone(), ps2_kept.clone(), ps3_kept.folders.clone(), settings.download_artwork, settings.steamgriddb_key.clone());
     art::clear_previews(&dir.join("art"));
     let song = proxy.clone();
     let media = media::start(dir.join("art/previews"), move |n| song.send_event(Msg::Media(n)).is_ok());
@@ -2463,6 +2551,8 @@ fn main() {
     state.xbox.kept = kept;
     state.ps2.seen = ps2::work::Seen::of(&dir, &ps2_kept);
     state.ps2.kept = ps2_kept;
+    state.ps3.seen = ps3::work::Seen::of(&dir, &ps3_kept);
+    state.ps3.kept = ps3_kept;
     // What is on this PC is there from the first frame.
     state.welcome = first && !background;
     let (accounts, steam_now) = local_accounts();

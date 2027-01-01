@@ -2099,6 +2099,7 @@ mod tests {
         // Everything there is to ask and to set for Xbox 360 games.
         crate::xbox::menu::tests::show_all(|s, now| draw(s, now));
         crate::ps2::menu::tests::show_all(|s, now| draw(s, now));
+        crate::ps3::menu::tests::show_all(|s, now| draw(s, now));
 
         let left = lang::MISSING.with_borrow(|m| m.clone());
         lang::choose("en", std::path::Path::new("none"));
@@ -2106,7 +2107,7 @@ mod tests {
         const SAME: &[&str] = &[
             "", "20:45", "8:45 PM", "8-bit", "&#?", "Aa", "RX360", "PC", "Steam", "Windows", "Android", "Ubuntu", "KDE Ocean", "Steam Deck", "Xbox", "PlayStation", "Nintendo", "Discord", "Twitch", "Plex", "Spotify", "YouTube", "YouTube Music",
             "Netflix", "Prime Video", "Disney+", "Crunchyroll", "Apple Music", "Bandcamp", "SoundCloud", "Tidal", "Microsoft Store", "VacuumTube",
-            "Xbox 360", "Vulkan", "DirectX 12", "DirectX 11", "PS2", "PCSX2", "BIOS",
+            "Xbox 360", "Vulkan", "DirectX 12", "DirectX 11", "PS2", "PCSX2", "BIOS", "PS3", "RPCS3", "OpenGL",
         ];
         let left: Vec<_> = left.iter().filter(|t| !SAME.contains(&t.as_str()) && t.chars().count() > 1 && !t.starts_with('#')).collect();
         assert!(left.is_empty(), "{left:#?}");

@@ -39,6 +39,8 @@ pub enum Purpose {
     /// Those of PS2 games.
     Ps2Folders,
     Ps2Codes,
+    Ps3Folders,
+    Ps3Codes,
     /// The Steam account of the one using the dashboard, or of someone new.
     Steam { new: bool },
 }
@@ -51,6 +53,10 @@ impl Purpose {
 
     pub fn is_ps2(&self) -> bool {
         matches!(self, Self::Ps2Folders | Self::Ps2Codes)
+    }
+
+    pub fn is_ps3(&self) -> bool {
+        matches!(self, Self::Ps3Folders | Self::Ps3Codes)
     }
 }
 
@@ -69,6 +75,14 @@ pub enum File {
     Bios,
     Ps2Card,
     Ps2Codes,
+    /// And for PS3 games.
+    Ps3Folder,
+    Rpcs3,
+    /// The console's own software.
+    Sony,
+    Ps3Saves,
+    Ps3Update,
+    Ps3Codes,
     /// Someone's profile, as `pack.rs` writes it.
     Profile,
 }
@@ -133,6 +147,7 @@ pub enum Answer {
     ClearRecent,
     Xbox(crate::xbox::menu::Say),
     Ps2(crate::ps2::menu::Say),
+    Ps3(crate::ps3::menu::Say),
 }
 
 #[derive(Clone)]
@@ -161,6 +176,8 @@ pub enum Pick {
     Xbox(usize),
     Ps2Folders,
     Ps2(usize),
+    Ps3Folders,
+    Ps3(usize),
     /// A Steam account, or none.
     Steam(Option<u64>),
 }
@@ -205,6 +222,9 @@ impl State {
         if p.is_ps2() {
             return self.ps2_choices(p);
         }
+        if p.is_ps3() {
+            return self.ps3_choices(p);
+        }
         if let Purpose::Steam { new } = p {
             return self.account_choices(*new);
         }
@@ -212,6 +232,7 @@ impl State {
         if *p == Purpose::AddGame {
             v.push(Choice { label: t!("Xbox 360 games"), note: "A folder with games", icon: Some("icon:play".into()), what: Pick::XboxFolders });
             v.push(Choice { label: t!("PS2 games"), note: "A folder with games", icon: Some("icon:play".into()), what: Pick::Ps2Folders });
+            v.push(Choice { label: t!("PS3 games"), note: "A folder with games", icon: Some("icon:play".into()), what: Pick::Ps3Folders });
         }
         if let Purpose::Replace(id) = p
             && self.book.tiles.contains_key(id)
@@ -329,11 +350,15 @@ impl State {
             Pick::Browse if p == Purpose::XboxFolders => self.fx.push(Effect::Choose(File::XboxFolder)),
             Pick::Browse if p == Purpose::Ps2Folders => self.fx.push(Effect::Choose(File::Ps2Folder)),
             Pick::Browse if p == Purpose::Ps2Codes => self.fx.push(Effect::Choose(File::Ps2Codes)),
+            Pick::Browse if p == Purpose::Ps3Folders => self.fx.push(Effect::Choose(File::Ps3Folder)),
+            Pick::Browse if p == Purpose::Ps3Codes => self.fx.push(Effect::Choose(File::Ps3Codes)),
             Pick::Browse => self.fx.push(Effect::Choose(File::Program(p))),
             Pick::XboxFolders => self.use_xbox(crate::xbox::menu::Row::Folders, now),
             Pick::Xbox(i) => self.chose_xbox(p, i, now),
             Pick::Ps2Folders => self.use_ps2(crate::ps2::menu::Row::Folders, now),
             Pick::Ps2(i) => self.chose_ps2(p, i, now),
+            Pick::Ps3Folders => self.use_ps3(crate::ps3::menu::Row::Folders, now),
+            Pick::Ps3(i) => self.chose_ps3(p, i, now),
             Pick::Steam(id) => self.chose_account(p == Purpose::Steam { new: true }, id, now),
             Pick::PutBack => {
                 if let Purpose::Replace(id) = &p {
@@ -433,7 +458,7 @@ impl State {
             Action::Back => {
                 self.question = None;
                 self.stop_closing();
-                (self.xbox.next, self.ps2.next) = (None, None);
+                (self.xbox.next, self.ps2.next, self.ps3.next) = (None, None, None);
                 self.play(Sound::Back);
             }
             Action::Activate => {
@@ -473,6 +498,7 @@ impl State {
                     }
                     Answer::Xbox(say) => self.answer_xbox(say, now),
                     Answer::Ps2(say) => self.answer_ps2(say, now),
+                    Answer::Ps3(say) => self.answer_ps3(say, now),
                     Answer::OpenYoutube => self.open_youtube(now),
                     Answer::SkipUpdate => {
                         self.settings.tube_skip = self.tube.latest.clone().unwrap_or_default();

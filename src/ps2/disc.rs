@@ -10,7 +10,7 @@ const SECTOR: usize = 2048;
 /// No program of a PS2 game is larger.
 const MOST_PROGRAM: u32 = 64 << 20;
 
-pub(super) fn u32_at(b: &[u8], i: usize) -> u32 {
+pub(crate) fn u32_at(b: &[u8], i: usize) -> u32 {
     b.get(i..i + 4).map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
 }
 
@@ -212,7 +212,7 @@ impl Blocks for Chd {
 }
 
 /// A disc as rows of sectors, without what a CD has around each of them.
-struct Sectors {
+pub(crate) struct Sectors {
     of: Packed,
     apart: u64,
     skip: u64,
@@ -220,7 +220,7 @@ struct Sectors {
 
 impl Sectors {
     /// None if it is no disc with files on it.
-    fn open(path: &Path) -> io::Result<Option<Self>> {
+    pub(crate) fn open(path: &Path) -> io::Result<Option<Self>> {
         let mut of = Packed::open(path)?;
         // DVDs, then CDs as they are on the disc, without and with the part for its own data.
         for (apart, skip) in [(2048, 0), (2352, 16), (2352, 24), (2448, 16), (2448, 24), (2448, 0)] {
@@ -232,7 +232,7 @@ impl Sectors {
         Ok(None)
     }
 
-    fn read(&mut self, sector: u32, len: usize) -> io::Result<Vec<u8>> {
+    pub(crate) fn read(&mut self, sector: u32, len: usize) -> io::Result<Vec<u8>> {
         let mut b = vec![0; len];
         if self.apart == SECTOR as u64 {
             self.of.read(sector as u64 * self.apart, &mut b)?;
@@ -245,7 +245,7 @@ impl Sectors {
     }
 
     /// Where a file is, and how long. Its folders are parted by \.
-    fn find(&mut self, path: &str) -> io::Result<Option<(u32, u32)>> {
+    pub(crate) fn find(&mut self, path: &str) -> io::Result<Option<(u32, u32)>> {
         let head = self.read(16, SECTOR)?;
         let mut now = (u32_at(&head, 158), u32_at(&head, 166));
         for part in path.split(['\\', '/']).filter(|p| !p.is_empty()) {

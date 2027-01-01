@@ -374,7 +374,8 @@ fn chooser(l: &mut Layer, s: &State, p: &Purpose, v: &List, g: &Group, now: f64)
         Purpose::Replace(id) => (t!("replace {}", tr(s.tile_label(id))), "Choose what its tile opens."),
         Purpose::XboxFolders => (t!("folders with games"), "Games in these folders are in My Games."),
         Purpose::Ps2Folders => (t!("folders with games"), "Games in these folders are in My Games."),
-        Purpose::Ps2Codes => (t!("codes"), "They count from the next time you start the game."),
+        Purpose::Ps3Folders => (t!("folders with games"), "Games in these folders are in My Games."),
+        Purpose::Ps2Codes | Purpose::Ps3Codes => (t!("codes"), "They count from the next time you start the game."),
         Purpose::XboxProfile => (t!("xbox 360 profile"), "These are in Xenia already, with their saved games."),
         Purpose::Country => (t!("country"), "Some games ask the console where it is."),
         Purpose::Steam { .. } => (t!("steam account"), "Everyone who has used Steam on this PC. Sign in to Steam with another account once, and it is listed here too."),
@@ -394,7 +395,7 @@ fn chooser(l: &mut Layer, s: &State, p: &Purpose, v: &List, g: &Group, now: f64)
         l.raw(clip, &c.label, 20.0, 400, WHITE, LIST_X + 58.0, y + 9.0, Align::Left, 780.0, 1);
         l.text(clip, c.note, 16.0, 400, grey(1.0, 0.7), LIST_X + 850.0, y + 12.0, Align::Right, 250.0, 1);
     }
-    if s.scanning_apps && !p.is_xbox() && !p.is_ps2() && !matches!(p, Purpose::Steam { .. }) {
+    if s.scanning_apps && !p.is_xbox() && !p.is_ps2() && !p.is_ps3() && !matches!(p, Purpose::Steam { .. }) {
         l.text(g, "Looking for more apps", 17.0, 400, grey(1.0, 0.8), 899.0, 660.0, Align::Right, 300.0, 1);
     }
     let x = button(l, g, 112.0, "A", A, "Choose");
@@ -759,8 +760,13 @@ fn pictures(l: &mut Layer, s: &State, at: Option<usize>, v: &List, g: &Group, no
 const HELP: [f64; 4] = [700.0, LIST_Y, 499.0, 296.0];
 
 fn settings(l: &mut Layer, s: &State, page: Page, v: &List, pics: Pictures, g: &Group, now: f64) {
-    if matches!(page, Page::XboxGame | Page::Ps2Game) {
-        l.raw(g, if page == Page::Ps2Game { s.ps2_title() } else { s.xbox_title() }, 44.0, 300, WHITE, LIST_X, 40.0, Align::Left, 1100.0, 1);
+    if matches!(page, Page::XboxGame | Page::Ps2Game | Page::Ps3Game) {
+        let title = match page {
+            Page::Ps2Game => s.ps2_title(),
+            Page::Ps3Game => s.ps3_title(),
+            _ => s.xbox_title(),
+        };
+        l.raw(g, title, 44.0, 300, WHITE, LIST_X, 40.0, Align::Left, 1100.0, 1);
     } else {
         l.text(g, page.title(), 44.0, 300, WHITE, LIST_X, 40.0, Align::Left, 900.0, 1);
     }
@@ -980,7 +986,12 @@ pub fn starting(l: &mut Layer, s: &State, pics: Pictures, now: f64) {
     l.raw(g, &st.title, 40.0, 300, WHITE, 140.0, 446.0, Align::Centre, 1000.0, 1);
     let long = now > st.opened + HINT;
     let line = if long { "This is taking a while. B goes back to the dashboard, and it opens all the same." } else { "Starting" };
-    l.text(g, line, 19.0, 400, grey(1.0, 0.8), 140.0, 504.0, Align::Centre, 1000.0, 1);
+    if let Some((text, parts)) = s.ps3_progress(&st.target) {
+        l.raw(g, &text, 19.0, 400, grey(1.0, 0.8), 140.0, 504.0, Align::Centre, 1000.0, 1);
+        l.raw(g, &parts, 17.0, 400, grey(1.0, 0.6), 140.0, 616.0, Align::Centre, 1000.0, 1);
+    } else {
+        l.text(g, line, 19.0, 400, grey(1.0, 0.8), 140.0, 504.0, Align::Centre, 1000.0, 1);
+    }
     if s.settings.motion != Motion::Off {
         // A ring of dots, with a light that runs around it.
         const DOTS: usize = 12;

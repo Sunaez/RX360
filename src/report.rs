@@ -67,7 +67,7 @@ pub fn write(dir: &Path, facts: &[(&str, String)], names: &[String]) -> Result<P
     for (name, value) in facts {
         let _ = writeln!(out, "{name:<12} {value}");
     }
-    for name in ["settings.json", crate::xbox::xenia::KEPT, crate::ps2::pcsx2::KEPT] {
+    for name in ["settings.json", crate::xbox::xenia::KEPT, crate::ps2::pcsx2::KEPT, crate::ps3::rpcs3::KEPT] {
         let _ = writeln!(out, "\n===== {name} =====");
         match fs::read_to_string(dir.join(name)).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) {
             Some(mut v) => {
@@ -77,7 +77,7 @@ pub fn write(dir: &Path, facts: &[(&str, String)], names: &[String]) -> Result<P
             None => out += "There is none, or it cannot be read.\n",
         }
     }
-    for (name, lines) in [("rx360.log", log::last(dir, LINES)), ("xenia.log", tail(&work::log_file(dir))), ("pcsx2.log", tail(&crate::ps2::work::log_file(dir)))] {
+    for (name, lines) in [("rx360.log", log::last(dir, LINES)), ("xenia.log", tail(&work::log_file(dir))), ("pcsx2.log", tail(&crate::ps2::work::log_file(dir))), ("RPCS3.log", tail(&crate::ps3::work::log_file(dir)))] {
         let _ = writeln!(out, "\n===== the end of {name}: {} lines =====", lines.len());
         for l in lines {
             out += &l;

@@ -108,16 +108,17 @@ pub fn game(known: Option<isize>, was: bool, w: &Win) -> bool {
     known.map_or(w.fills >= 60 && (!was || asks(w)), |k| k == w.id)
 }
 
-/// Whether a hidden window wants an answer. Its main window does not: that only flashes up while it closes.
+/// Whether a hidden window wants an answer. Its main window does not: that only flashes up while it closes. RPCS3 writes
+/// the speed of a game on the window of that.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn asks(w: &Win) -> bool {
-    !w.title.is_empty() && !w.title.starts_with("PCSX2 v") && w.title != "PCSX2"
+    !w.title.is_empty() && !["PCSX2 v", "FPS: ", "RPCS3 "].iter().any(|t| w.title.starts_with(t)) && w.title != "PCSX2" && w.title != "RPCS3"
 }
 
 #[cfg(windows)]
-pub use windows::{Veil, agree, dismiss, quiet_start, sound};
+pub use windows::{Alone, Veil, agree, dismiss, quiet_start, sound};
 #[cfg(not(windows))]
-pub use others::{Veil, agree, dismiss, quiet_start, sound};
+pub use others::{Alone, Veil, agree, dismiss, quiet_start, sound};
 
 /// Without windows there is nothing to hide.
 #[cfg(not(windows))]
@@ -128,10 +129,21 @@ mod others {
     pub struct Veil {
         pub asked: Receiver<Win>,
     }
+    /// Nothing holds the program together here.
+    pub struct Alone;
+    impl Alone {
+        pub fn with(_: &std::process::Child) -> Self {
+            Self
+        }
+    }
     impl Veil {
         pub fn over(_: u32) -> Self {
             Self { asked: mpsc::channel().1 }
         }
+        pub fn holding(pid: u32) -> Self {
+            Self::over(pid)
+        }
+        pub fn release(&self) {}
         pub fn game(&self) -> Option<isize> {
             None
         }
@@ -162,10 +174,11 @@ mod windows {
         time::{Duration, Instant},
     };
     use windows_sys::Win32::{
-        Foundation::{HWND, LPARAM, RECT},
+        Foundation::{CloseHandle, HANDLE, HWND, LPARAM, RECT},
         Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow},
         Media::Audio::waveOutGetNumDevs,
         System::{
+            JobObjects::{AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_ACTIVE_PROCESS, JOBOBJECT_BASIC_LIMIT_INFORMATION, JobObjectBasicLimitInformation, SetInformationJobObject},
             Diagnostics::Debug::{SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX, SEM_NOOPENFILEERRORBOX, SetErrorMode},
             Threading::GetCurrentThreadId,
         },
@@ -194,6 +207,34 @@ mod windows {
         }
     }
 
+    /// Keeps a program from starting others. RPCS3 shows what went wrong in a second RPCS3, and waits for that.
+    pub struct Alone(HANDLE);
+
+    impl Alone {
+        pub fn with(child: &std::process::Child) -> Alone {
+            // SAFETY: the struct is ours and its size is given with it. The handle of the program is open as long as
+            // `child` is there. The job does not end the program when its handle is closed.
+            unsafe {
+                let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+                let mut l: JOBOBJECT_BASIC_LIMIT_INFORMATION = std::mem::zeroed();
+                (l.LimitFlags, l.ActiveProcessLimit) = (JOB_OBJECT_LIMIT_ACTIVE_PROCESS, 1);
+                let set = SetInformationJobObject(job, JobObjectBasicLimitInformation, &l as *const _ as *const _, size_of_val(&l) as u32);
+                let ok = set != 0 && AssignProcessToJobObject(job, std::os::windows::io::AsRawHandle::as_raw_handle(child) as HANDLE) != 0;
+                if !ok {
+                    crate::note!(Warn, "emu", "the program may start others"; error = std::io::Error::last_os_error());
+                }
+                Alone(job)
+            }
+        }
+    }
+
+    impl Drop for Alone {
+        fn drop(&mut self) {
+            // SAFETY: nobody else has this handle.
+            unsafe { CloseHandle(self.0) };
+        }
+    }
+
     /// Close a message as its X does. To PCSX2 that is OK if there is only that, and No if there is a choice.
     pub fn dismiss(window: isize) {
         // SAFETY: Windows checks the handle.
@@ -219,6 +260,8 @@ mod windows {
         told: Vec<(isize, String, Instant)>,
         /// Those the user has to answer.
         open: Vec<isize>,
+        /// The game itself is not to be seen yet either.
+        hold: bool,
     }
 
     struct Hook {
@@ -246,7 +289,16 @@ mod windows {
 
     impl Veil {
         pub fn over(pid: u32) -> Veil {
-            let now = Arc::new(Mutex::new(Now::default()));
+            Self::new(pid, false)
+        }
+
+        /// Hide the game's own window as well, until it is released.
+        pub fn holding(pid: u32) -> Veil {
+            Self::new(pid, true)
+        }
+
+        fn new(pid: u32, hold: bool) -> Veil {
+            let now = Arc::new(Mutex::new(Now { hold, ..Default::default() }));
             let (tell, asked) = mpsc::channel();
             let (ready, wait) = mpsc::channel();
             let shared = now.clone();
@@ -282,6 +334,15 @@ mod windows {
     }
 
     impl Veil {
+        /// The game may be seen from now on.
+        pub fn release(&self) {
+            let Ok(mut now) = self.now.lock() else { return };
+            if let Some(g) = now.game.filter(|_| std::mem::replace(&mut now.hold, false)) {
+                // SAFETY: Windows checks the handle.
+                unsafe { ShowWindow(g as HWND, SW_SHOW) };
+            }
+        }
+
         /// Let the user see this one.
         pub fn reveal(&self, window: isize) {
             let Ok(mut now) = self.now.lock() else { return };
@@ -305,6 +366,7 @@ mod windows {
                 let _ = j.join();
             }
             // Never leave a window behind that nobody can see.
+            self.release();
             for w in self.now.lock().map(|n| n.hidden.clone()).unwrap_or_default() {
                 show(w as HWND);
             }
@@ -364,6 +426,9 @@ mod windows {
                         show(w);
                     }
                     (now.game, now.was) = (Some(id), true);
+                    if now.hold && seen {
+                        ShowWindow(w, SW_HIDE);
+                    }
                     return;
                 }
                 hide(w);
@@ -463,6 +528,7 @@ mod tests {
         assert!(game(Some(1), true, &w(1, "God Game", 40)), "it stays the game, whatever its size");
         assert!(!game(Some(1), true, &w(3, "PCSX2 v2.6.3", 100)) && !game(None, true, &w(3, "PCSX2 v2.6.3", 100)), "its main window while it closes");
         assert!(game(None, true, &w(4, "God Game", 100)), "a game that changed its window");
+        assert!(!asks(&w(5, "FPS: 30.00 | Vulkan | 0.0.44 | Iron Tide [BLUS30443]", 20)) && asks(&w(6, "RPCS3: Fatal Error", 20)));
         assert!(asks(&w(2, "Error", 12)) && !asks(&w(3, "PCSX2 v2.6.3", 100)) && !asks(&w(4, "", 1)));
     }
 }

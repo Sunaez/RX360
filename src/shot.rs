@@ -430,6 +430,58 @@ pub fn run(args: &[String]) -> Res<()> {
                 s.ps2_event(crate::ps2::work::Event::Ended { target: "pcsx2:SLUS-20001".into(), code: Some(1), seconds: 4, why: Some(crate::ps2::work::Why { title, text, safer, runtime: false }) }, t);
                 continue;
             }
+            // And for PS3 games.
+            "ps3" => {
+                let one = |(i, n): (usize, &str)| Game { target: format!("rpcs3:BLUS3000{}", i + 1), source: Source::Ps3, last_played: unix_now() - 60 * i as u64, ..Game { title: n.into(), ..demo(1).remove(0) } };
+                let all = ["Glass Harbour", "Wide Roads", "Ember Line"].into_iter().enumerate().map(one).collect::<Vec<_>>();
+                s.set_games([all, demo(12)].concat());
+                continue;
+            }
+            "ps3-ready" => {
+                use crate::ps3::{codes::{Code, Codes, Hit}, disc::Disc, library::More, rpcs3::Here, work::{Event, Seen}};
+                s.ps3.kept.folders = vec!["D:\\Games\\PS3".into()];
+                ["0.0.43", "0.0.44"].iter().for_each(|t| s.ps3.kept.switch(t));
+                s.ps3_event(Event::Seen(Box::new(Seen { rpcs3: Some(Here { exe: "x".into(), ours: true }), sony: Some("4.92".into()), can_go_back: true })), t);
+                let code = |n: &str| Code { name: n.into(), hits: vec![Hit { name: n.into(), ..Default::default() }], ..Default::default() };
+                let codes = Codes { all: ["60 FPS", "Disable Motion Blur", "Skip Intro Videos", "Wider Field of View"].map(code).into(), later: None };
+                let more = More { disc: Disc { serial: "BLUS30001".into(), version: "01.02".into() }, codes, runs: 4, ..Default::default() };
+                s.ps3_event(Event::More([("rpcs3:BLUS30001".to_string(), more)].into()), t);
+                let own = s.ps3.kept.games.entry("rpcs3:BLUS30001".into()).or_default();
+                own.faster = Some(true);
+                own.codes.insert("Disable Motion Blur".into());
+                continue;
+            }
+            "ps3-settings" => {
+                s.open_page(crate::settings::Page::Ps3, t);
+                continue;
+            }
+            "ps3-game" => {
+                s.open_ps3_game("rpcs3:BLUS30001".into(), t);
+                continue;
+            }
+            "ps3-codes" => {
+                s.ps3.at = Some("rpcs3:BLUS30001".into());
+                s.open_chooser(crate::lists::Purpose::Ps3Codes, t);
+                continue;
+            }
+            "ps3-start" => {
+                if let Some(r) = s.find("rpcs3:BLUS30001") {
+                    s.launch(r, t);
+                }
+                continue;
+            }
+            "ps3-sony" => {
+                (s.ps3.seen.sony, s.ps3.looked) = (None, true);
+                continue;
+            }
+            "ps3-wait" => {
+                s.answer_ps3(crate::ps3::menu::Say::Sony, t);
+                continue;
+            }
+            "ps3-prepares" => {
+                s.ps3_event(crate::ps3::work::Event::Preparing { target: "rpcs3:BLUS30001".into(), parts: 412 }, t);
+                continue;
+            }
             // A picture for each game, and one behind the details, from the folder.
             "art" => {
                 let dir = std::path::PathBuf::from(arg(6).unwrap_or("."));

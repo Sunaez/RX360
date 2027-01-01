@@ -48,6 +48,8 @@ pub struct Sites {
     pub xbox: String,
     /// The boxes of PS2 games, by their numbers.
     pub ps2: String,
+    /// The boxes of PS3 games.
+    pub ps3: String,
 }
 
 impl Default for Sites {
@@ -61,12 +63,23 @@ impl Default for Sites {
             community: "https://steamcommunity.com".into(),
             xbox: crate::xbox::names::SITE.into(),
             ps2: "https://raw.githubusercontent.com/xlenore/ps2-covers/main/covers/default".into(),
+            ps3: "https://art.gametdb.com/ps3/cover".into(),
         }
     }
 }
 
 fn steam_id(target: &str) -> Option<u32> {
     target.strip_prefix("steam://rungameid/")?.parse().ok()
+}
+
+/// Where the box of a PS3 game could be. The third letter of its number tells where it was sold.
+fn ps3_boxes(site: &str, serial: &str) -> Vec<String> {
+    let own = match serial.as_bytes().get(2) {
+        Some(b'E') => "EN",
+        Some(b'J') => "JA",
+        _ => "US",
+    };
+    [own, "US", "EN", "JA"].iter().enumerate().filter(|(i, c)| *i == 0 || **c != own).map(|(_, c)| format!("{site}/{c}/{serial}.jpg")).collect()
 }
 
 /// File name for a game's artwork. A person can read it, and so replace the picture.
@@ -80,6 +93,9 @@ fn stem(g: &Game) -> String {
     }
     if let Some(s) = crate::ps2::library::serial_of(&g.target) {
         return format!("ps2-{s}");
+    }
+    if let Some(s) = crate::ps3::library::serial_of(&g.target) {
+        return format!("ps3-{s}");
     }
     let slug: String = plain(&g.title).chars().map(|c| if c == ' ' { '-' } else { c }).take(60).collect();
     let hash = g.title.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3));
@@ -429,6 +445,11 @@ impl Client {
         }
         if let Some(serial) = crate::ps2::library::serial_of(&g.target).filter(|_| g.cover.is_none()) {
             let r = self.save(&[format!("{}/{serial}.jpg", self.sites.ps2)], &dir.join(format!("{s}-cover.x")));
+            trouble |= matches!(r, Err(Fail::Trouble));
+            found.cover = r.ok();
+        }
+        if let Some(serial) = crate::ps3::library::serial_of(&g.target).filter(|_| g.cover.is_none()) {
+            let r = self.save(&ps3_boxes(&self.sites.ps3, serial), &dir.join(format!("{s}-cover.x")));
             trouble |= matches!(r, Err(Fail::Trouble));
             found.cover = r.ok();
         }
@@ -1027,7 +1048,7 @@ mod tests {
                 let _ = c.write_all(&body);
             }
         });
-        (Sites { api: format!("{base}/api"), store: format!("{base}/store"), assets: format!("{base}/assets"), cdn: format!("{base}/cdn"), grid: format!("{base}/grid"), community: format!("{base}/community"), xbox: format!("{base}/xbox"), ps2: format!("{base}/ps2") }, log)
+        (Sites { api: format!("{base}/api"), store: format!("{base}/store"), assets: format!("{base}/assets"), cdn: format!("{base}/cdn"), grid: format!("{base}/grid"), community: format!("{base}/community"), xbox: format!("{base}/xbox"), ps2: format!("{base}/ps2"), ps3: format!("{base}/ps3") }, log)
     }
     fn jpeg() -> Vec<u8> {
         let mut b = std::io::Cursor::new(vec![]);
@@ -1106,7 +1127,7 @@ mod tests {
         run(&sites, &d, &mut [game("X", "steam://rungameid/1")]);
         assert!(log.lock().unwrap().len() > asked + 2);
 
-        let gone = Sites { api: "http://127.0.0.1:1".into(), store: "http://127.0.0.1:1".into(), assets: "http://127.0.0.1:1".into(), cdn: "http://127.0.0.1:1".into(), grid: "http://127.0.0.1:1".into(), community: "http://127.0.0.1:1".into(), xbox: "http://127.0.0.1:1".into(), ps2: "http://127.0.0.1:1".into() };
+        let gone = Sites { api: "http://127.0.0.1:1".into(), store: "http://127.0.0.1:1".into(), assets: "http://127.0.0.1:1".into(), cdn: "http://127.0.0.1:1".into(), grid: "http://127.0.0.1:1".into(), community: "http://127.0.0.1:1".into(), xbox: "http://127.0.0.1:1".into(), ps2: "http://127.0.0.1:1".into(), ps3: "http://127.0.0.1:1".into() };
         run(&gone, &d, &mut [game("Y", "steam://rungameid/2")]);
         assert!(!d.join("steam-2.none").exists(), "being offline must not count as no artwork");
         fs::remove_dir_all(d).unwrap();
@@ -1210,7 +1231,7 @@ mod tests {
             out
         });
         let at = |p: &str| format!("{base}/{p}");
-        let c = Client::new(Sites { api: at("api"), store: at("store"), assets: at("assets"), cdn: at("cdn"), grid: at("grid"), community: at("community"), xbox: at("xbox"), ps2: at("ps2") }, "secret");
+        let c = Client::new(Sites { api: at("api"), store: at("store"), assets: at("assets"), cdn: at("cdn"), grid: at("grid"), community: at("community"), xbox: at("xbox"), ps2: at("ps2"), ps3: at("ps3") }, "secret");
         assert!(matches!(c.get(&at("grid/x"), &[]), Err(Fail::Key)));
         let _ = c.get(&at("cdn/x"), &[]);
         assert_eq!(seen.join().unwrap(), [true, false]);

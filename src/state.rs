@@ -420,6 +420,7 @@ pub enum Effect {
     /// Something for Xbox 360 games that takes a while.
     Xbox(crate::xbox::work::Ask),
     Ps2(crate::ps2::work::Ask),
+    Ps3(crate::ps3::work::Ask),
     /// Stay in front of this game while it runs on behind the dashboard, or stop doing that.
     Cover(Option<isize>),
     LogFolder,
@@ -572,6 +573,7 @@ pub struct State {
     pub live: Play,
     pub xbox: crate::xbox::menu::Xbox,
     pub ps2: crate::ps2::menu::Ps2,
+    pub ps3: crate::ps3::menu::Ps3,
     pub people: People,
     /// What is shown over everything for a moment.
     pub interlude: Option<crate::interlude::Interlude>,
@@ -679,6 +681,7 @@ impl State {
             live: Play::default(),
             xbox: Default::default(),
             ps2: Default::default(),
+            ps3: Default::default(),
             people: People::default(),
             interlude: None,
             welcome: false,

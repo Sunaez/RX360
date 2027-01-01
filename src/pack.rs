@@ -1,11 +1,12 @@
 //! One file with everything that belongs to one person, to take along to another PC: the look, the pins
-//! and history, their pictures, and their saved games of the Xbox 360 and the PS2. It is an ordinary ZIP archive, in
+//! and history, their pictures, and their saved games of all consoles. It is an ordinary ZIP archive, in
 //! which nothing is made smaller. Keys, and what is about the PC, stay behind.
 use crate::{
     library::{Book, save, unix_now},
     lists::{Answer, File, Question},
     note, people,
     ps2::{card, pcsx2},
+    ps3::rpcs3,
     state::{Effect, Settings, State},
     t,
     xbox::{
@@ -24,13 +25,16 @@ use std::{
 
 /// What says that a file is one of these.
 const NOTE: &str = "rx360-profile.json";
-/// Since 2 there can be memory cards in it, which the versions before do not know.
-const FORMAT: u32 = 2;
+/// Since 2 there can be memory cards in it, and since 3 saved PS3 games, which the versions before do not know.
+const FORMAT: u32 = 3;
 const SETTINGS: &str = "settings.json";
 const BOOK: &str = "library.json";
 const SAVES: &str = "saves/";
 /// The memory cards for PS2 games.
 const CARDS: &str = "ps2/";
+/// Saved PS3 games and trophies, in the folders they are in on the console. What belongs to Sony stays behind.
+const HOME: &str = "ps3/";
+const HOMES: [&str; 2] = ["savedata", "trophy"];
 const TILES: &str = "tiles/";
 /// As much as such an archive can hold, less the room for the list at its end.
 const MOST: u64 = u32::MAX as u64 - MOST_LIST;
@@ -173,7 +177,14 @@ pub fn export(dir: &Path, who: &people::Person, name: &str, content: &Path) -> R
             files.push((format!("{CARDS}{n}"), p));
         }
     }
-    let format = if files.is_empty() { 1 } else { FORMAT };
+    let cards = files.len();
+    for n in HOMES {
+        let p = rpcs3::home(dir, &who.id).join(n);
+        if p.is_dir() {
+            below(&p, &format!("{HOME}{n}/"), &mut files).map_err(|e| e.to_string())?;
+        }
+    }
+    let format = if files.len() > cards { FORMAT } else if cards > 0 { 2 } else { 1 };
     let about = Note { rx360: env!("CARGO_PKG_VERSION").into(), format, name: name.into(), plain: who.plain, xbox: who.xbox.clone().filter(|x| Xuid::parse(&x.xuid).is_some()) };
     if home.is_dir() {
         for (n, p) in fs::read_dir(&home).into_iter().flatten().flatten().filter_map(|e| Some((e.file_name().to_str()?.to_string(), e.path()))) {
@@ -287,7 +298,8 @@ impl Pack {
             }
             let mine = matches!(&*p.name, NOTE | SETTINGS | BOOK) || is_picture(&p.name);
             let card = card::NAMES.iter().any(|n| p.name.strip_prefix(CARDS).and_then(|c| c.strip_prefix(n)).is_some_and(|r| r.is_empty() || r.starts_with('/')));
-            if !mine && !card && !p.name.starts_with(SAVES) || mine && p.len > LARGE {
+            let home = p.name.strip_prefix(HOME).and_then(|r| r.split_once('/')).is_some_and(|r| HOMES.contains(&r.0));
+            if !mine && !card && !home && !p.name.starts_with(SAVES) || mine && p.len > LARGE {
                 return Err(bad(&format!("{:?} does not belong in it", p.name)));
             }
             parts.push(p);
@@ -394,6 +406,42 @@ impl Pack {
         r
     }
 
+    /// Put saved PS3 games where RPCS3 looks for those of this one. They take the place of all that were there, of which
+    /// a copy is kept.
+    pub fn put_home(&self, dir: &Path, who: &str) -> Result<usize, String> {
+        let all: Vec<&Part> = self.parts.iter().filter(|p| p.name.starts_with(HOME)).collect();
+        if all.is_empty() {
+            return Ok(0);
+        }
+        let at = rpcs3::home(dir, who);
+        let new = at.with_extension("new");
+        let words = |e: io::Error| e.to_string();
+        let write = || {
+            if new.exists() {
+                fs::remove_dir_all(&new).map_err(words)?;
+            }
+            for p in &all {
+                let to = new.join(&p.name[HOME.len()..]);
+                fs::create_dir_all(to.parent().unwrap_or(&new)).map_err(words)?;
+                self.copy(p, &mut fs::File::create(to).map_err(words)?).map_err(words)?;
+            }
+            if at.exists() {
+                rpcs3::back_up(dir, "before other saved games are put in")?;
+            }
+            fs::create_dir_all(&at).map_err(words)?;
+            for n in HOMES.iter().filter(|n| new.join(n).exists()) {
+                if at.join(n).exists() {
+                    fs::remove_dir_all(at.join(n)).map_err(words)?;
+                }
+                fs::rename(new.join(n), at.join(n)).map_err(words)?;
+            }
+            Ok(all.len())
+        };
+        let r = write().inspect_err(|e: &String| note!(Error, "profile.import", "the saved PS3 games were not put in"; why = e));
+        let _ = fs::remove_dir_all(&new);
+        r
+    }
+
     pub fn xuid(&self) -> Option<Xuid> {
         Xuid::parse(&self.note.xbox.as_ref()?.xuid)
     }
@@ -464,7 +512,7 @@ impl Pack {
 impl State {
     /// Whether a game that is being played could change the saved games in the meantime.
     fn busy_saving(&mut self, now: f64) -> bool {
-        let Some((_, title)) = self.xbox.running.as_ref().or(self.ps2.running.as_ref()) else { return false };
+        let Some((_, title)) = self.xbox.running.as_ref().or(self.ps2.running.as_ref()).or(self.ps3.running.as_ref()) else { return false };
         let text = t!("Close {} first", title);
         self.say(text, now);
         true
@@ -490,7 +538,7 @@ impl State {
         }
         let same = |x: &Id| Xuid::parse(&x.xuid).is_some() && Xuid::parse(&x.xuid) == p.xuid();
         match self.people.list.iter().position(|q| q.xbox.as_ref().is_some_and(same)) {
-            Some(i) if p.saves().next().is_some() || p.cards().next().is_some() => {
+            Some(i) if p.parts.iter().any(|p| [SAVES, CARDS, HOME].iter().any(|d| p.name.starts_with(d))) => {
                 self.question = Some(Question {
                     title: t!("{} is on this PC already", self.person_name(i)),
                     text: t!("Use the saved games from the file instead of the ones here? A copy of the ones here is kept."),
@@ -622,6 +670,28 @@ mod tests {
         assert!(p.note.xbox.is_none() && p.put_saves(&d, &d.join("none")).unwrap() == 0 && !d.join("none").exists());
     }
 
+    #[test]
+    fn saved_ps3_games_come_along() {
+        let d = dir("pack-ps3");
+        let put = |who: &str, n: &str, b: &str| {
+            let p = rpcs3::home(&d, who).join(n);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, b).unwrap();
+        };
+        put("", "savedata/BLUS30443-1/DATA", "mine");
+        put("", "trophy/NPWR00001_00/TROPUSR.DAT", "won");
+        put("", "exdata/licence", "Sony's");
+        let p = Pack::open(&export(&d, &Person::default(), "Ann", &d.join("none")).unwrap()).unwrap();
+        assert_eq!((p.note.format, p.parts.iter().filter(|p| p.name.starts_with(HOME)).count()), (3, 2), "nothing of Sony's");
+        put("b", "savedata/BLUS30443-9/DATA", "theirs");
+        put("b", "exdata/licence", "stays");
+        assert_eq!(p.put_home(&d, "b"), Ok(2));
+        let b = rpcs3::home(&d, "b");
+        assert_eq!(fs::read_to_string(b.join("savedata/BLUS30443-1/DATA")).unwrap(), "mine");
+        assert!(!b.join("savedata/BLUS30443-9").exists() && b.join("trophy/NPWR00001_00/TROPUSR.DAT").is_file() && b.join("exdata/licence").is_file());
+        assert!(!b.with_extension("new").exists() && fs::read_dir(d.join("rpcs3/backups")).unwrap().count() == 1);
+    }
+
     /// An archive with these files, made as ours are.
     fn made(d: &Path, files: &[(&str, &[u8])]) -> PathBuf {
         let mut z = Zip { out: vec![], at: 0, parts: vec![] };
@@ -651,10 +721,12 @@ mod tests {
             (vec![note, ("tiles/x/y.png", b"")], odd),
             (vec![(NOTE, br#"{"format":1,"xbox":{"xuid":"../../x"}}"#)], odd),
             (vec![(NOTE, br#"{"format":1}"#), ("saves/a", b"1")], odd),
-            (vec![(NOTE, br#"{"format":3}"#)], "newer RX360"),
+            (vec![(NOTE, br#"{"format":4}"#)], "newer RX360"),
             (vec![note, ("ps2/../a", b"1")], odd),
             (vec![note, ("ps2/Mcd003.ps2", b"1")], odd),
             (vec![note, ("ps2/Mcd001.ps2x", b"1")], odd),
+            (vec![note, ("ps3/exdata/a", b"1")], odd),
+            (vec![note, ("ps3/savedata", b"1")], odd),
         ] {
             let e = Pack::open(&made(&d, &files)).unwrap_err();
             assert!(e.contains(why), "{:?}: {e}", files.iter().map(|f| f.0).collect::<Vec<_>>());

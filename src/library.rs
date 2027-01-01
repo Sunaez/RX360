@@ -25,6 +25,10 @@ pub enum Source {
     Web,
     /// An Xbox 360 game, for Xenia.
     Xbox,
+    /// A PS2 game, for PCSX2.
+    Ps2,
+    /// A PS3 game, for RPCS3.
+    Ps3,
     Epic,
     Gog,
     /// From the EA app.
@@ -32,6 +36,11 @@ pub enum Source {
 }
 
 impl Source {
+    /// A file that another program plays. Programs that happen to be beside it are not it.
+    pub fn emulated(self) -> bool {
+        matches!(self, Self::Xbox | Self::Ps2 | Self::Ps3)
+    }
+
     /// Whether all that is known of where a game is, is its folder.
     pub fn by_folder(self) -> bool {
         matches!(self, Self::Steam | Self::Epic | Self::Gog | Self::Ea)

@@ -1,6 +1,6 @@
 //! Draws the screens that open over the dashboard, and finds what the pointer is over in them.
 use crate::{
-    achievements::{Achievement, GRID, Of, Stage as Asked},
+    achievements::{Achievement, GRID, Grade, Of, Stage as Asked},
     anim::Ease,
     friends::Stage,
     gamer::Cell,
@@ -373,6 +373,9 @@ fn chooser(l: &mut Layer, s: &State, p: &Purpose, v: &List, g: &Group, now: f64)
         Purpose::AddApp => (t!("add an app"), "Every app Windows lists is in My Apps already. Add others here."),
         Purpose::Replace(id) => (t!("replace {}", tr(s.tile_label(id))), "Choose what its tile opens."),
         Purpose::XboxFolders => (t!("folders with games"), "Games in these folders are in My Games."),
+        Purpose::Ps2Folders => (t!("folders with games"), "Games in these folders are in My Games."),
+        Purpose::Ps3Folders => (t!("folders with games"), "Games in these folders are in My Games."),
+        Purpose::Ps2Codes | Purpose::Ps3Codes => (t!("codes"), "They count from the next time you start the game."),
         Purpose::XboxProfile => (t!("xbox 360 profile"), "These are in Xenia already, with their saved games."),
         Purpose::Country => (t!("country"), "Some games ask the console where it is."),
         Purpose::Steam { .. } => (t!("steam account"), "Everyone who has used Steam on this PC. Sign in to Steam with another account once, and it is listed here too."),
@@ -392,7 +395,7 @@ fn chooser(l: &mut Layer, s: &State, p: &Purpose, v: &List, g: &Group, now: f64)
         l.raw(clip, &c.label, 20.0, 400, WHITE, LIST_X + 58.0, y + 9.0, Align::Left, 780.0, 1);
         l.text(clip, c.note, 16.0, 400, grey(1.0, 0.7), LIST_X + 850.0, y + 12.0, Align::Right, 250.0, 1);
     }
-    if s.scanning_apps && !p.is_xbox() && !matches!(p, Purpose::Steam { .. }) {
+    if s.scanning_apps && !p.is_xbox() && !p.is_ps2() && !p.is_ps3() && !matches!(p, Purpose::Steam { .. }) {
         l.text(g, "Looking for more apps", 17.0, 400, grey(1.0, 0.8), 899.0, 660.0, Align::Right, 300.0, 1);
     }
     let x = button(l, g, 112.0, "A", A, "Choose");
@@ -514,6 +517,11 @@ fn badge(l: &mut Layer, g: &Group, r: [f64; 4], one: &Achievement) {
     }
 }
 
+/// A trophy in its metal.
+fn cup(l: &mut Layer, g: &Group, r: [f64; 4], grade: Grade) {
+    l.tinted(g, r, "icon:cup".into(), crate::scene::metal(grade));
+}
+
 /// Its name and what it is for, unless that is a secret.
 fn words(one: &Achievement) -> (String, String) {
     if one.secret && one.unlocked.is_none() {
@@ -522,9 +530,9 @@ fn words(one: &Achievement) -> (String, String) {
     (one.name.clone(), one.about.clone())
 }
 
-/// How many players have it, or what it is worth on the Xbox 360, and then whether that is few and when the user got it.
+/// How many players have it, what it is worth on the Xbox 360, or what kind of trophy it is on the PS3, and then whether that is few and when the user got it.
 fn facts(one: &Achievement) -> (String, String) {
-    let score = one.score.map(|n| format!("{n} G"));
+    let score = one.score.map(|n| format!("{n} G")).or_else(|| one.grade.map(|g| tr(g.name()).into_owned()));
     let players = one.players.map(|p| t!("{}.{}% of players", p / 10, p % 10)).or(score).unwrap_or_default();
     // Steam does not know when for some old ones.
     let when = one.unlocked.filter(|t| *t > 0).map(|t| ago(t, crate::library::unix_now()));
@@ -538,8 +546,8 @@ fn achievements(l: &mut Layer, s: &State, v: &List, g: &Group, now: f64) {
     let a = &s.achievements;
     l.text(g, "achievements", 44.0, 300, WHITE, LIST_X, 40.0, Align::Left, 500.0, 1);
     let score = a.score().filter(|s| s.1 > 0 && a.stage == Asked::Ready).map(|(got, all)| format!("   |   {got} / {all} G")).unwrap_or_default();
-    l.raw(g, &format!("{}{score}", a.title), 19.0, 600, grey(1.0, 0.85), LIST_X, 106.0, Align::Left, 780.0, 1);
-    if a.stage == Asked::Busy && matches!(a.of, Of::Xbox(_)) {
+    l.raw(g, &format!("{}{score}", a.title), 19.0, 600, grey(1.0, 0.85), LIST_X, 106.0, Align::Left, if matches!(a.of, Of::Ps3(_)) { 480.0 } else { 780.0 }, 1);
+    if a.stage == Asked::Busy && !matches!(a.of, Of::Steam(_)) {
         // It is there in a moment, and Steam has nothing to do with it.
         button(l, g, 112.0, "B", B, "Back");
         return;
@@ -549,6 +557,15 @@ fn achievements(l: &mut Layer, s: &State, v: &List, g: &Group, now: f64) {
     }
     let done = a.list.iter().filter(|x| x.unlocked.is_some()).count();
     progress(l, s, g, [LIST_X + LIST_W - 300.0, 104.0, 300.0], (done as u32, a.list.len() as u32), false);
+    // As the PS3 counts them: how many of each kind the user has.
+    if matches!(a.of, Of::Ps3(_)) {
+        for (i, grade) in Grade::ALL.into_iter().enumerate() {
+            let x = LIST_X + LIST_W - 620.0 + i as f64 * 72.0;
+            let n = a.list.iter().filter(|x| x.grade == Some(grade) && x.unlocked.is_some()).count();
+            cup(l, g, [x, 104.0, 26.0, 26.0], grade);
+            l.raw(g, &n.to_string(), 19.0, 600, WHITE, x + 32.0, 104.0, Align::Left, 40.0, 1);
+        }
+    }
     let up = v.scroll.at(now);
     if s.settings.achievements_grid {
         achievement_grid(l, s, v, g, up);
@@ -578,7 +595,12 @@ fn achievement_rows(l: &mut Layer, s: &State, v: &List, g: &Group, up: f64) {
         let ((name, about), (players, more)) = (words(one), facts(one));
         l.raw(clip, &name, 19.0, 600, ink, x + h + 32.0, y + 7.0, Align::Left, w - h - 282.0, 1);
         l.raw(clip, &about, 16.0, 400, ink, x + h + 32.0, y + 32.0, Align::Left, w - h - 282.0, 1);
-        l.raw(clip, &players, 16.0, 600, ink, x + w - 236.0, y + 9.0, Align::Right, 220.0, 1);
+        let mut right = x + w - 236.0;
+        if let Some(grade) = one.grade {
+            cup(l, clip, [x + w - 37.0, y + 8.0, 21.0, 21.0], grade);
+            right -= 28.0;
+        }
+        l.raw(clip, &players, 16.0, 600, ink, right, y + 9.0, Align::Right, 220.0, 1);
         l.raw(clip, &more, 16.0, 400, ink, x + w - 236.0, y + 32.0, Align::Right, 220.0, 1);
     }
 }
@@ -592,7 +614,11 @@ fn achievement_grid(l: &mut Layer, s: &State, v: &List, g: &Group, up: f64) {
         let [x, y, w, h] = r;
         panel(l, s, clip, r, i == v.sel, 0.46);
         let k = h - 12.0;
-        if one.unlocked.is_some() {
+        let side = [x + 6.0 + k + (w - k - 6.0 - 24.0) / 2.0, y + h / 2.0 - 12.0, 24.0, 24.0];
+        if let (Some(_), Some(grade)) = (one.unlocked, one.grade) {
+            badge(l, clip, [x + 6.0, y + 6.0, k, k], one);
+            cup(l, clip, side, grade);
+        } else if one.unlocked.is_some() {
             badge(l, clip, [x + (w - k) / 2.0, y + 6.0, k, k], one);
         } else {
             badge(l, clip, [x + 6.0, y + 6.0, k, k], one);
@@ -613,7 +639,12 @@ fn achievement_grid(l: &mut Layer, s: &State, v: &List, g: &Group, up: f64) {
     let room = x + w - 260.0 - left;
     l.raw(g, &name, 24.0, 600, WHITE, left, y + 14.0, Align::Left, room, 1);
     l.raw(g, &about, 17.0, 400, WHITE, left, y + 52.0, Align::Left, room, 2);
-    l.raw(g, &players, 19.0, 600, WHITE, x + w - 246.0, y + 18.0, Align::Right, 230.0, 1);
+    let mut right = x + w - 246.0;
+    if let Some(grade) = one.grade {
+        cup(l, g, [x + w - 42.0, y + 17.0, 26.0, 26.0], grade);
+        right -= 34.0;
+    }
+    l.raw(g, &players, 19.0, 600, WHITE, right, y + 18.0, Align::Right, 230.0, 1);
     l.raw(g, &more, 17.0, 400, WHITE, x + w - 246.0, y + 52.0, Align::Right, 230.0, 1);
 }
 
@@ -757,8 +788,13 @@ fn pictures(l: &mut Layer, s: &State, at: Option<usize>, v: &List, g: &Group, no
 const HELP: [f64; 4] = [700.0, LIST_Y, 499.0, 296.0];
 
 fn settings(l: &mut Layer, s: &State, page: Page, v: &List, pics: Pictures, g: &Group, now: f64) {
-    if page == Page::XboxGame {
-        l.raw(g, s.xbox_title(), 44.0, 300, WHITE, LIST_X, 40.0, Align::Left, 1100.0, 1);
+    if matches!(page, Page::XboxGame | Page::Ps2Game | Page::Ps3Game) {
+        let title = match page {
+            Page::Ps2Game => s.ps2_title(),
+            Page::Ps3Game => s.ps3_title(),
+            _ => s.xbox_title(),
+        };
+        l.raw(g, title, 44.0, 300, WHITE, LIST_X, 40.0, Align::Left, 1100.0, 1);
     } else {
         l.text(g, page.title(), 44.0, 300, WHITE, LIST_X, 40.0, Align::Left, 900.0, 1);
     }
@@ -978,7 +1014,12 @@ pub fn starting(l: &mut Layer, s: &State, pics: Pictures, now: f64) {
     l.raw(g, &st.title, 40.0, 300, WHITE, 140.0, 446.0, Align::Centre, 1000.0, 1);
     let long = now > st.opened + HINT;
     let line = if long { "This is taking a while. B goes back to the dashboard, and it opens all the same." } else { "Starting" };
-    l.text(g, line, 19.0, 400, grey(1.0, 0.8), 140.0, 504.0, Align::Centre, 1000.0, 1);
+    if let Some((text, parts)) = s.ps3_progress(&st.target) {
+        l.raw(g, &text, 19.0, 400, grey(1.0, 0.8), 140.0, 504.0, Align::Centre, 1000.0, 1);
+        l.raw(g, &parts, 17.0, 400, grey(1.0, 0.6), 140.0, 616.0, Align::Centre, 1000.0, 1);
+    } else {
+        l.text(g, line, 19.0, 400, grey(1.0, 0.8), 140.0, 504.0, Align::Centre, 1000.0, 1);
+    }
     if s.settings.motion != Motion::Off {
         // A ring of dots, with a light that runs around it.
         const DOTS: usize = 12;

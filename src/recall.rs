@@ -2,6 +2,8 @@
 use crate::{
     library::{Game, Source},
     play::Open,
+    ps2::menu::is_ps2,
+    ps3::menu::is_ps3,
     xbox::menu::is_xbox,
 };
 
@@ -105,14 +107,14 @@ fn game_of(w: &Seen, all: &[Seen], games: &[Game], launches: &[Launch]) -> Optio
     if not_a_game(&program) {
         return None;
     }
-    // An Xbox 360 game is a file, and Xenia plays it. Programs that happen to be in the same folder are not it.
-    let mine = |w: &Seen, g: &Game| !w.program.is_empty() && g.source != Source::Xbox && place(g).is_some_and(|p| belongs(&w.program, &p, g.source.by_folder()));
+    // An Xbox 360, PS2 or PS3 game is a file that another program plays. Programs in the same folder are not it.
+    let mine = |w: &Seen, g: &Game| !w.program.is_empty() && !g.source.emulated() && place(g).is_some_and(|p| belongs(&w.program, &p, g.source.by_folder()));
     if let Some(g) = games.iter().find(|g| mine(w, g)) {
         return Some(g.title.clone());
     }
     // The first program to appear after a game was started is that game, unless its own window is there.
     let odd = |w: &Seen| !not_a_game(&stem(&w.program)) && !w.program.to_lowercase().contains(r"\windows\") && !games.iter().any(|g| mine(w, g));
-    for l in launches.iter().rev().filter(|l| !l.app && !is_xbox(&l.target)) {
+    for l in launches.iter().rev().filter(|l| !l.app && !is_xbox(&l.target) && !is_ps2(&l.target) && !is_ps3(&l.target)) {
         let found = games.iter().filter(|g| g.title == l.title).any(|g| all.iter().any(|w| mine(w, g)));
         let new = |w: &&Seen| odd(w) && (l.at..l.at + STARTING).contains(&w.born);
         if !found && all.iter().filter(new).min_by_key(|w| w.born).is_some_and(|f| f.window == w.window) {
@@ -164,15 +166,18 @@ pub fn running(windows: &[Seen], games: &[Game], apps: &[Game], launches: &mut [
     let on_steam = |id: u32| games.iter().find(|g| g.target.strip_prefix("steam://rungameid/").is_some_and(|t| t == id.to_string()));
     let mut out: Vec<Open> = vec![];
     for w in windows {
-        let xenia = |l: &&Launch| is_xbox(&l.target) && (stem(&w.program).starts_with("xenia") || !w.program.is_empty() && l.browser.eq_ignore_ascii_case(&w.program));
+        let player = |l: &&Launch| {
+            let name = if is_xbox(&l.target) { "xenia" } else if is_ps2(&l.target) { "pcsx2" } else if is_ps3(&l.target) { "rpcs3" } else { return false };
+            stem(&w.program).starts_with(name) || !w.program.is_empty() && l.browser.eq_ignore_ascii_case(&w.program)
+        };
         let found = if let Some(l) = launches.iter().rev().find(|l| l.window == Some(w.window)) {
             Some((l.title.clone(), Some(l.target.clone()), true))
-        } else if let Some(l) = launches.iter().rev().find(xenia) {
+        } else if let Some(l) = launches.iter().rev().find(player) {
             // By its target: a game of the same name may be on Steam as well.
             Some((l.title.clone(), Some(l.target.clone()), false))
         } else if let Some(title) = game_of(w, windows, games, launches) {
             // A window that says nothing about itself is most likely what Steam says is running.
-            let game = games.iter().find(|g| g.title == title && g.source != Source::Xbox).or_else(|| on_steam(steam));
+            let game = games.iter().find(|g| g.title == title && !g.source.emulated()).or_else(|| on_steam(steam));
             Some(game.map_or((title, None, false), |g| (g.title.clone(), Some(g.target.clone()), false)))
         } else {
             apps.iter().find(|a| is_app(w, a)).map(|a| (a.title.clone(), Some(a.target.clone()), true))

@@ -36,6 +36,61 @@ Nothing of these is in RX360. Your PC gets them from their own pages when they a
 - **x360db** (https://github.com/xenia-manager/x360db): names, numbers and pictures of games. The pictures belong to the
   makers of the games.
 
+## PS2 games
+
+Nothing of these is in RX360 either. Your PC gets them from their own pages when they are needed:
+
+- **PCSX2** (https://github.com/PCSX2/pcsx2), copyright (c) the PCSX2 team, under the GNU General Public Licence 3.0 or
+  later. RX360 starts it as a program of its own, unchanged. Its licence is next to it, in `pcsx2\builds`. The 60 fps and
+  widescreen codes, and what is known about each game, come with it.
+- **ps2-covers** (https://github.com/xlenore/ps2-covers) by xlenore and contributors: pictures of games. They belong to the
+  makers of the games.
+
+The BIOS of a PS2 belongs to Sony. RX360 does not have it, get it or say where to. The code that makes memory cards was
+written for RX360, from descriptions of the format.
+
+## PS3 games
+
+Nothing of these is in RX360. Your PC gets them from their own pages when they are needed:
+
+- **RPCS3** (https://github.com/RPCS3/rpcs3), copyright (c) the RPCS3 team, under the GNU General Public Licence 2.0. RX360
+  starts it as a program of its own, unchanged. The settings, codes and test results for each game come from its page too.
+- **GameTDB** (https://www.gametdb.com) and its contributors: pictures of games. They belong to the makers of the games.
+
+The software of a PS3 belongs to Sony, which gives it away on its page. RX360 opens that page and does not have the file, and
+it has no keys of discs, and does not say where to get any.
+
+## In `rx360.exe`, for games of both
+
+These read game discs and archives:
+
+- **chd** (https://github.com/SnowflakePowered/chd-rs), under the 3-clause BSD licence:
+
+> Copyright (c) Ronny Chan. All rights reserved.
+>
+> Redistribution and use in source and binary forms, with or without modification, are permitted provided that the
+> following conditions are met:
+>
+> 1. Redistributions of source code must retain the above copyright notice, this list of conditions and the following
+>    disclaimer.
+> 2. Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following
+>    disclaimer in the documentation and/or other materials provided with the distribution.
+> 3. Neither the name of the copyright holder nor the names of its contributors may be used to endorse or promote products
+>    derived from this software without specific prior written permission.
+>
+> THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES,
+> INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+> DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+> SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+> LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+> CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE,
+> EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+- **miniz_oxide** (https://github.com/Frommi/miniz_oxide), under the MIT licence, the Zlib licence or the Apache License 2.0.
+- **claxon** (https://github.com/ruuda/claxon) by Ruud van Asseldonk, which chd uses, under the Apache License 2.0.
+
+## About Xbox 360 profiles
+
 The code that makes Xbox 360 profiles was written for RX360, from descriptions of the file. It has no code of Velocity or
 of any other tool.
 

@@ -298,6 +298,30 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_ps2_game_is_for_whoever_started_it() {
+        let mut s = two();
+        s.ps2.running = Some(("pcsx2:SLUS-20946".into(), "San Andreas".into()));
+        s.ps2.who = "2".into();
+        let stops = |fx: &[Effect]| fx.iter().any(|e| matches!(e, Effect::Ps2(crate::ps2::work::Ask::Stop(_))));
+        // Ann signs out, and Ben plays on.
+        come(&mut s, Some(String::new()), 4.0);
+        s.take_effects();
+        s.sign_out(5.0);
+        assert!(!stops(&s.take_effects()) && s.signed_out);
+        // A guest has no memory card.
+        s.ps2.running = None;
+        s.set_games(vec![crate::library::Game { target: "pcsx2:SLUS-20946".into(), ..Default::default() }]);
+        let r = s.find("pcsx2:SLUS-20946").unwrap();
+        s.start_ps2(r, 6.0);
+        assert!(s.ps2.running.is_none() && matches!(s.screens.last(), Some(Screen::People(_))));
+        s.ps2.running = Some(("pcsx2:SLUS-20946".into(), "San Andreas".into()));
+        come(&mut s, Some("2".into()), 7.0);
+        s.take_effects();
+        s.sign_out(8.0);
+        assert!(stops(&s.take_effects()));
+    }
+
+    #[test]
     fn home_goes_to_the_dashboard_of_whoever_presses_it() {
         let mut s = two();
         assert_eq!((s.seat(1), s.seat(2), s.here()), (Some(""), Some("2"), Some("2")));

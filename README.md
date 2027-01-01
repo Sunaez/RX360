@@ -2,7 +2,8 @@
 
 A fast launcher for your PC games and apps in the style of the Xbox 360 Metro dashboard, written in Rust. It works
 with a controller, has a Guide that opens over games, and runs at the full refresh rate of your screen. It also plays
-your Xbox 360 games, with [Xenia](#xbox-360-games).
+your Xbox 360 games, with [Xenia](#xbox-360-games), your PS2 games, with [PCSX2](#ps2-games), and your PS3 games, with
+[RPCS3](#ps3-games).
 
 | | |
 |---|---|
@@ -59,6 +60,7 @@ guess by a computer model from what a program does. Versions from 0.6.2 on do no
   GitHub, over a secure connection and checked against the checksum GitHub gives for it. After that it looks for a newer
   one once a day, which you can turn off. Xenia is not made or checked by RX360, is not signed either, and runs with
   your user's rights only when you play an Xbox 360 game.
+- The same goes for **Get PCSX2**, for PS2 games, and **Get RPCS3**, for PS3 games, from those projects' releases on GitHub.
 - It ends another program only if you choose "End it now", after that program did not close when asked.
 - It turns off or restarts the PC only if you choose that in the power menu and confirm it.
 - It does not ask for administrator rights, and takes the controller and DirectX 12 libraries only from the
@@ -190,6 +192,58 @@ Xenia needs Windows 10 or newer, a processor with AVX, a graphics card with Dire
 [Microsoft's Visual C++ Redistributable](https://aka.ms/vc14/vc_redist.x64.exe). RX360 says so if that is missing.
 Games start in English the very first time, because Xenia makes the console's settings then, and in your language after that.
 
+## PS2 games
+
+PS2 games work the same way: they are in My Games, and start with one press of A. They are played with
+[PCSX2](https://github.com/PCSX2/pcsx2), a free program by other people that RX360 gets and looks after for you. RX360
+has no games and no BIOS, and does not help to find any: use copies of your own discs and your own console.
+
+1. **Say where they are**: Add a game > PS2 games. Folders you have for Xbox 360 games are looked through as well. ISO,
+   CHD, CSO, ZSO, BIN, IMG and MDF files work. Names and covers come by themselves.
+2. **Press A on a game.** The first time, RX360 asks whether to get PCSX2 (about 27 MB), and looks for the BIOS of your
+   PS2 on this PC. Only if there is none does it ask for that file. [How to copy
+   it](https://pcsx2.net/docs/setup/bios/) from your console is explained by PCSX2.
+3. From then on, A starts the game at once.
+
+- **60 fps and widescreen.** Many games have a code for these. Turn them on for all games under Settings > PS2, or for
+  one under X > PS2 Settings, where the other codes of a game are too. You can add codes from a file of your own.
+- **The same settings as for Xbox 360 games**: optimised ones, quality, sharpening, V-Sync, graphics and safer settings,
+  for all games or for one, with a page of notes about each game.
+- **Nothing of PCSX2 to click away.** RX360 hides its windows and messages, and says what matters in its own words.
+- **Saved games.** Everyone with a profile has memory cards of their own, ready to use. Closing a game waits until it has
+  finished saving. Under Settings > PS2 > Saved games you can bring along a card from another PCSX2.
+- **Updates** are looked for once a day, and the version before is kept. Or use your own PCSX2, which RX360 leaves as it is.
+
+PCSX2 needs Windows 10 or newer, a processor with SSE 4.1, a graphics card with DirectX 11, 12, OpenGL or Vulkan, and
+[Microsoft's Visual C++ Redistributable](https://aka.ms/vc14/vc_redist.x64.exe).
+
+## PS3 games
+
+PS3 games work the same way, with [RPCS3](https://github.com/RPCS3/rpcs3), a free program by other people that RX360 gets
+and looks after for you. RX360 has no games, no keys and nothing of Sony's: use copies of your own discs.
+
+1. **Say where they are**: Add a game > PS3 games. Folders you have for other consoles are looked through as well. A game is a
+   folder with `PS3_GAME` in it, or an ISO file. An ISO that is still locked needs the key of your disc beside it, with the
+   same name and the ending `.dkey`. [RPCS3's guide](https://rpcs3.net/quickstart) tells how to copy a disc.
+2. **Press A on a game.** The first time, RX360 asks whether to get RPCS3 (about 37 MB), and for one file: the console's own
+   software, which Sony gives away. RX360 opens Sony's page, finds the file in your downloads and puts it in place.
+3. **The first start of each game takes a few minutes**, while it is made ready for your PC. RX360 shows how far it is, and
+   you can stop and go on later. From then on the game starts quickly.
+
+- **60 fps.** Turn it on for every game that has a code for it under Settings > PS3, or for one under X > PS3 Settings, where
+  its other codes are too. Some need a certain version of the game: choose its update, a `.pkg` file, in the same place.
+- **The same settings as for the other consoles**: optimised ones from RPCS3's own list, quality, sharpening, V-Sync, graphics
+  and safer settings, for all games or for one, with how well it runs and a page of notes.
+- **Nothing of RPCS3 to click away.** RX360 hides its windows and messages, and says what matters in its own words.
+- **Saved games.** Everyone with a profile has their own. Settings > PS3 > Saved games brings some along from another RPCS3.
+- **Trophies** are in [Achievements](#achievements), next to those of your other games. RX360 tells you when you unlock one.
+- **Updates** are looked for once a week, and the version before is kept. Or use your own RPCS3, which RX360 leaves as it is.
+
+The PS3 is hard on a PC. RPCS3 needs Windows 10 or newer, a graphics card with Vulkan, and
+[Microsoft's Visual C++ Redistributable](https://aka.ms/vc14/vc_redist.x64.exe). A processor with six or more cores is a good
+start. Not every game can be played to the end, and RX360 says so before it starts one that is known not to work. Games from
+the PlayStation Store are not supported yet.
+
 ## YouTube
 
 The YouTube tile opens [VacuumTube](https://github.com/shy1132/VacuumTube), which shows YouTube's
@@ -242,7 +296,7 @@ they belong to. The keyboard and the mouse always work, on whatever is there.
 
 **To take a profile to another PC**, choose Settings > Profile > Save my profile to a file, and on the other PC Add a
 profile from a file. The file is in the folder `exports` in the data folder: a ZIP archive with your look, pins, history
-and pictures, and your saved games and achievements of the Xbox 360. Your Steam and SteamGridDB keys, and tiles that open
+and pictures, your saved games and achievements of the Xbox 360, your PS2 memory cards, and your saved PS3 games and trophies. Your Steam and SteamGridDB keys, and tiles that open
 another app, are not in it. If the same Xbox 360 profile is on that PC already, RX360 asks whether to use the saved games
 from the file, and copies the ones that are there to `xenia\backups` first.
 
@@ -288,8 +342,8 @@ say.
 
 ## Achievements
 
-Open the Guide, go to Profile and choose Achievements. All your installed Steam games are there, and the Xbox 360 games you
-have played, the last played first, with how many achievements you have in each. Choose a game to see them. You can also press X on a game and choose
+Open the Guide, go to Profile and choose Achievements. All your installed Steam games are there, and the Xbox 360 and PS3
+games you have played, the last played first, with how many achievements you have in each. Choose a game to see them. You can also press X on a game and choose
 Achievements. Those on Steam use the same Steam key as Friends.
 
 A game's achievements are a grid of their pictures, with the words of the one you are on below: what it is for, how many
@@ -303,6 +357,11 @@ kept on your PC, so that it is there at once the next time.
 Those of **Xbox 360 games** need no key and are sent nowhere: RX360 reads them from the files the games write into your
 profile. A game has to be started once before it has any to show. They have their gamerscore, which is only ever what the
 games gave you. Xenia keeps the pictures of unlocked ones, so locked ones have a trophy instead.
+
+Those of **PS3 games** are trophies: bronze, silver, gold and platinum, with how many of each you have at the top. They need
+no account and are sent nowhere, and everyone with a profile has their own. They stay on this PC and do not go to your
+PlayStation account. RX360 only reads what RPCS3 writes down. Most games can show theirs before you play them, but a
+locked ISO file has to be started once. Some of the first PS3 games have none.
 
 ## Starting with Windows
 
@@ -393,6 +452,8 @@ store and kept in `%APPDATA%\RX360\art`. No account or key is needed.
 | Accessibility | language, text size, high contrast, animations |
 | Games & Apps | artwork, SteamGridDB key, adding games and apps, hidden ones, history, looking again |
 | Xbox 360 | folders with games, Xenia and its version, your profile in games, optimised settings, quality |
+| PS2 | folders with games, PCSX2 and its version, BIOS, memory cards, 60 fps, widescreen, quality |
+| PS3 | folders with games, RPCS3 and its version, the file from Sony, saved games, 60 fps, quality |
 | Launching | launch screen, whether it hides and comes back, websites |
 | Start-Up | starting with Windows |
 | System | data folder, version, log, report, exit |
@@ -435,11 +496,16 @@ Versions before 0.4.1 were called Metro360; their folder is moved here the first
 - `themes`, `languages`, `sounds` and `gamerpics` hold what you add.
 - `layout.json` replaces the tabs and tiles. Copy `layout.example.json`, which appears when you
   open the data folder from Settings, and edit it.
-- `settings.json` holds the settings, and `xbox.json` those for Xbox 360 games.
+- `settings.json` holds the settings, `xbox.json` those for Xbox 360 games, `ps2.json` those for PS2 games and
+  `ps3.json` those for PS3 games.
 - `keys.json` holds your Steam and SteamGridDB keys, once for all profiles. Windows encrypts them so that only your account
   on this PC can read them; on another PC, paste them again.
 - `xenia` holds everything about Xbox 360 games: Xenia itself in `builds`, **your saved games in `data\content`**, copies
   of the profiles in `backups`, and names and pages in `cache`, which can be deleted at any time.
+- `pcsx2` holds everything about PS2 games: PCSX2 itself in `builds`, **your memory cards in `data\memcards`**, copies of them in
+  `backups`, and the rest in `data`.
+- `rpcs3` holds everything about PS3 games: RPCS3 itself in `builds`, **your saved games in `data\dev_hdd0\home`**, copies of
+  them in `backups`, and what games were made ready with in `cache`, which can be deleted but then takes time again.
 - `exports` holds the profiles you saved to a file.
 - `logs` holds what RX360 did and what went wrong, see below.
 
@@ -529,6 +595,15 @@ Merging one of them releases a new version like any other change.
 | `xbox/signin.rs` | hearing a game ask who is playing, and filling in Xenia's window for that |
 | `xbox/gpd.rs` | the achievements that Xbox 360 games write down |
 | `xbox/menu.rs`, `xbox/work.rs` | the questions and menus for these games; the slow parts, on other threads |
+| `ps2/disc.rs`, `ps2/library.rs`, `ps2/names.rs` | which game is on a disc; the list of games; their names |
+| `ps2/bios.rs`, `ps2/card.rs`, `ps2/codes.rs` | finding the BIOS; memory cards; 60 fps and other codes |
+| `ps2/config.rs`, `ps2/pcsx2.rs` | the settings PCSX2 is started with; getting, updating and finding it |
+| `ps2/menu.rs`, `ps2/work.rs` | the questions and menus for these games; the slow parts, on other threads |
+| `ps3/disc.rs`, `ps3/library.rs`, `ps3/sony.rs` | which game is on a disc; the list of games; the file from Sony, and updates |
+| `ps3/codes.rs`, `ps3/lists.rs` | 60 fps and other codes; what RPCS3's people know about each game |
+| `ps3/config.rs`, `ps3/rpcs3.rs` | the settings RPCS3 is started with; getting, updating and finding it |
+| `ps3/menu.rs`, `ps3/work.rs` | the questions and menus for these games; the slow parts, on other threads |
+| `emu/get.rs`, `emu/cover.rs` | getting a program from GitHub; hiding its windows and messages |
 | `audio.rs`, `platform.rs`, `main.rs` | sounds, Windows calls, window |
 
 ## Credits
@@ -544,6 +619,12 @@ Merging one of them releases a new version like any other change.
 - [Xenia-Game-Settings](https://github.com/A1eNaz/Xenia-Game-Settings) by A1eNaz and contributors: the optimised settings,
   read from its wiki on your PC.
 - [x360db](https://github.com/xenia-manager/x360db): the numbers, names and pictures of Xbox 360 games, and their gamer pictures.
+- [PCSX2](https://github.com/PCSX2/pcsx2) by the PCSX2 team, GPL 3.0 or later: playing PS2 games. It is downloaded on your PC if
+  you want it.
+- [ps2-covers](https://github.com/xlenore/ps2-covers) by xlenore and contributors: pictures of PS2 games.
+- [RPCS3](https://github.com/RPCS3/rpcs3) by the RPCS3 team, GPL 2.0: playing PS3 games, with its lists of settings, codes and
+  tested games. It is downloaded on your PC if you want it.
+- [GameTDB](https://www.gametdb.com) and its contributors: pictures of PS3 games.
 
 RX360's own code is under the [MIT licence](LICENSE). The sounds, logos and other work above keep their own
 licences.

@@ -99,8 +99,17 @@ pub fn open(target: &str, args: &str) -> io::Result<()> {
 /// Start a program with these arguments, and keep hold of it to know when it ends. What it says can be read, if
 /// that is wanted, and then has to be.
 pub fn run(program: &std::path::Path, args: &[String], listen: bool) -> io::Result<std::process::Child> {
+    run_with(program, args, listen, &[], None)
+}
+
+/// The same, with things it finds in its environment, and a file for what it says about mistakes.
+pub fn run_with(program: &std::path::Path, args: &[String], listen: bool, with: &[(&str, String)], mistakes: Option<std::fs::File>) -> io::Result<std::process::Child> {
     let mut c = std::process::Command::new(program);
     c.args(args).current_dir(program.parent().unwrap_or(std::path::Path::new(".")));
+    c.envs(with.iter().map(|w| (w.0, &w.1)));
+    if let Some(f) = mistakes {
+        c.stderr(f);
+    }
     if listen {
         c.stdout(std::process::Stdio::piped());
     }
@@ -374,6 +383,23 @@ fn to_front(hwnd: windows_sys::Win32::Foundation::HWND) {
         }
     }
 }
+
+/// Keep one of our windows above all others without the keyboard, and let the one below go on.
+#[cfg(windows)]
+pub fn above(w: &winit::window::Window, game: Option<isize>) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    // SAFETY: Windows checks both handles.
+    unsafe {
+        let order = if game.is_some() { HWND_TOPMOST } else { HWND_NOTOPMOST };
+        SetWindowPos(handle(w) as _, order, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+    if let Some(g) = game {
+        to_front(g as _);
+    }
+}
+
+#[cfg(not(windows))]
+pub fn above(_: &winit::window::Window, _: Option<isize>) {}
 
 #[cfg(not(windows))]
 pub fn take_front(w: &winit::window::Window) {
@@ -991,6 +1017,12 @@ pub enum Pick {
     Picture,
     Program,
     Profile,
+    Bios,
+    Card,
+    Codes,
+    Sony,
+    Update,
+    Ps3Codes,
 }
 
 /// Let the user pick a file. Waits for them, so call it from a thread of its own.
@@ -1002,6 +1034,12 @@ pub fn choose_file(owner: isize, what: Pick) -> Option<PathBuf> {
         Pick::Picture => (wide("Pictures\0*.png;*.jpg;*.jpeg;*.bmp;*.webp\0"), wide(&crate::lang::tr("Choose a picture"))),
         Pick::Program => (wide("Programs and shortcuts\0*.exe;*.lnk;*.url;*.bat;*.cmd\0All files\0*.*\0"), wide(&crate::lang::tr("Choose a program"))),
         Pick::Profile => (wide("RX360\0*.zip\0"), wide(&crate::lang::tr("Choose a profile"))),
+        Pick::Bios => (wide("BIOS\0*.bin;*.rom;*.rom0\0All files\0*.*\0"), wide(&crate::lang::tr("Choose the BIOS of your PS2"))),
+        Pick::Card => (wide("PCSX2\0*.ps2\0"), wide(&crate::lang::tr("Choose a memory card"))),
+        Pick::Codes => (wide("PCSX2\0*.pnach\0"), wide(&crate::lang::tr("Choose a file with codes"))),
+        Pick::Sony => (wide("PS3\0*.pup\0"), wide(&crate::lang::tr("Choose the file from Sony"))),
+        Pick::Update => (wide("PS3\0*.pkg\0"), wide(&crate::lang::tr("Choose an update"))),
+        Pick::Ps3Codes => (wide("RPCS3\0*.yml\0"), wide(&crate::lang::tr("Choose a file with codes"))),
     };
     let mut file = [0u16; 2048];
     // SAFETY: the struct states its size, and every buffer outlives the call.
@@ -1022,9 +1060,30 @@ pub fn choose_file(owner: isize, what: Pick) -> Option<PathBuf> {
     Some(PathBuf::from(String::from_utf16_lossy(file.split(|c| *c == 0).next()?)))
 }
 
+/// Where Windows keeps what was downloaded, wherever the user has moved that.
+#[cfg(windows)]
+pub fn downloads() -> Option<PathBuf> {
+    use windows::Win32::{
+        System::Com::CoTaskMemFree,
+        UI::Shell::{FOLDERID_Downloads, KF_FLAG_DEFAULT, SHGetKnownFolderPath},
+    };
+    // SAFETY: the path is read before it is freed, once.
+    unsafe {
+        let p = SHGetKnownFolderPath(&FOLDERID_Downloads, KF_FLAG_DEFAULT, None).ok()?;
+        let path = p.to_string().ok().map(PathBuf::from);
+        CoTaskMemFree(Some(p.as_ptr() as _));
+        path
+    }
+}
+
+#[cfg(not(windows))]
+pub fn downloads() -> Option<PathBuf> {
+    None
+}
+
 /// Let the user pick a folder. Waits for them, like `choose_file`.
 #[cfg(windows)]
-pub fn choose_folder(owner: isize) -> Option<PathBuf> {
+pub fn choose_folder(owner: isize, title: &str) -> Option<PathBuf> {
     use windows::{
         Win32::{
             Foundation::HWND,
@@ -1041,7 +1100,7 @@ pub fn choose_folder(owner: isize) -> Option<PathBuf> {
         let ask = || -> windows::core::Result<PathBuf> {
             let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
             d.SetOptions(d.GetOptions()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST)?;
-            d.SetTitle(&HSTRING::from(&*crate::lang::tr("Choose a folder with games")))?;
+            d.SetTitle(&HSTRING::from(&*crate::lang::tr(title)))?;
             d.Show(Some(HWND(owner as _)))?;
             let name = d.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
             let path = PathBuf::from(name.to_string()?);
@@ -1055,7 +1114,7 @@ pub fn choose_folder(owner: isize) -> Option<PathBuf> {
 }
 
 #[cfg(not(windows))]
-pub fn choose_folder(_: isize) -> Option<PathBuf> {
+pub fn choose_folder(_: isize, _: &str) -> Option<PathBuf> {
     let out = std::process::Command::new("zenity").args(["--file-selection", "--directory"]).output().ok()?;
     Some(PathBuf::from(String::from_utf8(out.stdout).ok()?.trim())).filter(|p| p.is_dir())
 }

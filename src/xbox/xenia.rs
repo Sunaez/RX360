@@ -7,42 +7,27 @@
 //! unpacked by RX360 itself: no other program is run for it, and nothing at all happens before the user
 //! has said yes once.
 use super::{config::Known, profile::Xuid};
-use crate::note;
+use crate::{
+    emu::get::{Program, Release, copy_all, drop_old_backups, new_backup, plain, unpack},
+    note,
+};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     fs,
-    io::Read,
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
     time::UNIX_EPOCH,
 };
 
-const REPO: &str = "xenia-canary/xenia-canary";
 const FILE: &str = "xenia_canary_windows.7z";
+pub const XENIA: Program = Program { name: "Xenia", repo: "xenia-canary/xenia-canary", area: "xenia.update", file: |_| FILE.into(), newest: "latest/download/xenia_canary_windows.7z" };
 const PROGRAM: &str = "xenia_canary.exe";
 /// Look for a newer one this often, in seconds.
 pub const DAY: u64 = 86_400;
-/// The download is about 4 MB, and what is in it about 20.
-const MOST_DOWNLOAD: u64 = 300 << 20;
-const MOST_UNPACKED: u64 = 1 << 30;
 /// How many copies of the profiles are kept.
 const BACKUPS: usize = 3;
 /// A Xenia with fewer of the settings RX360 knows is something else, or has changed too much.
 const ENOUGH: usize = 20;
-
-/// Where to get it. Tests point this at a server of their own.
-#[derive(Clone, Debug)]
-pub struct Sites {
-    pub api: String,
-    pub web: String,
-}
-
-impl Default for Sites {
-    fn default() -> Self {
-        Self { api: "https://api.github.com".into(), web: "https://github.com".into() }
-    }
-}
 
 /// `xbox.json`: what goes for this PC, whoever is playing.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -151,113 +136,6 @@ fn of_the_user(exe: &Path, documents: Option<&Path>) -> Here {
     Here { exe: exe.into(), storage, content, ours: false }
 }
 
-/// A version that can be got.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Release {
-    /// Its name, which is part of a commit's number, so there is no telling which of two is newer.
-    pub tag: String,
-    url: String,
-    size: Option<u64>,
-    /// The SHA-256 GitHub has for the file.
-    sum: Option<String>,
-}
-
-/// It becomes the name of a folder.
-fn plain(tag: &str) -> bool {
-    !tag.is_empty() && tag.len() < 80 && !tag.starts_with('.') && !tag.ends_with('.') && tag.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
-}
-
-/// A release, from GitHub's description of it.
-fn release(json: &str) -> Result<Release, &'static str> {
-    let v: serde_json::Value = serde_json::from_str(json).map_err(|_| "that is no description of a release")?;
-    let tag = v["tag_name"].as_str().filter(|t| plain(t)).ok_or("it has no usable name")?;
-    let file = v["assets"].as_array().into_iter().flatten().find(|a| a["name"] == FILE).ok_or("it has nothing for Windows")?;
-    let url = file["browser_download_url"].as_str().ok_or("it has no address")?;
-    let sum = file["digest"].as_str().and_then(|d| d.strip_prefix("sha256:")).filter(|d| d.len() == 64);
-    Ok(Release { tag: tag.into(), url: url.into(), size: file["size"].as_u64(), sum: sum.map(str::to_lowercase) })
-}
-
-/// What the newest version is.
-pub fn latest(sites: &Sites) -> Result<Release, String> {
-    let ask = || {
-        let mut r = crate::art::agent(20).get(format!("{}/repos/{REPO}/releases/latest", sites.api)).header("Accept", "application/vnd.github+json").call().map_err(|e| e.to_string())?;
-        let json = r.body_mut().with_config().limit(4 << 20).read_to_string().map_err(|e| e.to_string())?;
-        release(&json).map_err(String::from)
-    };
-    let e = match ask() {
-        Ok(r) => return Ok(r),
-        Err(e) => e,
-    };
-    // GitHub only answers so many questions an hour from one address. Its web page knows as well.
-    note!(Info, "xenia.update", "GitHub did not answer, so its page is asked"; error = e);
-    let r = crate::art::agent(20)
-        .get(format!("{}/{REPO}/releases/latest/download/{FILE}", sites.web))
-        .config()
-        .max_redirects(0)
-        .max_redirects_will_error(false)
-        .build()
-        .call()
-        .map_err(|e| e.to_string())?;
-    let to = r.headers().get("location").and_then(|l| l.to_str().ok()).unwrap_or_default();
-    let tag = to.split_once("/releases/download/").and_then(|(_, r)| r.split_once('/')).map(|r| r.0).filter(|t| plain(t)).ok_or("GitHub does not say which version is the newest")?;
-    Ok(Release { tag: tag.into(), url: format!("{}/{REPO}/releases/download/{tag}/{FILE}", sites.web), size: None, sum: None })
-}
-
-/// Get the file of a release, and make sure that it is the right one. `progress` hears how many of how
-/// many bytes are there.
-pub fn download(r: &Release, progress: impl Fn(u64, u64)) -> Result<Vec<u8>, String> {
-    let mut answer = crate::art::agent(1800).get(&r.url).call().map_err(|e| e.to_string())?;
-    let size = r.size.or_else(|| answer.headers().get("content-length")?.to_str().ok()?.parse().ok()).unwrap_or(0);
-    let mut from = answer.body_mut().with_config().limit(MOST_DOWNLOAD).reader();
-    let (mut all, mut some) = (Vec::with_capacity(size.min(64 << 20) as usize), vec![0; 128 << 10]);
-    loop {
-        match from.read(&mut some).map_err(|e| e.to_string())? {
-            0 => break,
-            n => all.extend_from_slice(&some[..n]),
-        }
-        progress(all.len() as u64, size);
-    }
-    let sum = Sha256::digest(&all).iter().map(|b| format!("{b:02x}")).collect::<String>();
-    if r.size.is_some_and(|s| s != all.len() as u64) || r.sum.as_ref().is_some_and(|s| *s != sum) {
-        note!(Error, "xenia.update", "the download is not the file that was published"; version = r.tag, bytes = all.len(), expected = r.size.unwrap_or(0), sha256 = sum, published = r.sum.as_deref().unwrap_or("not given"));
-        return Err(crate::t!("The download is damaged."));
-    }
-    note!(Info, "xenia.update", "downloaded Xenia"; version = r.tag, bytes = all.len(), sha256 = sum, compared = r.sum.is_some());
-    Ok(all)
-}
-
-/// Unpack an archive into a new folder.
-fn unpack(archive: &[u8], to: &Path) -> Result<usize, String> {
-    let mut a = sevenz_rust2::ArchiveReader::new(std::io::Cursor::new(archive), sevenz_rust2::Password::empty()).map_err(|e| e.to_string())?;
-    let (mut files, mut room, mut bad) = (0, MOST_UNPACKED, None);
-    a.for_each_entries(|e, from| {
-        let name = e.name().replace('\\', "/");
-        // Only ever into the folder itself.
-        let inside = !name.is_empty() && !name.contains(':') && Path::new(&name).components().all(|c| matches!(c, Component::Normal(_)));
-        if !inside {
-            bad = Some(format!("{name:?} does not belong in it"));
-            return Ok(false);
-        }
-        let at = to.join(&name);
-        if e.is_directory() {
-            fs::create_dir_all(&at)?;
-            return Ok(true);
-        }
-        if let Some(p) = at.parent() {
-            fs::create_dir_all(p)?;
-        }
-        let n = std::io::copy(&mut from.take(room + 1), &mut fs::File::create(&at)?)?;
-        if n > room {
-            bad = Some("there is too much in it".into());
-            return Ok(false);
-        }
-        (files, room) = (files + 1, room - n);
-        Ok(true)
-    })
-    .map_err(|e| e.to_string())?;
-    bad.map_or(Ok(files), Err)
-}
-
 /// Put a version in its folder, once it is certain that it is a Xenia that can be used.
 pub fn install(dir: &Path, tag: &str, archive: &[u8]) -> Result<(), String> {
     if !plain(tag) {
@@ -324,22 +202,6 @@ pub fn tidy(dir: &Path, kept: &Kept) {
     }
 }
 
-fn copy_all(from: &Path, to: &Path) -> std::io::Result<(usize, u64)> {
-    fs::create_dir_all(to)?;
-    let mut sum = (0, 0);
-    for e in fs::read_dir(from)? {
-        let e = e?;
-        let (kind, at) = (e.file_type()?, to.join(e.file_name()));
-        if kind.is_dir() {
-            let (n, b) = copy_all(&e.path(), &at)?;
-            sum = (sum.0 + n, sum.1 + b);
-        } else if kind.is_file() {
-            sum = (sum.0 + 1, sum.1 + fs::copy(e.path(), &at)?);
-        }
-    }
-    Ok(sum)
-}
-
 /// Copy the profiles, and all that was saved with them, and keep the last few of these copies.
 pub fn back_up(dir: &Path, content: &Path, why: &str) -> Result<Option<PathBuf>, String> {
     // Whoever asks is about to change them, so not being able to look must stop that.
@@ -365,10 +227,7 @@ pub fn back_up(dir: &Path, content: &Path, why: &str) -> Result<Option<PathBuf>,
         return Ok(None);
     }
     let all = backups(dir);
-    // Year, month, day and so on in one number, so that their names are in the order of time.
-    let now: u64 = crate::log::stamp(crate::log::millis()).chars().filter(|c| c.is_ascii_digit()).collect::<String>().parse().unwrap_or(0);
-    let last = fs::read_dir(&all).into_iter().flatten().flatten().filter_map(|e| e.file_name().to_str()?.parse::<u64>().ok()).max().unwrap_or(0);
-    let at = all.join(now.max(last + 1).to_string());
+    let at = new_backup(&all);
     let mut sum = (0, 0);
     for p in &people {
         match copy_all(p, &at.join(p.file_name().unwrap_or_default())) {
@@ -380,10 +239,7 @@ pub fn back_up(dir: &Path, content: &Path, why: &str) -> Result<Option<PathBuf>,
             }
         }
     }
-    let mut old: Vec<PathBuf> = fs::read_dir(&all).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir() && p.file_name().is_some_and(|n| n.to_str().is_some_and(|n| n.parse::<u64>().is_ok()))).collect();
-    old.sort();
-    let extra = old.len().saturating_sub(BACKUPS);
-    old.iter().take(extra).for_each(|p| drop(fs::remove_dir_all(p)));
+    drop_old_backups(&all, BACKUPS);
     note!(Info, "xenia.backup", "copied the profiles"; why = why, profiles = people.len(), files = sum.0, bytes = sum.1, to = at.display());
     Ok(Some(at))
 }
@@ -428,6 +284,8 @@ pub fn is_xenia(exe: &Path) -> bool {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::emu::get::{self, Sites};
+    use sha2::{Digest, Sha256};
     use crate::{log::tests::said, xbox::{config, profile, tests::{dir, server}}};
     use std::cell::RefCell;
 
@@ -468,10 +326,10 @@ pub(crate) mod tests {
     #[test]
     fn xenia_is_found_downloaded_checked_and_unpacked() {
         let (d, (s, _)) = (dir("xenia"), github("9f27f98", true));
-        let r = latest(&s).unwrap();
+        let r = get::latest(&XENIA, &s).unwrap();
         assert_eq!((r.tag.as_str(), r.size, r.sum.is_some()), ("9f27f98", Some(ARCHIVE.len() as u64), true));
         let heard = RefCell::new(vec![]);
-        let b = download(&r, |n, of| heard.borrow_mut().push((n, of))).unwrap();
+        let b = get::download(&XENIA, &r, |n, of| heard.borrow_mut().push((n, of))).unwrap();
         assert_eq!(heard.borrow().last(), Some(&(ARCHIVE.len() as u64, ARCHIVE.len() as u64)));
         install(&d, &r.tag, &b).unwrap();
         let mut kept = Kept::default();
@@ -495,23 +353,23 @@ pub(crate) mod tests {
     #[test]
     fn when_github_has_had_enough_its_page_still_says_which_is_newest() {
         let (s, asked) = github("02d2cb5", false);
-        let r = latest(&s).unwrap();
+        let r = get::latest(&XENIA, &s).unwrap();
         assert_eq!((r.tag.as_str(), r.size, r.sum.as_ref()), ("02d2cb5", None, None));
-        assert_eq!(download(&r, |_, _| {}).unwrap(), ARCHIVE);
+        assert_eq!(get::download(&XENIA, &r, |_, _| {}).unwrap(), ARCHIVE);
         assert_eq!(asked.lock().unwrap().len(), 3);
         assert!(said().iter().any(|l| l.contains("compared=false")));
-        assert!(latest(&Sites { api: "http://127.0.0.1:9".into(), web: "http://127.0.0.1:9".into() }).is_err());
+        assert!(get::latest(&XENIA, &Sites { api: "http://127.0.0.1:9".into(), web: "http://127.0.0.1:9".into() }).is_err());
     }
 
     #[test]
     fn a_damaged_download_goes_no_further() {
         let (s, _) = github("9f27f98", true);
-        let mut r = latest(&s).unwrap();
+        let mut r = get::latest(&XENIA, &s).unwrap();
         r.sum = Some("0".repeat(64));
-        assert_eq!(download(&r, |_, _| {}).unwrap_err(), "The download is damaged.");
+        assert_eq!(get::download(&XENIA, &r, |_, _| {}).unwrap_err(), "The download is damaged.");
         r.sum = None;
         r.size = Some(5);
-        assert!(download(&r, |_, _| {}).is_err());
+        assert!(get::download(&XENIA, &r, |_, _| {}).is_err());
         assert!(said().iter().any(|l| l.starts_with("ERROR xenia.update") && l.contains("published=\"not given\"")));
         let d = dir("xenia-damaged");
         for bad in [&b"not an archive"[..], &ARCHIVE[..ARCHIVE.len() / 2], &[]] {
@@ -523,7 +381,7 @@ pub(crate) mod tests {
 
     #[test]
     fn what_github_says_is_not_simply_believed() {
-        let r = |json: &str| release(json).map(|r| r.tag);
+        let r = |json: &str| get::release(&XENIA, json).map(|r| r.tag);
         assert!(r("<html>").is_err() && r("{}").is_err());
         assert_eq!(r(r#"{"tag_name": "abc", "assets": []}"#), Err("it has nothing for Windows"));
         for tag in ["../..", "a/b", ".hidden", "", "a b", "c:"] {
@@ -647,9 +505,9 @@ pub(crate) mod tests {
     #[ignore]
     fn the_real_xenia_can_be_got_and_understood() {
         let d = dir("xenia-real");
-        let r = latest(&Sites::default()).unwrap();
+        let r = get::latest(&XENIA, &Sites::default()).unwrap();
         println!("{r:?}");
-        let b = download(&r, |_, _| {}).unwrap();
+        let b = get::download(&XENIA, &r, |_, _| {}).unwrap();
         install(&d, &r.tag, &b).unwrap();
         let mut k = Kept::default();
         k.switch(&r.tag);

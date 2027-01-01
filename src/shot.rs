@@ -227,6 +227,32 @@ pub fn run(args: &[String]) -> Res<()> {
                 names.iter().zip(files).for_each(|(n, p)| s.achievements_reply(Reply::Icon(Of::Steam(620), n.to_string(), p), t));
                 continue;
             }
+            // The trophies of a PS3 game, with pictures from the picture folder.
+            "trophies" => {
+                use crate::achievements::{Achievement, Grade::*, Of, Reply};
+                let all = [
+                    ("Master of the Harbour", "Unlock all other trophies.", Platinum), ("Storm Chaser", "Cross the strait in the great storm.", Gold), ("Nothing Broken", "Finish a voyage without a scratch.", Silver),
+                    ("First Light", "Leave the harbour for the first time.", Bronze), ("Cartographer", "Draw every island on the map.", Silver), ("Night Shift", "Sail from dusk until dawn.", Bronze),
+                    ("Old Friends", "Meet the lighthouse keeper again.", Bronze), ("The Long Way", "Sail around the cape.", Gold), ("Collector", "Find 50 glass floats.", Bronze), ("Whisper", "Listen.", Silver),
+                ];
+                let of = Of::Ps3(*b"BLUS30001");
+                let made = |(i, (n, about, g)): (usize, &(&str, &str, _))| Achievement { id: n.to_string(), picture: (i % 8).to_string(), name: n.to_string(), about: about.to_string(), secret: i == 9, grade: Some(*g), unlocked: (i < 7).then(|| unix_now() - 90_000 * i as u64 - 60), ..Default::default() };
+                s.open_achievements(of, "Glass Harbour".into(), t);
+                s.achievements_reply(Reply::List { of, list: all.iter().enumerate().map(made).collect() }, t);
+                let files = arg(6).and_then(|d| std::fs::read_dir(d).ok()).into_iter().flatten().flatten().map(|f| f.path()).filter(|p| p.is_file());
+                let mut files: Vec<_> = files.collect();
+                files.sort();
+                files.into_iter().enumerate().for_each(|(i, p)| s.achievements_reply(Reply::Icon(of, i.to_string(), p), t));
+                continue;
+            }
+            // One of them was unlocked just now: trophy:gold
+            w if w.starts_with("trophy:") => {
+                use crate::achievements::Grade;
+                let g = Grade::ALL.into_iter().find(|g| g.name().eq_ignore_ascii_case(&w[7..])).ok_or("trophy:gold")?;
+                let name = ["Master of the Harbour", "Storm Chaser", "Nothing Broken", "First Light"][Grade::ALL.iter().position(|a| *a == g).unwrap_or(0)];
+                s.announce(crate::notice::Notice::trophy(Some(g), name), t);
+                continue;
+            }
             // How far along the achievements of each game are.
             "progress" => {
                 use crate::achievements::{Of, Reply};
@@ -376,6 +402,110 @@ pub fn run(args: &[String]) -> Res<()> {
                 s.xbox.kept.every.quality = crate::xbox::config::Quality::High;
                 s.xbox.running = Some(("xenia:00000001".into(), "Copper Moon".into()));
                 s.xbox_event(crate::xbox::work::Event::Ended { target: "xenia:00000001".into(), code: Some(1), seconds: 4 }, t);
+                continue;
+            }
+            // The same for PS2 games.
+            "ps2" => {
+                let one = |(i, n): (usize, &str)| Game { target: format!("pcsx2:SLUS-2000{}", i + 1), source: Source::Ps2, last_played: unix_now() - 60 * i as u64, ..Game { title: n.into(), ..demo(1).remove(0) } };
+                let all = ["Paper Lanterns", "Iron Tide", "Last Train North"].into_iter().enumerate().map(one).collect::<Vec<_>>();
+                s.set_games([all, demo(12)].concat());
+                continue;
+            }
+            "ps2-ready" => {
+                use crate::ps2::{codes, disc::Disc, library::More, pcsx2::Here, work::{Event, Seen}};
+                s.ps2.kept.folders = vec!["D:\\Games\\PS2".into()];
+                ["v2.6.2", "v2.6.3"].iter().for_each(|t| s.ps2.kept.switch(t));
+                s.ps2_event(Event::Seen(Box::new(Seen { pcsx2: Some(Here { exe: "x".into(), ours: true }), bios: vec!['E'], can_go_back: true })), t);
+                let codes = codes::read("[Widescreen 16:9]\n[60 FPS]\n[No Blur]\n[Progressive Scan]\n[Higher Detail Far Away]\n");
+                s.ps2_event(Event::More([("pcsx2:SLUS-20001".to_string(), More { disc: Disc { serial: "SLUS-20001".into(), crc: 1 }, codes, runs: 5 })].into()), t);
+                let own = s.ps2.kept.games.entry("pcsx2:SLUS-20001".into()).or_default();
+                (own.faster, own.wide) = (Some(true), Some(true));
+                own.codes.insert("No Blur".into());
+                continue;
+            }
+            "ps2-settings" => {
+                s.open_page(crate::settings::Page::Ps2, t);
+                continue;
+            }
+            "ps2-game" => {
+                s.open_ps2_game("pcsx2:SLUS-20001".into(), t);
+                continue;
+            }
+            "ps2-codes" => {
+                s.ps2.at = Some("pcsx2:SLUS-20001".into());
+                s.open_chooser(crate::lists::Purpose::Ps2Codes, t);
+                continue;
+            }
+            // The two questions there are the first time, and the one after a game that did not start.
+            "ps2-get" => {
+                if let Some(r) = s.find("pcsx2:SLUS-20001") {
+                    s.start_ps2(r, t);
+                }
+                continue;
+            }
+            "ps2-bios" => {
+                use crate::ps2::{menu::Say, work::Event};
+                s.question = None;
+                s.answer_ps2(Say::Get, t);
+                s.ps2_event(Event::Looked { bios: vec![], cards: 0 }, t);
+                continue;
+            }
+            "ps2-broken" => {
+                s.ps2.running = Some(("pcsx2:SLUS-20001".into(), "Paper Lanterns".into()));
+                let crate::emu::cover::Say::Stop { title, text, safer } = crate::emu::cover::explain("GS", "") else { continue };
+                s.ps2_event(crate::ps2::work::Event::Ended { target: "pcsx2:SLUS-20001".into(), code: Some(1), seconds: 4, why: Some(crate::ps2::work::Why { title, text, safer, runtime: false }) }, t);
+                continue;
+            }
+            // And for PS3 games.
+            "ps3" => {
+                let one = |(i, n): (usize, &str)| Game { target: format!("rpcs3:BLUS3000{}", i + 1), source: Source::Ps3, last_played: unix_now() - 60 * i as u64, ..Game { title: n.into(), ..demo(1).remove(0) } };
+                let all = ["Glass Harbour", "Wide Roads", "Ember Line"].into_iter().enumerate().map(one).collect::<Vec<_>>();
+                s.set_games([all, demo(12)].concat());
+                continue;
+            }
+            "ps3-ready" => {
+                use crate::ps3::{codes::{Code, Codes, Hit}, disc::Disc, library::More, rpcs3::Here, work::{Event, Seen}};
+                s.ps3.kept.folders = vec!["D:\\Games\\PS3".into()];
+                ["0.0.43", "0.0.44"].iter().for_each(|t| s.ps3.kept.switch(t));
+                s.ps3_event(Event::Seen(Box::new(Seen { rpcs3: Some(Here { exe: "x".into(), ours: true }), sony: Some("4.92".into()), can_go_back: true })), t);
+                let code = |n: &str| Code { name: n.into(), hits: vec![Hit { name: n.into(), ..Default::default() }], ..Default::default() };
+                let codes = Codes { all: ["60 FPS", "Disable Motion Blur", "Skip Intro Videos", "Wider Field of View"].map(code).into(), later: None };
+                let more = More { disc: Disc { serial: "BLUS30001".into(), version: "01.02".into() }, codes, runs: 4, ..Default::default() };
+                s.ps3_event(Event::More([("rpcs3:BLUS30001".to_string(), more)].into()), t);
+                let own = s.ps3.kept.games.entry("rpcs3:BLUS30001".into()).or_default();
+                own.faster = Some(true);
+                own.codes.insert("Disable Motion Blur".into());
+                continue;
+            }
+            "ps3-settings" => {
+                s.open_page(crate::settings::Page::Ps3, t);
+                continue;
+            }
+            "ps3-game" => {
+                s.open_ps3_game("rpcs3:BLUS30001".into(), t);
+                continue;
+            }
+            "ps3-codes" => {
+                s.ps3.at = Some("rpcs3:BLUS30001".into());
+                s.open_chooser(crate::lists::Purpose::Ps3Codes, t);
+                continue;
+            }
+            "ps3-start" => {
+                if let Some(r) = s.find("rpcs3:BLUS30001") {
+                    s.launch(r, t);
+                }
+                continue;
+            }
+            "ps3-sony" => {
+                (s.ps3.seen.sony, s.ps3.looked) = (None, true);
+                continue;
+            }
+            "ps3-wait" => {
+                s.answer_ps3(crate::ps3::menu::Say::Sony, t);
+                continue;
+            }
+            "ps3-prepares" => {
+                s.ps3_event(crate::ps3::work::Event::Preparing { target: "rpcs3:BLUS30001".into(), parts: 412 }, t);
                 continue;
             }
             // A picture for each game, and one behind the details, from the folder.

@@ -98,7 +98,7 @@ impl State {
 
     /// A game is being played, or has only just ended.
     pub fn playing_game(&self) -> bool {
-        self.xbox.running.is_some() || self.open_game().is_some() || self.live.playing.as_ref().is_some_and(|p| !p.app)
+        self.xbox.running.is_some() || self.ps2.running.is_some() || self.ps3.running.is_some() || self.open_game().is_some() || self.live.playing.as_ref().is_some_and(|p| !p.app)
     }
 
     /// Whether the game being played is also in front, and not a browser for example. `in_front` tells that of
@@ -118,7 +118,10 @@ impl State {
             return vec![];
         }
         let xbox = |o: &Open| self.xbox.running.as_ref().is_some_and(|r| o.target.as_deref() == Some(&r.0));
-        let games = self.live.open.iter().filter(|o| !o.app && !o.shared);
+        // PCSX2 and RPCS3 stand still by themselves when they are not in front. Held from outside they could not finish
+        // saving.
+        let calm = |o: &Open| o.target.as_deref().is_some_and(|t| crate::ps2::menu::is_ps2(t) || crate::ps3::menu::is_ps3(t));
+        let games = self.live.open.iter().filter(|o| !o.app && !o.shared && !calm(o));
         games.filter(|o| if xbox(o) { !self.xbox_ending() } else { which == Pause::All }).flat_map(|o| o.windows.clone()).collect()
     }
 
@@ -165,6 +168,12 @@ impl State {
         }
         if g.source == Source::Xbox {
             return self.start_xbox(r, now);
+        }
+        if g.source == Source::Ps2 {
+            return self.start_ps2(r, now);
+        }
+        if g.source == Source::Ps3 {
+            return self.start_ps3(r, now);
         }
         self.remember(&g.target);
         let what = match (r.app, g.source) {
@@ -213,6 +222,13 @@ impl State {
         p.gone.map(|t| now - t)
     }
 
+    /// It is still on its way, and its window is yet to come.
+    pub(crate) fn still_coming(&mut self, target: &str, now: f64) {
+        if let Some(p) = self.live.playing.as_mut().filter(|p| !p.seen && p.target.as_deref() == Some(target)) {
+            p.since = now;
+        }
+    }
+
     /// What was opened from here last: its title, its target, and whether it is an app.
     pub fn launched(&self) -> Option<(String, String, bool)> {
         let p = self.live.playing.as_ref()?;
@@ -238,16 +254,18 @@ impl State {
         let patience = if s.app { PATIENCE.1 } else { PATIENCE.0 };
         if s.leaving.is_some_and(|t| now >= t + STARTING_OUT) {
             self.live.starting = None;
-        } else if now > s.opened + patience {
+        } else if now > s.opened + patience && !self.prepares_ps3(&s.target) {
             self.leave_starting(now);
         }
     }
 
     /// The PC was looked at again. `asking` is a window with a question about the game being
     /// started, and `elsewhere` whether another program is in front.
-    pub fn set_open(&mut self, open: Vec<Open>, asking: Option<isize>, elsewhere: bool, now: f64) {
+    pub fn set_open(&mut self, mut open: Vec<Open>, asking: Option<isize>, elsewhere: bool, now: f64) {
         // Nothing else keeps the time while the dashboard is out of sight.
         self.play_tick(now);
+        // RPCS3 may have a window before the game has begun.
+        open.retain(|o| !o.target.as_deref().is_some_and(|t| self.prepares_ps3(t)));
         self.live.open = open;
         self.follow_starting(asking, elsewhere, now);
         self.follow_playing(now);
@@ -364,6 +382,8 @@ impl State {
         match (what, &self.xbox.running) {
             (Answer::Close(o), _) => t!("Close {}", o.title),
             (Answer::Xbox(crate::xbox::menu::Say::Stop(_)), Some((_, title))) => t!("Close {}", title),
+            (Answer::Ps2(crate::ps2::menu::Say::Stop(_)), _) => t!("Close {}", self.ps2.running.as_ref().map_or("", |r| &r.1)),
+            (Answer::Ps3(crate::ps3::menu::Say::Stop(_)), _) => t!("Close {}", self.ps3.running.as_ref().map_or("", |r| &r.1)),
             _ => crate::lang::tr(label).into_owned(),
         }
     }
@@ -371,12 +391,21 @@ impl State {
     pub(crate) fn close_now(&mut self, o: Open, now: f64) {
         self.say(t!("Closing {}", o.title), now);
         self.meant_to_close(o.target.as_deref(), true);
-        self.fx.push(Effect::Close(o.windows.clone()));
+        // A PS2 or PS3 game may be saving, which only its own thread sees to.
+        if !self.close_ps2(o.target.as_deref()) && !self.close_ps3(o.target.as_deref()) {
+            self.fx.push(Effect::Close(o.windows.clone()));
+        }
         self.live.closing = Some(Closing { what: o, at: now, asked: false });
     }
 
     pub(crate) fn end_now(&mut self, o: Open, now: f64) {
-        self.fx.push(Effect::End(o.windows.clone()));
+        if self.close_ps2(o.target.as_deref()) {
+            self.fx.push(Effect::Ps2(crate::ps2::work::Ask::Stop(o.target.clone().unwrap_or_default())));
+        } else if self.close_ps3(o.target.as_deref()) {
+            self.fx.push(Effect::Ps3(crate::ps3::work::Ask::Stop(o.target.clone().unwrap_or_default())));
+        } else {
+            self.fx.push(Effect::End(o.windows.clone()));
+        }
         self.meant_to_close(o.target.as_deref(), true);
         // Nothing more to ask, even if Windows takes a moment.
         self.live.closing = Some(Closing { what: o, at: now, asked: true });
@@ -386,6 +415,14 @@ impl State {
     pub(crate) fn stop_closing(&mut self) {
         if let Some(c) = self.live.closing.take() {
             self.meant_to_close(c.what.target.as_deref(), false);
+            self.keep_ps2_open(c.what.target.as_deref());
+        }
+    }
+
+    /// It is still closing, and there is a good reason that it takes so long.
+    pub(crate) fn still_closing(&mut self, now: f64) {
+        if let Some(c) = &mut self.live.closing {
+            c.at = now + 60.0;
         }
     }
 

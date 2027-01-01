@@ -213,7 +213,16 @@ pub fn remove(dir: &Path, people: &mut People, id: &str) -> Result<(), String> {
     let name = people.list.iter().find(|p| p.id == id).map_or("", |p| &p.name);
     let name = crate::looks::file_name(name);
     let to = (0..).map(|n| away.join(if n == 0 { name.clone() } else { format!("{name} {n}") })).find(|p| !p.exists()).unwrap();
-    fs::rename(home(dir, id), to).map_err(|e| e.to_string())?;
+    fs::rename(home(dir, id), &to).map_err(|e| e.to_string())?;
+    // The next one may get the same number, but not these saved games.
+    let cards = crate::ps2::pcsx2::cards(dir, id);
+    if cards.exists() {
+        fs::rename(cards, to.join("ps2")).map_err(|e| e.to_string())?;
+    }
+    let home = crate::ps3::rpcs3::home(dir, id);
+    if home.exists() {
+        fs::rename(home, to.join("ps3")).map_err(|e| e.to_string())?;
+    }
     people.list.retain(|p| p.id != id);
     if people.auto.as_deref() == Some(id) {
         people.auto = None;
@@ -279,13 +288,19 @@ impl State {
     }
 
     /// The one with the dashboard is not on any controller any more. An Xbox 360 game that they play is
-    /// ended, also if others play it too, as it would go on saving to their profile. Whatever else is open
-    /// stays open.
+    /// ended, also if others play it too, as it would go on saving to their profile. So is a PS2 or PS3
+    /// game that saves for them. Whatever else is open stays open.
     pub(crate) fn sign_out(&mut self, now: f64) {
         let ends = self.plays();
         note!(Info, "profile", "signed out"; xbox_game = self.xbox.running.as_ref().map_or("none", |r| &r.0), ends = ends);
         if ends {
             self.end_xbox();
+        }
+        if self.plays_ps2() {
+            self.end_ps2();
+        }
+        if self.plays_ps3() {
+            self.end_ps3();
         }
         let me = self.people.current.clone();
         self.become_guest(now);
@@ -300,7 +315,7 @@ impl State {
         self.note_name();
         self.signed_out = true;
         (self.seats.free, self.seats.guest) = (false, self.seats.acting);
-        self.xbox.next = None;
+        (self.xbox.next, self.ps2.next, self.ps3.next) = (None, None, None);
         self.leave_screens(now);
         self.leaving = None;
         (self.settings, self.book) = (shared(&self.settings, fresh(&self.settings)), Book::default());

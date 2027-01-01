@@ -1,6 +1,7 @@
 //! Turns the state at a moment in time into a flat list of quads and text.
 //! Coordinates are in the 1280x720 design space.
 use crate::{
+    achievements::Grade,
     anim::{self, Ease},
     brands::brand,
     guide::{CLOSING, Control, Guide, Inner, MUSIC, OPENING, PAGES, ROWS as GUIDE_ROWS},
@@ -1276,7 +1277,7 @@ fn join_card(i: usize, n: usize) -> [f64; 4] {
 /// Which controller it is about, as in the Guide. Without one it is the keyboard, and whoever is at it.
 fn pad_sign(l: &mut Layer, s: &State, g: &Group, x: f64, y: f64, k: f64, pad: Option<u8>) {
     if pad.is_some() {
-        return ring_of_light(l, s, g, (x + k / 2.0, y + k / 2.0), k / 2.0, pad, 1.0);
+        return ring_of_light(l, s, g, (x + k / 2.0, y + k / 2.0), k / 2.0, (pad, None), 1.0);
     }
     l.round(g, [x, y, k, k], hex(0x4F8A12), k / 2.0);
     l.round(g, [x + k * 0.054, y + k * 0.036, k * 0.89, k * 0.86], hex(0x6FAE20), k * 0.43);
@@ -1416,7 +1417,7 @@ fn guide(l: &mut Layer, s: &State, pics: Pictures, now: f64) {
     // Which controller this is: the one used last, or the first there is.
     let number = s.pad_used.or_else(|| s.pads.and_then(|p| p.iter().position(Option::is_some)).map(|i| i as u8 + 1));
     if let Some(n) = number {
-        ring_of_light(l, s, top, (924.0, 179.0), 19.0, Some(n), 1.0);
+        ring_of_light(l, s, top, (924.0, 179.0), 19.0, (Some(n), None), 1.0);
     }
 
     let battery = number.and_then(|n| s.pads?.get(n as usize - 1).copied().flatten());
@@ -1553,8 +1554,10 @@ fn notice(l: &mut Layer, s: &State, now: f64) {
         About::Answer => None,
         About::Pad(n) => Some(n),
         About::Achievement(player) => player,
+        About::Trophy(_) => None,
     };
-    ring_of_light(l, s, g, (x + h / 2.0, NOTICE_Y), h / 2.0 - 3.5, player, look.light);
+    let grade = if let About::Trophy(g) = n.about { g } else { None };
+    ring_of_light(l, s, g, (x + h / 2.0, NOTICE_Y), h / 2.0 - 3.5, (player, grade), look.light);
     if look.words > 0.0 {
         // Words never reach past the end of what is there of it.
         let g = &Group { a: g.a * look.words, ..g.within([x + h, y, (wide_now - h - 12.0).max(0.0), h]) };
@@ -1616,9 +1619,19 @@ fn arcs(pads: Option<Pads>, player: Option<u8>) -> (Kind, Option<u8>) {
     (kind, place.and_then(|n| all.get(n)).copied())
 }
 
-/// The ring of light around a ball with the mark of RX360. The arc of the player is lit, or all of them if it is
-/// for everyone. `light` goes from 0, when it is still dark, to 1, and is above that while it flashes.
-fn ring_of_light(l: &mut Layer, s: &State, g: &Group, (x, y): (f64, f64), r: f64, player: Option<u8>, light: f64) {
+/// What a trophy is made of, where the light falls on it.
+pub(crate) fn metal(g: Grade) -> Rgba {
+    match g {
+        Grade::Bronze => [0.90, 0.56, 0.32, 1.0],
+        Grade::Silver => [0.80, 0.82, 0.86, 1.0],
+        Grade::Gold => [1.0, 0.80, 0.22, 1.0],
+        Grade::Platinum => [0.62, 0.86, 1.0, 1.0],
+    }
+}
+
+/// The ring of light around a ball with the mark of RX360, or around one of the metal of a trophy. The arc of the player
+/// is lit, or all of them if it is for everyone. `light` goes from 0, when it is still dark, to 1, and is above that while it flashes.
+fn ring_of_light(l: &mut Layer, s: &State, g: &Group, (x, y): (f64, f64), r: f64, (player, grade): (Option<u8>, Option<Grade>), light: f64) {
     /// For the shader, this is every arc of either ring.
     const ALL: f32 = 8.0;
     let (lit, dark) = ([0.54, 0.89, 0.12], if s.settings.high_contrast { 0.36 } else { 0.50 });
@@ -1629,6 +1642,16 @@ fn ring_of_light(l: &mut Layer, s: &State, g: &Group, (x, y): (f64, f64), r: f64
     let lit = lit.map(|c: f32| dark + (c - dark) * on);
     l.push(g, square(r), [lit[0], lit[1], lit[2], 1.0], grey(dark, 1.0), [(light * 0.62) as f32, arc.map_or(ALL, f32::from)], r, kind, None);
     let ball = r * 0.63;
+    if let Some(grade) = grade {
+        let [red, green, blue, _] = metal(grade);
+        let part = |k: f32| [red * k, green * k, blue * k, 1.0];
+        l.push(g, square(ball), part(1.0), part(0.42), [0.0, 1.0], ball, Kind::Orb, None);
+        let k = ball * 0.62;
+        let cup = |l: &mut Layer, down: f64, c: Rgba| l.tinted(g, [x - k, y - k + down, 2.0 * k, 2.0 * k], "icon:cup".into(), c);
+        cup(l, ball * 0.06, [1.0, 1.0, 1.0, 0.55]);
+        cup(l, 0.0, part(0.20));
+        return;
+    }
     l.push(g, square(ball), grey(0.97, 1.0), grey(0.42, 1.0), [0.0, 1.0], ball, Kind::Orb, None);
     // The mark is cut into the ball, and lit from inside.
     let k = ball * 0.76;
@@ -1966,7 +1989,7 @@ mod tests {
             // Xbox 360 games, with and without a key for Steam.
             let mut s = crate::xbox::menu::tests::ready();
             s.open_all_achievements(t);
-            s.achievements_reply(Reply::Xbox(vec![(0x4D53_07E6, Some((1, 2)))]), t);
+            s.achievements_reply(Reply::Local(vec![(Of::Xbox(0x4D53_07E6), Some((1, 2)))]), t);
             draw(&s, t + 0.5);
             s.open_achievements(Of::Xbox(0x4D53_07E6), "Halo 3".into(), t);
             draw(&s, t + 0.5);
@@ -1977,6 +2000,23 @@ mod tests {
             let list = vec![Achievement { score: Some(10), unlocked: Some(1), ..Default::default() }, Achievement { score: Some(5), ..Default::default() }];
             s.achievements_reply(Reply::List { of: Of::Xbox(0x4D53_07E6), list }, t);
             draw(&s, t + 0.5);
+        }
+        // Trophies of a PS3 game, and of what each tells.
+        {
+            use crate::achievements::{Achievement, Of, Reply};
+            let (mut s, of) = (crate::ps3::menu::tests::ready(), Of::Ps3(*b"BLUS30443"));
+            s.open_achievements(of, "Iron Tide".into(), t);
+            draw(&s, t + 0.5);
+            let list = Grade::ALL.iter().flat_map(|g| [Some(1), None].map(|u| Achievement { grade: Some(*g), unlocked: u, ..Default::default() })).collect();
+            s.achievements_reply(Reply::List { of, list }, t);
+            draw(&s, t + 0.5);
+            s.input(Action::Details, t + 1.0);
+            draw(&s, t + 1.5);
+            for g in Grade::ALL {
+                s.toast = None;
+                s.announce(crate::notice::Notice::trophy(Some(g), "Salt"), t);
+                draw(&s, t + 2.0);
+            }
         }
         // The Guide, over the dashboard and over a game.
         for over in [false, true] {
@@ -2098,6 +2138,8 @@ mod tests {
 
         // Everything there is to ask and to set for Xbox 360 games.
         crate::xbox::menu::tests::show_all(|s, now| draw(s, now));
+        crate::ps2::menu::tests::show_all(|s, now| draw(s, now));
+        crate::ps3::menu::tests::show_all(|s, now| draw(s, now));
 
         let left = lang::MISSING.with_borrow(|m| m.clone());
         lang::choose("en", std::path::Path::new("none"));
@@ -2105,7 +2147,7 @@ mod tests {
         const SAME: &[&str] = &[
             "", "20:45", "8:45 PM", "8-bit", "&#?", "Aa", "RX360", "PC", "Steam", "Windows", "Android", "Ubuntu", "KDE Ocean", "Steam Deck", "Xbox", "PlayStation", "Nintendo", "Discord", "Twitch", "Plex", "Spotify", "YouTube", "YouTube Music",
             "Netflix", "Prime Video", "Disney+", "Crunchyroll", "Apple Music", "Bandcamp", "SoundCloud", "Tidal", "Microsoft Store", "VacuumTube",
-            "Xbox 360", "Vulkan", "DirectX 12",
+            "Xbox 360", "Vulkan", "DirectX 12", "DirectX 11", "PS2", "PCSX2", "BIOS", "PS3", "RPCS3", "OpenGL",
         ];
         let left: Vec<_> = left.iter().filter(|t| !SAME.contains(&t.as_str()) && t.chars().count() > 1 && !t.starts_with('#')).collect();
         assert!(left.is_empty(), "{left:#?}");

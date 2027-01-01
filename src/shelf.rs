@@ -101,6 +101,8 @@ pub enum Do {
     Achievements,
     /// The choices for an Xbox 360 game.
     XboxSettings,
+    Ps2Settings,
+    Ps3Settings,
     Update,
     Rename,
     ShowFile,
@@ -445,7 +447,7 @@ impl State {
         let any = |s: &Show| all.iter().any(|&r| self.matches(r, s));
         let row = |n: &str, s: Show| (crate::lang::tr(n).into_owned(), s);
         let mut v = match w {
-            Which::Games => vec![row("All games", Show::All), row("Steam", Show::From(Source::Steam)), row("Epic Games", Show::From(Source::Epic)), row("GOG", Show::From(Source::Gog)), row("EA app", Show::From(Source::Ea)), row("Xbox 360", Show::From(Source::Xbox)), row("Added by me", Show::From(Source::Own)), row("My pins", Show::Pinned)],
+            Which::Games => vec![row("All games", Show::All), row("Steam", Show::From(Source::Steam)), row("Epic Games", Show::From(Source::Epic)), row("GOG", Show::From(Source::Gog)), row("EA app", Show::From(Source::Ea)), row("Xbox 360", Show::From(Source::Xbox)), row("PS2", Show::From(Source::Ps2)), row("PS3", Show::From(Source::Ps3)), row("Added by me", Show::From(Source::Own)), row("My pins", Show::Pinned)],
             Which::Apps => vec![
                 row("All apps", Show::All),
                 row("On this PC", Show::From(Source::Desktop)),
@@ -665,6 +667,13 @@ impl State {
             }
             v.push(row("Xbox 360 Settings", "gear", Do::XboxSettings));
         }
+        if g.source == Source::Ps2 {
+            v.push(row("PS2 Settings", "gear", Do::Ps2Settings));
+        }
+        if g.source == Source::Ps3 {
+            v.push(row("Achievements", "trophy", Do::Achievements));
+            v.push(row("PS3 Settings", "gear", Do::Ps3Settings));
+        }
         if g.source == Source::Own {
             v.push(row("Rename", "pencil", Do::Rename));
         }
@@ -742,6 +751,8 @@ impl State {
                         }
                     }
                     Do::XboxSettings => self.open_xbox_game(target, now),
+                    Do::Ps2Settings => self.open_ps2_game(target, now),
+                    Do::Ps3Settings => self.open_ps3_game(target, now),
                     Do::Rename => self.open_entry(EntryFor::Rename { app: r.app, target }, g.title, now),
                     Do::ShowFile => self.fx.extend(g.place.map(Effect::ShowFile)),
                     Do::Remove => self.ask_remove(r, now),
@@ -846,6 +857,8 @@ pub fn source_name(g: &Game) -> &'static str {
         Source::Store => "Microsoft Store",
         Source::Web => "Website",
         Source::Xbox => "Xbox 360",
+        Source::Ps2 => "PS2",
+        Source::Ps3 => "PS3",
         Source::Epic => "Epic Games",
         Source::Gog => "GOG",
         Source::Ea => "EA app",

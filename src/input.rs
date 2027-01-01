@@ -63,6 +63,10 @@ pub struct Shared {
     pub live: Arc<AtomicBool>,
     /// The controllers that XInput sees, a bit for each.
     xinput: Arc<AtomicU8>,
+    /// How many others there are, which only count while there is no Xbox one.
+    others: Arc<AtomicU8>,
+    /// Those of them that are from a PlayStation: true for a DualSense.
+    sony: Arc<std::sync::Mutex<Vec<bool>>>,
     /// Turn off the controller with this number, or the one that was used last. Zero is none.
     off: Arc<AtomicU8>,
     found: Arc<Mutex<Found>>,
@@ -98,6 +102,17 @@ impl Found {
 }
 
 impl Shared {
+    /// The controllers that are on.
+    /// The same for PS3 games.
+    pub fn for_ps3(&self) -> crate::ps3::config::Pads {
+        crate::ps3::config::Pads { xinput: self.here().xinput, sony: self.sony.lock().map(|s| s.clone()).unwrap_or_default() }
+    }
+
+    pub fn here(&self) -> crate::ps2::config::Pads {
+        let bits = self.xinput.load(Ordering::Relaxed);
+        crate::ps2::config::Pads { xinput: (0..4).filter(|i| bits & 1 << i != 0).collect(), others: self.others.load(Ordering::Relaxed) }
+    }
+
     /// Returns false if no controller is there that could be turned off. Otherwise an event tells how it went.
     pub fn turn_off(&self, pad: Option<u8>) -> bool {
         let there = self.xinput.load(Ordering::Relaxed) != 0;
@@ -220,6 +235,10 @@ fn others(shared: Shared, send: impl Fn(Event) -> bool) {
             let taken = pads.values().fold(0, |n, p| n | 1 << (p.1 - 1));
             let (pad, number) = pads.entry(id).or_insert_with(|| (Pad::default(), free_number(taken)));
             pad.update(&snapshot(&p), t0.elapsed().as_secs_f64(), live, |a| open &= send(Event::Action(a, *number)));
+        }
+        shared.others.store(pads.len() as u8, Ordering::Relaxed);
+        if let Ok(mut s) = shared.sony.lock() {
+            *s = gilrs.gamepads().filter(|(_, p)| p.vendor_id() == Some(0x054C)).map(|(_, p)| matches!(p.product_id(), Some(0x0CE6 | 0x0DF2))).collect();
         }
         let now = t0.elapsed().as_secs_f64();
         let there = |n: usize| pads.values().any(|p| p.1 as usize == n + 1);

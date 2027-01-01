@@ -3,6 +3,7 @@
 //! what the user just did takes the place of the one before it. News, such as an achievement, waits for
 //! its turn, makes a sound, and can also be seen over a game.
 use crate::{
+    achievements::Grade,
     anim::{Ease, linear, pace},
     audio::Sound,
     scene::settle,
@@ -28,6 +29,8 @@ pub enum About {
     Pad(u8),
     /// With the player who unlocked it, if that is known.
     Achievement(Option<u8>),
+    /// Something the PS3 gives a trophy for, and of what kind.
+    Trophy(Option<Grade>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -69,6 +72,11 @@ impl Notice {
     pub fn achievement(player: Option<u8>, name: &str, score: Option<u32>) -> Self {
         let text = score.map_or_else(|| name.to_string(), |n| format!("{n}G - {name}"));
         Self::new(About::Achievement(player), crate::lang::tr("Achievement unlocked").into_owned(), text)
+    }
+
+    pub fn trophy(grade: Option<Grade>, name: &str) -> Self {
+        let text = grade.map_or_else(|| name.to_string(), |g| format!("{} - {name}", crate::lang::tr(g.name())));
+        Self::new(About::Trophy(grade), crate::lang::tr("Achievement unlocked").into_owned(), text)
     }
 
     pub fn is_news(&self) -> bool {

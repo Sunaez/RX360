@@ -3,6 +3,28 @@
 What is under a version here is what its release says on GitHub. A version without a section here lists its commits
 there instead.
 
+## 0.9.0
+
+- **PS2 games.** Add a folder with your own games under Add a game > PS2 games, or keep them next to your Xbox 360 games,
+  and they are in My Games with their names and covers. Press A to play. The first time, RX360 gets PCSX2, a free program
+  by other people, and finds the BIOS of your PS2 if it is on this PC. If not, it asks for that one file, once.
+- **60 fps and widescreen** for each PS2 game that has a code for it, for one game or for all. Codes from a file of yours
+  can be added, and turned on one by one.
+- Settings > PS2 and X > PS2 Settings have the choices that Xbox 360 games have: optimised settings, quality, sharpening,
+  V-Sync, graphics, safer settings, notes about a game, updates and going back, or a PCSX2 of your own.
+- **PCSX2 stays out of sight.** Its windows and messages are hidden, and RX360 says what they mean in its own words.
+- Everyone who has a profile has PS2 memory cards of their own, ready to use. They go along when you save your profile to
+  a file. Closing a game waits until it has finished saving.
+- **PS3 games**, in the same way: Add a game > PS3 games, press A, and RX360 gets RPCS3, a free program by other people. The
+  one file it needs is free on Sony's page. RX360 opens that page, finds the file in your downloads and does the rest.
+- The first start of a PS3 game takes a few minutes, and RX360 shows how far it is. You can stop, and go on later.
+- Settings > PS3 and X > PS3 Settings have the same choices, with **60 fps** and other codes from RPCS3's list, updates for a
+  game, and how well it runs. RX360 says so before it starts one that does not work yet, or a copy without its key.
+- Saved PS3 games are those of whoever plays, and go along with their profile.
+- **PS3 trophies** are in Achievements, with their pictures: bronze, silver, gold and platinum. RX360 tells you when you
+  unlock one, also over the game. They need no account, and everyone has their own.
+- Settings has three rows of tiles now, to make room for both.
+
 ## 0.8.8
 
 - **Everyone has a controller of their own.** Sign in with your controller, and its Guide button opens your Guide. On a

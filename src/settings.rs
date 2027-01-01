@@ -26,8 +26,12 @@ pub enum Page {
     Startup,
     System,
     Xbox,
+    Ps2,
+    Ps3,
     /// The choices for one Xbox 360 game, and a profile to fill in. They have no tile.
     XboxGame,
+    Ps2Game,
+    Ps3Game,
     XboxProfile,
     /// Someone new.
     NewPerson,
@@ -108,14 +112,18 @@ pub enum Item {
     Import,
     Report,
     XboxGames,
+    Ps2Games,
+    Ps3Games,
     Xbox(crate::xbox::menu::Row),
+    Ps2(crate::ps2::menu::Row),
+    Ps3(crate::ps3::menu::Row),
     Exit,
 }
 
 impl Page {
     #[cfg(test)]
-    pub const ALL: [Page; 10] =
-        [Page::Personalise, Page::Profile, Page::Sound, Page::Display, Page::Access, Page::Library, Page::Xbox, Page::Launching, Page::Startup, Page::System];
+    pub const ALL: [Page; 12] =
+        [Page::Personalise, Page::Profile, Page::Sound, Page::Display, Page::Access, Page::Library, Page::Xbox, Page::Ps2, Page::Ps3, Page::Launching, Page::Startup, Page::System];
 
     pub fn title(self) -> &'static str {
         match self {
@@ -129,7 +137,9 @@ impl Page {
             Page::Startup => "start-up",
             Page::System => "system",
             Page::Xbox => "xbox 360 games",
-            Page::XboxGame => "",
+            Page::Ps2 => "ps2 games",
+            Page::Ps3 => "ps3 games",
+            Page::XboxGame | Page::Ps2Game | Page::Ps3Game => "",
             Page::XboxProfile => "xbox 360 profile",
             Page::NewPerson => "new profile",
         }
@@ -146,12 +156,16 @@ impl Page {
             Page::Sound => &[SoundSet, Volume, Sounds, Listen, OwnSounds],
             Page::Display => &[Fullscreen, Screen, Clock, Date, Buttons, StartIn, Notices, Meter],
             Page::Access => &[Language, TextSize, Contrast, Motion, AddLanguage],
-            Page::Library => &[Artwork, GridKey, AddGame, AddApp, XboxGames, Hidden, ClearRecent, Rescan],
+            Page::Library => &[Artwork, GridKey, AddGame, AddApp, XboxGames, Ps2Games, Ps3Games, Hidden, ClearRecent, Rescan],
             Page::Launching => &[LaunchScreen, Hide, Pause, ComeBack, Sites],
             Page::Startup => &[Startup, Boot],
             Page::System => &[DataFolder, Website, About, Update, AutoUpdate, LogFolder, Report, Uninstall, Exit],
             Page::Xbox => crate::xbox::menu::ALL_GAMES,
             Page::XboxGame => crate::xbox::menu::ONE_GAME,
+            Page::Ps2 => crate::ps2::menu::ALL_GAMES,
+            Page::Ps2Game => crate::ps2::menu::ONE_GAME,
+            Page::Ps3 => crate::ps3::menu::ALL_GAMES,
+            Page::Ps3Game => crate::ps3::menu::ONE_GAME,
             Page::XboxProfile => crate::xbox::menu::FORM,
             Page::NewPerson => crate::accounts::FORM,
         }
@@ -264,7 +278,7 @@ impl State {
             Item::ThemeFolder => ("folder", "Open the themes folder", none(), ""),
             Item::People => ("people", "Switch profile", self.people.list.len().to_string(), "Everyone can have pins, a history, a theme and a picture of their own. Games and apps are shared."),
             Item::AutoSignIn => ("person", "Auto Sign-In", on(self.people.auto.as_ref() == Some(&self.people.current)), "Signs you in without asking when RX360 starts. Only one profile on this PC can have it."),
-            Item::Export => ("down", "Save my profile to a file", none(), "For another PC, or to be safe: your look, pins, history and pictures, and your saved games of the Xbox 360. Your keys stay here."),
+            Item::Export => ("down", "Save my profile to a file", none(), "For another PC, or to be safe: your look, pins, history and pictures, and your saved games of the Xbox 360 and the PS2. Your keys stay here."),
             Item::Import => ("folder", "Add a profile from a file", none(), "Adds someone who was saved to a file on another PC, with their saved games. Nothing here is replaced without asking you."),
             Item::Picture => ("folder", "Choose my picture", none(), ""),
             Item::Dim => ("brush", "Darken pictures", format!("{}%", s.background_dim), ""),
@@ -295,7 +309,7 @@ impl State {
             Item::OwnSounds => ("folder", "Add my own sounds", none(), "Opens a folder for WAV, MP3 or OGG files. The note inside says what to call them. Each folder you make in it becomes a style."),
             Item::Fullscreen => ("screen", "Full screen", on(s.fullscreen), "Fill the whole screen, or show the dashboard in a window."),
             Item::Hide => ("down", "Hide when a game starts", on(s.minimise_on_launch), "Gets out of the way of the game. The Guide button still works."),
-            Item::Notices => ("chat", "Notifications", on(s.notices), "Tells you about controllers and Xbox 360 achievements, also over games."),
+            Item::Notices => ("chat", "Notifications", on(s.notices), "Tells you about controllers, and achievements in Xbox 360 and PS3 games, also over games."),
             Item::Pause => (
                 "pause",
                 "Pause behind the Guide",
@@ -359,7 +373,11 @@ impl State {
             Item::LogFolder => ("folder", "Open the log folder", none(), "RX360 writes down what it does and what goes wrong. The newest file is rx360.log."),
             Item::Report => ("info", "Make a report", none(), "Puts the end of the logs and your settings into one file, to go with a question or a problem on GitHub. Your keys and names are left out."),
             Item::XboxGames => ("pad", "Xbox 360 games", self.xbox.kept.folders.len().to_string(), "Folders with games, your profile in them, and how they look. They are played with Xenia."),
+            Item::Ps2Games => ("pad", "PS2 games", self.ps2.kept.folders.len().to_string(), "Folders with games, the one file they need, and how they look. They are played with PCSX2."),
+            Item::Ps3Games => ("pad", "PS3 games", self.ps3.kept.folders.len().to_string(), "Folders with games, the one file they need, and how they look. They are played with RPCS3."),
             Item::Xbox(r) => return self.show_xbox(r),
+            Item::Ps2(r) => return self.show_ps2(r),
+            Item::Ps3(r) => return self.show_ps3(r),
             Item::Exit => ("power", "Exit", none(), "Turns the launcher off. The Guide button does nothing until it is started again."),
         };
         use Item::*;
@@ -382,6 +400,8 @@ impl State {
         }
         match i {
             Item::Xbox(r) => return self.change_xbox(r, forward, now),
+            Item::Ps2(r) => return self.change_ps2(r, forward, now),
+            Item::Ps3(r) => return self.change_ps3(r, forward, now),
             Item::Pattern => turn!(pattern, Pattern),
             Item::AutoUpdate => self.settings.check_updates ^= true,
             Item::Corners => turn!(corners, Corners),
@@ -570,6 +590,10 @@ impl State {
             Item::Report => self.fx.push(Effect::Report),
             Item::XboxGames => self.open_page(Page::Xbox, now),
             Item::Xbox(r) => self.use_xbox(r, now),
+            Item::Ps2Games => self.open_page(Page::Ps2, now),
+            Item::Ps2(r) => self.use_ps2(r, now),
+            Item::Ps3Games => self.open_page(Page::Ps3, now),
+            Item::Ps3(r) => self.use_ps3(r, now),
             Item::Uninstall => {
                 let (first, text) = if self.update.installed {
                     (("Open Installed apps", Answer::Uninstall), t!("Windows opens its list of apps. Choose Uninstall next to RX360 there."))
@@ -645,12 +669,12 @@ mod tests {
     }
 
     #[test]
-    fn the_settings_section_is_two_rows_of_menus() {
+    fn the_settings_section_is_three_rows_of_menus() {
         let mut s = state();
         let tab = s.layout.tabs.iter().position(|t| t.key == "settings").unwrap();
         let mut rows: Vec<f64> = s.layout.tabs[tab].tiles.iter().map(|t| t.rect[1]).collect();
         rows.dedup();
-        assert_eq!(rows.len(), 2);
+        assert_eq!(rows.len(), 3);
         let mut found = vec![];
         for n in 0..s.layout.tabs[tab].tiles.len() {
             s.go_tab(tab, 1.0);

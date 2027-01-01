@@ -2,7 +2,10 @@
 
 What the user sees is in [ps2-ps3.md](ps2-ps3.md), and that file decides. This one is about the code. Facts about other
 projects were read from their source code and live services on 31 December 2026 and 1 January 2027. What could not be checked is marked **To
-test**. Nothing of RX360 has been built for this yet, and no game has been run.
+test**.
+
+PS2 is built, in `src/ps2` and `src/emu`, and runs with PCSX2 2.6.3 under Wine with a made-up BIOS and disc. A real game on
+Windows is still to be tried. PS3 is not begun.
 
 | | Difficulty | What decides it |
 |---|---|---|

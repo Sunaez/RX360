@@ -85,18 +85,18 @@
    "key": "settings",
    "title": "settings",
    "tiles": [
-    {"id": "settings.personalise", "label": "Personalise", "rect": [224, 76, 134, 148], "icon": "brush", "action": "personalise"},
-    {"id": "settings.profile", "label": "Profile", "rect": [360, 76, 134, 148], "icon": "person", "action": {"settings": "profile"}},
-    {"id": "settings.sound", "label": "Sounds", "rect": [496, 76, 134, 148], "icon": "sound", "action": {"settings": "sound"}},
-    {"id": "settings.display", "label": "Display", "rect": [632, 76, 134, 148], "icon": "screen", "action": {"settings": "display"}},
-    {"id": "settings.access", "label": "Accessibility", "rect": [768, 76, 134, 148], "icon": "globe", "action": {"settings": "access"}},
-    {"id": "settings.library", "label": "Games & Apps", "rect": [904, 76, 133, 148], "icon": "pad", "action": {"settings": "library"}},
-    {"id": "settings.xbox", "label": "Xbox 360", "rect": [224, 226, 134, 148], "icon": "play", "action": {"settings": "xbox"}},
-    {"id": "settings.ps2", "label": "PS2", "rect": [360, 226, 134, 148], "icon": "pad", "action": {"settings": "ps2"}},
-    {"id": "settings.launching", "label": "Launching", "rect": [496, 226, 134, 148], "icon": "resume", "action": {"settings": "launching"}},
-    {"id": "settings.startup", "label": "Start-Up", "rect": [632, 226, 134, 148], "icon": "clock", "action": {"settings": "startup"}},
-    {"id": "settings.system", "label": "System", "rect": [768, 226, 134, 148], "icon": "gear", "action": {"settings": "system"}},
-    {"id": "settings.exit", "label": "Exit", "rect": [904, 226, 133, 148], "icon": "power", "action": "exit"}
+    {"id": "settings.personalise", "label": "Personalise", "rect": [224, 76, 128, 148], "icon": "brush", "action": "personalise"},
+    {"id": "settings.profile", "label": "Profile", "rect": [354, 76, 128, 148], "icon": "person", "action": {"settings": "profile"}},
+    {"id": "settings.sound", "label": "Sounds", "rect": [484, 76, 128, 148], "icon": "sound", "action": {"settings": "sound"}},
+    {"id": "settings.display", "label": "Display", "rect": [614, 76, 128, 148], "icon": "screen", "action": {"settings": "display"}},
+    {"id": "settings.access", "label": "Accessibility", "rect": [744, 76, 136, 148], "icon": "globe", "action": {"settings": "access"}},
+    {"id": "settings.library", "label": "Games & Apps", "rect": [882, 76, 155, 148], "icon": "pad", "action": {"settings": "library"}},
+    {"id": "settings.xbox", "label": "Xbox 360", "rect": [224, 226, 128, 148], "icon": "play", "action": {"settings": "xbox"}},
+    {"id": "settings.ps2", "label": "PS2", "rect": [354, 226, 128, 148], "icon": "pad", "action": {"settings": "ps2"}},
+    {"id": "settings.launching", "label": "Launching", "rect": [484, 226, 128, 148], "icon": "resume", "action": {"settings": "launching"}},
+    {"id": "settings.startup", "label": "Start-Up", "rect": [614, 226, 128, 148], "icon": "clock", "action": {"settings": "startup"}},
+    {"id": "settings.system", "label": "System", "rect": [744, 226, 136, 148], "icon": "gear", "action": {"settings": "system"}},
+    {"id": "settings.exit", "label": "Exit", "rect": [882, 226, 155, 148], "icon": "power", "action": "exit"}
    ]
   }
  ]

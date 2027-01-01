@@ -346,9 +346,10 @@ pub fn run(args: &[String]) -> Res<()> {
                 }
                 continue;
             }
-            "song" => {
+            // By Spotify, or by what is after it.
+            w if w == "song" || w.starts_with("song:") => {
                 use crate::guide::Song;
-                let song = Song { title: "Harbour Lights".into(), artist: "The Demo Tapes".into(), app: "Spotify".into(), cover: arg(6).map(|d| format!("{d}/song.png").into()), at: 83.0, length: 214.0, playing: true };
+                let song = Song { title: "Harbour Lights".into(), artist: "The Demo Tapes".into(), app: w.strip_prefix("song:").unwrap_or("Spotify").into(), cover: arg(6).map(|d| format!("{d}/song.png").into()), at: 83.0, length: 214.0, playing: true };
                 s.set_player(Some(song), Some((0.45, false)), t);
                 continue;
             }

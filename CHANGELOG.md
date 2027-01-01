@@ -23,6 +23,7 @@ there instead.
 - **Return to Game is the first row of the Guide** while a game is open, so the Guide button and A go back to it. The game is
   not in the list again below.
 - **Music shows what is playing now**, with its cover, on the tile of the service that plays it.
+  If something else plays it, such as a browser, A goes there.
 - **The large tile on Video and Music is the service you used last.** The one that was there takes its place, and the rest
   stays where it is.
 - **One tile for Steam in Apps** has the store, downloads, screenshots, news and settings. Its other tiles are for the apps

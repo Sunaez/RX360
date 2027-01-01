@@ -826,7 +826,7 @@ fn settings(l: &mut Layer, s: &State, page: Page, v: &List, pics: Pictures, g: &
 
 /// The dashboard, small, so every change shows at once.
 fn preview(l: &mut Layer, s: &State, on: Item, pics: Pictures, g: &Group) {
-    let (x, y, k) = (700.0, 176.0, 0.6);
+    let (x, y, k) = (700.0, 176.0, 0.57);
     let small = Group { s: g.s * k, clip: g.rect([x, 100.0, 520.0, 560.0]), ..g.moved(x - 214.0 * k, y - 31.0 * k) };
     if on == Item::GuideColours {
         return sample(l, s, g, [780.0, 190.0, 340.0, 0.0]);
@@ -840,8 +840,9 @@ fn preview(l: &mut Layer, s: &State, on: Item, pics: Pictures, g: &Group) {
         }
     }
     if let Some(t) = s.layout.tabs.iter().find(|t| t.key == "media") {
-        let small = small.moved(-12.0, 370.0);
-        t.tiles.iter().filter(|t| t.rect[1] + t.rect[3] < 400.0).for_each(|t| tile(l, s, pics, t, &small, 0.0));
+        // Right under the other one, which is as high.
+        let small = small.moved(0.0, 417.0);
+        t.tiles.iter().filter(|t| t.rect[1] + t.rect[3] < 430.0).for_each(|t| tile(l, s, pics, t, &small, 0.0));
     }
     // Swatches of the colours on offer, in two rows.
     let spot = |i: usize, n: usize| {

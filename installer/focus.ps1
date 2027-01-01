@@ -14,6 +14,7 @@ public static class Focus {
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr w, out uint pid);
     [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr w, IntPtr after, int x, int y, int cx, int cy, uint flags);
     public static int W { get { return GetSystemMetrics(0); } }
     public static int H { get { return GetSystemMetrics(1); } }
     public static uint Front() { uint pid; GetWindowThreadProcessId(GetForegroundWindow(), out pid); return pid; }
@@ -22,6 +23,8 @@ public static class Focus {
         Thread.Sleep(60);
         for (int i = keys.Length; i-- > 0;) keybd_event(keys[i], 0, 2, UIntPtr.Zero);
     }
+    // Over the whole screen, as a game or a film is. It stays where it is among the others.
+    public static void Fill(IntPtr w) { SetWindowPos(w, IntPtr.Zero, 0, 0, W, H, 0x0014); }
     // Tell a window that it is active and has the keyboard, though it is behind another one
     public static void Mislead(IntPtr w) {
         SendMessage(w, 0x0086, (IntPtr)1, IntPtr.Zero); // WM_NCACTIVATE
@@ -50,9 +53,15 @@ function Assert-Pads([string] $when, [bool] $ours) {
     if (-not $good) { $wrong.Add("$when`: $is") }
 }
 
+function Assert-Front([string] $when, [string] $name) {
+    $front = (Get-Process -Id ([Focus]::Front()) -ErrorAction Ignore).ProcessName
+    Write-Host "::notice title=In front::$when`: $front"
+    if ($front -ne $name) { $wrong.Add("$when`: $front is in front, not $name") }
+}
+
 $rx = Start-Process (Resolve-Path $New).Path '--debug' -PassThru
 Start-Sleep 6
-$other = $null
+$other = $over = $null
 try {
     Assert-Pads 'With the dashboard in front' $true
     $rx.Refresh()
@@ -77,11 +86,35 @@ try {
     Start-Sleep 3
     Save-Screen '3-home'
     Assert-Pads 'Back on the dashboard' $true
+    # One program over the whole dashboard, and another that is in use over that one.
+    Stop-Process $other -Force
+    $other = Start-Process notepad -PassThru
+    Start-Sleep 3
+    $other.Refresh()
+    [Focus]::Fill($other.MainWindowHandle)
+    Start-Sleep 1
+    [Focus]::Press(0x11, 0x12, 0x47)
+    Start-Sleep 3
+    [Focus]::Press(0x1B) # Escape is B.
+    Start-Sleep 3
+    Assert-Front 'Back from the Guide, with one program open' 'notepad'
+    $over = Start-Process charmap -PassThru
+    Start-Sleep 3
+    [Focus]::Press(0x11, 0x12, 0x47)
+    Start-Sleep 3
+    Save-Screen '4-two'
+    Assert-Pads 'With the Guide over two programs' $true
+    $covered = Read-Log | Where-Object { $_ -match '"it opens"' } | Select-Object -Last 1
+    if ($covered -notmatch 'dashboard_covered=true') { $wrong.Add("The dashboard was not covered, so this shows nothing: $covered") }
+    [Focus]::Press(0x1B)
+    Start-Sleep 3
+    Assert-Front 'Back from the Guide, with another program over that one' 'charmap'
+    Assert-Pads 'After going back to the second program' $false
     if ($rx.HasExited) { throw "RX360 stopped with code $($rx.ExitCode)" }
     if (-not (Read-Log | Where-Object { $_ -match 'it was not as it was said to be' })) { $wrong.Add('The wrong message was not noticed') }
 } finally {
     Read-Log | Where-Object { $_ -match ' (input|focus|guide) ' } | ForEach-Object { Write-Host $_ }
-    $rx, $other | Where-Object { $_ -and -not $_.HasExited } | Stop-Process -Force
+    $rx, $other, $over | Where-Object { $_ -and -not $_.HasExited } | Stop-Process -Force
     Get-Process notepad -ErrorAction Ignore | Stop-Process -Force
 }
 if ($wrong) { throw "The controllers were not where they should be. $($wrong -join '. ')" }

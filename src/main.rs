@@ -1487,7 +1487,14 @@ impl App {
                 Effect::GuideShown { over_game } => {
                     // In place of what was over the game already, it is still over that game.
                     if !(over_game && self.overlay_focus) {
-                        self.front = self.covering_window().and_then(platform::place_of).or_else(platform::front).filter(|_| over_game);
+                        // What has the keyboard, and only if that is the dashboard itself, what lies over it.
+                        let ours = self.gfx.as_ref().map_or(0, |g| platform::handle(&g.main.window));
+                        let front = platform::front();
+                        let covering = self.covering_window();
+                        // installer/focus.ps1 reads this.
+                        note!(Debug, "guide", "it opens"; dashboard_covered = covering.is_some());
+                        let other = front.filter(|f| f.window != ours).or_else(|| covering.and_then(platform::place_of));
+                        self.front = other.or(front).filter(|_| over_game);
                     }
                     self.state.live.front = self.front.map(|f| f.window);
                     self.look(recall::now());
@@ -2646,6 +2653,8 @@ fn main() {
         Err(e) => problems.push(e),
     }
     state.arrange();
+    // The first section may be one where the service that was used last is selected.
+    state.start_over(0.0);
     state.people = people;
     state.xbox.seen = xbox::work::Seen::of(&dir, &kept);
     state.xbox.kept = kept;

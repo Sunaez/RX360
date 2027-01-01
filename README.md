@@ -121,7 +121,7 @@ controllers work as they are. The Guide shows the battery of a wireless Xbox con
   tile is for what you are using: the game or app that was in front last, for as long as it is open, wherever you opened it.
 - On **Video** and **Music** the large tile is the service you used last, and the one that was there takes its place. While
   something plays, Music shows the song with its cover, on the tile of the service that plays it. If Windows only says that
-  it is in a browser, it is on the large tile.
+  it is in a browser, it is on the large tile, and A goes to that browser.
 - **Apps** shows the apps you opened last, without those that have a tile there anyway. Everything of Steam is behind its
   one tile: the store, downloads, screenshots, news and its settings.
 - Tiles that have nothing to show yet offer something, such as Add a Game or Game Store.

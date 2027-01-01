@@ -533,7 +533,9 @@ fn tile_face(l: &mut Layer, s: &State, pics: Pictures, t: &Tile, g: &Group, r: [
         // Only pictures the user picked replace the logo of a website.
         art.filter(|_| recent || r.app).map(|p| file(p))
     });
+    let others = s.song_of_others(t).is_some();
     let icon = match (swap, item) {
+        _ if others => "icon:note".into(),
         (Some(w), i) => i.and_then(|i| i.1.icon.as_ref()).or(w.icon.as_ref()).map_or("icon:grid".into(), |p| file(p)),
         (None, Some((r, i))) if recent => i.icon.as_ref().map_or(if r.app { "icon:grid" } else { "" }.into(), |p| file(p)),
         (None, None) if offer.is_some() => offer.as_ref().map(|o| format!("icon:{}", o.1)).unwrap_or_default(),
@@ -541,6 +543,7 @@ fn tile_face(l: &mut Layer, s: &State, pics: Pictures, t: &Tile, g: &Group, r: [
         _ => t.logo.as_ref().map(|n| format!("logo:{n}")).or(t.icon.as_ref().map(|n| format!("icon:{n}"))).unwrap_or_default(),
     };
     let colours = match (item, swap) {
+        _ if others => own(),
         (Some((r, i)), _) if recent || swap.is_some() => item_colours(s, i, r.app),
         (None, Some(_)) => (rgb([66, 74, 82], 0), rgb([38, 43, 48], 0)),
         (None, None) if recent => (grey(0.36, 1.0), grey(0.24, 1.0)),

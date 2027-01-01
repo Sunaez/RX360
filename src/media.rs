@@ -118,12 +118,12 @@ mod win {
         let p = s.TryGetMediaPropertiesAsync()?.join()?;
         let t = s.GetTimelineProperties()?;
         let secs = |ticks: i64| ticks as f64 / 1e7;
-        let (title, artist) = (p.Title()?.to_string(), p.Artist().unwrap_or_default().to_string());
+        let (title, artist) = (p.Title()?.to_string_lossy(), p.Artist().unwrap_or_default().to_string_lossy());
         let playing = s.GetPlaybackInfo()?.PlaybackStatus()? == Status::Playing;
-        let start = t.StartTime()?.Duration;
-        let mut at = secs(t.Position()?.Duration - start);
+        let start = t.StartTime()?.ticks();
+        let mut at = secs(t.Position()?.ticks() - start);
         // The position was true when the app last said so.
-        let said = t.LastUpdatedTime()?.UniversalTime;
+        let said = t.LastUpdatedTime()?.ticks();
         if playing && said > 0 {
             let now = crate::library::unix_now() as f64 + 11_644_473_600.0;
             at += (now - secs(said)).clamp(0.0, 86_400.0);
@@ -143,7 +143,7 @@ mod win {
                 }
             }
         }
-        Ok(Song { title, artist, app: s.SourceAppUserModelId()?.to_string(), cover: cover.file.clone(), at, length: secs(t.EndTime()?.Duration - start), playing })
+        Ok(Song { title, artist, app: s.SourceAppUserModelId()?.to_string_lossy(), cover: cover.file.clone(), at, length: secs(t.EndTime()?.ticks() - start), playing })
     }
 
     fn picture(p: &windows::Media::Control::GlobalSystemMediaTransportControlsSessionMediaProperties) -> Result<Vec<u8>> {

@@ -116,7 +116,7 @@ pub fn load(dir: &Path, problems: &mut Vec<Problem>) -> People {
 }
 
 /// What belongs to the PC rather than to a person.
-fn shared(from: &Settings, to: Settings) -> Settings {
+pub(crate) fn shared(from: &Settings, to: Settings) -> Settings {
     let f = from.clone();
     Settings {
         fullscreen: f.fullscreen,
@@ -132,6 +132,7 @@ fn shared(from: &Settings, to: Settings) -> Settings {
         update_skip: f.update_skip,
         screen: f.screen,
         place: f.place,
+        pause: f.pause,
         ..to
     }
 }
@@ -257,6 +258,7 @@ impl State {
         self.make_pending();
         self.note_name();
         self.leave_screens(now);
+        self.take_seat(now);
         self.fx.extend([Effect::SaveSettings, Effect::SavePeople, Effect::SteamPicture]);
         self.signing_in(now);
     }
@@ -276,13 +278,29 @@ impl State {
         self.push_screen(Screen::People(List { sel, scroll: Tween::fixed(0.0), opened: now }), now);
     }
 
-    /// Nobody is playing until someone is chosen, and nothing of whoever was is left to see. An Xbox 360
-    /// game is ended, as it would go on saving to their profile. Whatever else is open stays open.
+    /// The one with the dashboard is not on any controller any more. An Xbox 360 game that they play is
+    /// ended, also if others play it too, as it would go on saving to their profile. Whatever else is open
+    /// stays open.
     pub(crate) fn sign_out(&mut self, now: f64) {
+        let ends = self.plays();
+        note!(Info, "profile", "signed out"; xbox_game = self.xbox.running.as_ref().map_or("none", |r| &r.0), ends = ends);
+        if ends {
+            self.end_xbox();
+        }
+        let me = self.people.current.clone();
+        self.become_guest(now);
+        self.unseat(&me);
+        self.fx.push(Effect::ShowLauncher);
+        self.say("Signed out", now);
+    }
+
+    /// The dashboard of someone who has not signed in. Nothing of whoever had it is left to see, but they
+    /// are still signed in on their own controller.
+    pub fn become_guest(&mut self, now: f64) {
         self.note_name();
-        note!(Info, "profile", "signed out"; xbox_game = self.xbox.running.as_ref().map_or("none", |r| &r.0));
-        self.end_xbox();
         self.signed_out = true;
+        (self.seats.free, self.seats.guest) = (false, self.seats.acting);
+        self.xbox.next = None;
         self.leave_screens(now);
         self.leaving = None;
         (self.settings, self.book) = (shared(&self.settings, fresh(&self.settings)), Book::default());
@@ -294,8 +312,7 @@ impl State {
         if let Some(i) = self.layout.tabs.iter().position(|t| t.key == "home") {
             self.go_tab(i, now);
         }
-        self.fx.extend([Effect::ShowLauncher, Effect::Style, Effect::Sounds, Effect::Pictures]);
-        self.say("Signed out", now);
+        self.fx.extend([Effect::Style, Effect::Sounds, Effect::Pictures]);
     }
 
     pub(crate) fn create_person(&mut self, now: f64) {
@@ -343,10 +360,15 @@ impl State {
                 self.play(Sound::Select);
                 self.open_entry(EntryFor::Person, String::new(), now);
             }
+            (Action::Activate | Action::Details, Some(p)) if self.taken(&p.id).is_some() => {
+                let pad = self.taken(&p.id).unwrap_or_default();
+                self.say(t!("{} is signed in on controller {}. Sign out there first", self.person_name(sel), pad), now);
+            }
             (Action::Activate, Some(p)) => {
                 self.play(Sound::Select);
-                if p.id == self.people.current && !self.signed_out {
+                if self.here() == Some(&p.id) {
                     self.leave_screens(now);
+                    self.take_seat(now);
                 } else {
                     self.fx.push(Effect::Switch(p.id));
                 }
@@ -389,6 +411,7 @@ impl State {
         self.make_pending();
         self.first_friends(now);
         self.signing_in(now);
+        self.take_seat(now);
         let key = if self.settings.start_section.is_empty() { "home" } else { &self.settings.start_section };
         if let Some(i) = self.layout.tabs.iter().position(|t| t.key == key) {
             self.go_tab(i, now);

@@ -31,6 +31,15 @@ pub struct Snap {
     pub right: (f32, f32),
 }
 
+impl Snap {
+    /// Whether anyone does anything with it that a program could take for a button.
+    #[cfg(any(windows, test))]
+    pub fn pressed(&self) -> bool {
+        let far = |s: (f32, f32)| s.0.abs().max(s.1.abs()) > 0.4;
+        self.buttons != 0 || self.lt.max(self.rt) > 0.4 || far(self.left) || far(self.right)
+    }
+}
+
 const PRESS: [(u16, Action); 8] = [
     (A, Action::Activate),
     (B, Action::Back),
@@ -96,6 +105,8 @@ pub struct Pad {
     rt: bool,
     /// Back and Start were pressed together, so letting them go means nothing.
     chord: bool,
+    /// A game had the controller when it was looked at last.
+    away: bool,
     /// Since when the Guide button, or Back and Start, are down, and whether that was long enough already.
     guide: Option<(f64, bool)>,
     left_dir: Option<Action>,
@@ -113,12 +124,16 @@ impl Pad {
     /// `live` is false while a game has the controller. Only the Guide works then, and a button
     /// already down when the launcher returns has to be let go before it counts.
     pub fn update(&mut self, s: &Snap, now: f64, live: bool, mut send: impl FnMut(Action)) {
+        // What is down the first time may have been pressed in the game, between two looks.
+        let live = !std::mem::replace(&mut self.away, !live) && live;
         let pressed = s.buttons & !self.was;
         let released = self.was & !s.buttons;
         self.was = s.buttons;
 
         let both = BACK | START;
-        if s.buttons & both == both {
+        // Held since a game had the controller, it was meant for the game. Start is what asks many of them for a
+        // sign-in, and is still down when RX360 shows that.
+        if s.buttons & both == both || !live && s.buttons & both != 0 {
             self.chord = true;
         } else if s.buttons & both == 0 {
             if !self.chord && live {
@@ -194,7 +209,7 @@ impl Pad {
     }
 }
 
-/// What the launcher knows about each of the four controllers.
+/// What the launcher knows about each of the controllers.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Battery {
     Wired,
@@ -202,7 +217,12 @@ pub enum Battery {
     Level(u8),
     Unknown,
 }
-pub type Pads = [Option<Battery>; 4];
+pub type Pads = [Option<Battery>; crate::notice::PLAYERS];
+
+/// What the first ones are, with nothing after them.
+pub fn first<const N: usize>(some: [Option<Battery>; N]) -> Pads {
+    std::array::from_fn(|i| some.get(i).copied().flatten())
+}
 
 #[cfg(test)]
 mod tests {
@@ -215,6 +235,14 @@ mod tests {
     }
     fn btn(b: u16) -> Snap {
         Snap { buttons: b, ..Default::default() }
+    }
+
+    #[test]
+    fn a_controller_that_is_only_held_is_not_pressed() {
+        assert!(!Snap { left: (0.2, -0.1), lt: 0.1, ..Default::default() }.pressed());
+        for s in [btn(A), Snap { left: (0.0, -0.9), ..Default::default() }, Snap { rt: 1.0, ..Default::default() }] {
+            assert!(s.pressed());
+        }
     }
 
     #[test]
@@ -233,6 +261,32 @@ mod tests {
         let mut p = Pad::default();
         assert_eq!(play(&mut p, Snap { lt: 1.0, ..Default::default() }, 1.0, true), [Action::JumpBack]);
         assert_eq!(play(&mut p, Snap { lt: 0.35, rt: 1.0, ..Default::default() }, 1.1, true), [Action::JumpNext]);
+    }
+
+    #[test]
+    fn start_that_was_pressed_in_a_game_does_nothing_when_it_is_let_go_in_rx360() {
+        for (b, a) in [(BACK, Action::Back), (START, Action::Options)] {
+            let mut p = Pad::default();
+            assert_eq!(play(&mut p, btn(b), 1.0, false), []);
+            assert_eq!(play(&mut p, btn(b), 1.1, true), []);
+            assert_eq!(play(&mut p, btn(0), 1.2, true), []);
+            assert_eq!(play(&mut p, btn(b), 1.3, true), []);
+            assert_eq!(play(&mut p, btn(0), 1.4, true), [a], "pressed again it counts");
+        }
+    }
+
+    #[test]
+    fn what_was_pressed_in_a_game_just_before_rx360_came_does_nothing() {
+        for b in [A, B, START, RIGHT] {
+            let mut p = Pad::default();
+            assert_eq!(play(&mut p, btn(0), 1.0, false), []);
+            assert_eq!(play(&mut p, btn(b), 1.03, true), [], "nobody saw it go down");
+            assert_eq!(play(&mut p, btn(0), 1.1, true), []);
+        }
+        let mut p = Pad::default();
+        play(&mut p, btn(0), 1.0, false);
+        play(&mut p, btn(0), 1.03, true);
+        assert_eq!(play(&mut p, btn(A), 1.04, true), [Action::Activate]);
     }
 
     #[test]

@@ -7,8 +7,9 @@ use crate::{
     guide::{Control, Guide, MediaKey, Player, Power},
     library::{Book, Game, Problem, Source, Swap, unix_now},
     lists::{Answer, Entry, Keys, Question},
-    looks::{ACCENTS, Buttons, Corners, DateStyle, GuideColours, Look, Motion, Names, Pattern, Selected, Sites},
+    looks::{ACCENTS, Buttons, Corners, DateStyle, GuideColours, Look, Motion, Names, Pattern, Pause, Selected, Sites},
     osk::Osk,
+    notice::Notice,
     pad::{Battery, Pads},
     people::People,
     picker::{Ask, Picker},
@@ -24,8 +25,6 @@ use std::{collections::HashMap, path::PathBuf};
 pub const SLIDE: f64 = 0.420;
 /// A slide that starts before the last one has finished has no slow start.
 const HURRIED: f64 = 0.260;
-pub const TOAST: f64 = 2.8;
-pub const FADE: f64 = 0.28;
 pub const TEXT_MAX: usize = 120;
 /// The target of the YouTube app, which this launcher installs and starts itself.
 pub const YOUTUBE: &str = "rx360:youtube";
@@ -267,9 +266,13 @@ pub struct Settings {
     pub text_size: u8,
     pub high_contrast: bool,
     pub motion: Motion,
+    /// Tell of controllers and achievements, also over a game.
+    pub notices: bool,
     /// The name of the screen to be on. Empty: the main one.
     pub screen: String,
     pub place: Option<Place>,
+    /// Which games stand still while the Guide or the dashboard is being used.
+    pub pause: Pause,
 }
 
 impl Default for Settings {
@@ -324,8 +327,10 @@ impl Default for Settings {
             text_size: 100,
             high_contrast: false,
             motion: Motion::Full,
+            notices: true,
             screen: String::new(),
             place: None,
+            pause: Pause::Xbox,
         }
     }
 }
@@ -374,7 +379,13 @@ pub enum Effect {
     SaveLook(Box<Look>),
     /// Someone else is going to use the dashboard.
     Switch(String),
+    /// The dashboard is again that of whoever had it before somebody else opened their Guide.
+    SteppedBack,
     AddPerson(Box<crate::accounts::Newcomer>),
+    /// The same with only a name, for a game that asks who is playing. The dashboard stays whose it is.
+    AddPlayer(String),
+    /// The dashboard goes to this one, as their controller did.
+    Come(String),
     RemovePerson(String),
     SavePeople,
     /// Go to the screen that is set, and look which screens there are.
@@ -496,6 +507,7 @@ enum Enter {
     Usual,
 }
 
+#[derive(Clone)]
 pub struct State {
     pub layout: Layout,
     pub settings: Settings,
@@ -528,7 +540,13 @@ pub struct State {
     pub finds: HashMap<Which, String>,
     /// The selected game or app on each shelf, to find it again when the lists change.
     pub(crate) kept: HashMap<Which, String>,
-    pub toast: Option<(String, f64)>,
+    pub toast: Option<Notice>,
+    /// To be shown after that.
+    pub waiting: std::collections::VecDeque<Notice>,
+    /// Whether anyone could see news. The window code knows.
+    pub noticed: bool,
+    /// News has a window of its own over a game, so the dashboard does not show it as well.
+    pub apart: bool,
     pub entrance: Tween,
     pub guide: Option<Guide>,
     pub osk: Option<Osk>,
@@ -562,10 +580,27 @@ pub struct State {
     pub steam_now: Option<u64>,
     /// Goes up when someone else, or another Steam account, is there.
     pub turn: u64,
+    pub(crate) last_turn: u64,
+    /// The dashboard of whoever had it, while somebody else has their Guide over it.
+    pub behind: Option<Box<State>>,
+    /// A game that is running asks who is playing.
+    pub joining: Option<crate::joining::Joining>,
+    /// The last time that was so, for as long as it is still going away.
+    pub(crate) joined_last: Option<crate::joining::Joining>,
+    /// The same, until the game is in front: how many players, and the controller that was used last.
+    pub(crate) asked: Option<(usize, Option<u8>)>,
+    /// When somebody last said that nobody signs in.
+    pub(crate) join_cancelled: f64,
+    /// Until then, that is about a window of Xenia that the player answers in it.
+    pub(crate) left_to_xenia: f64,
     /// The profile that is being made.
     pub newcomer: Option<crate::accounts::Newcomer>,
     /// The number, from 1 to 8, of the controller that did something last.
     pub pad_used: Option<u8>,
+    /// They are not ones that Windows gives a number, such as those of a PlayStation.
+    pub pads_elsewhere: bool,
+    /// Who has signed in on which controller.
+    pub seats: crate::seats::Seats,
     /// The screens of this PC: the name Windows has for each, and one for people.
     pub monitors: Vec<(String, String)>,
     /// The user's own languages, themes and folders of sounds.
@@ -618,6 +653,9 @@ impl State {
             finds: HashMap::new(),
             kept: HashMap::new(),
             toast: None,
+            waiting: Default::default(),
+            noticed: true,
+            apart: false,
             entrance: Tween::new(0.0, 1.0, now, 0.470, Ease::CubicOut),
             guide: None,
             osk: None,
@@ -643,8 +681,17 @@ impl State {
             accounts: vec![],
             steam_now: None,
             turn: 0,
+            last_turn: 0,
+            behind: None,
+            joining: None,
+            joined_last: None,
+            asked: None,
+            join_cancelled: f64::MIN,
+            left_to_xenia: 0.0,
             newcomer: None,
             pad_used: None,
+            pads_elsewhere: false,
+            seats: Default::default(),
             monitors: vec![],
             languages: vec![],
             looks: vec![],
@@ -683,10 +730,6 @@ impl State {
             Some(p) if !p.name.is_empty() => p.name.clone(),
             _ => crate::platform::user_name(),
         }
-    }
-
-    pub fn say(&mut self, msg: impl Into<String>, now: f64) {
-        self.toast = Some((crate::lang::maybe(&msg.into()), now));
     }
 
     pub fn item(&self, r: Ref) -> &Game {
@@ -824,15 +867,23 @@ impl State {
         }
         // Controllers that were there from the start need no announcement.
         if let Some(old) = self.pads.replace(pads) {
+            let back = self.pads_changed(&old, &pads, now);
             for (i, (a, b)) in old.into_iter().zip(pads).enumerate() {
                 match (a, b) {
-                    (None, Some(_)) => self.say(t!("Controller {} connected", i + 1), now),
-                    (Some(_), None) => self.say(t!("Controller {} disconnected", i + 1), now),
+                    (None, Some(_)) if back.as_ref().is_some_and(|b| b.0 == i) => {}
+                    (None, Some(_)) => self.announce(Notice::pad(i + 1, t!("Controller {} connected", i + 1)), now),
+                    (Some(_), None) => self.announce(Notice::pad(i + 1, t!("Controller {} disconnected", i + 1)), now),
                     (Some(a), Some(b)) if a != b && matches!(b, Battery::Level(0 | 1)) => {
-                        self.say(t!("Controller {} battery is low", i + 1), now)
+                        self.announce(Notice::pad(i + 1, t!("Controller {} battery is low", i + 1)), now)
                     }
                     _ => {}
                 }
+            }
+            // Who it is says more than that it is there. Without notifications it is still told on the dashboard.
+            match back {
+                Some((i, words)) if self.settings.notices => self.announce(Notice::pad(i + 1, words), now),
+                Some((_, words)) => self.say(words, now),
+                None => {}
             }
         }
     }
@@ -876,7 +927,7 @@ impl State {
 
     /// True while letters should go to a text box.
     pub fn typing(&self) -> bool {
-        self.guide.is_none() && self.osk.is_some()
+        (self.guide.is_none() || self.join_typing()) && self.osk.is_some()
     }
 
     pub fn focused_tile(&self) -> &Tile {
@@ -1322,8 +1373,47 @@ impl State {
         }
     }
 
+    /// Somebody else opens their Guide. The dashboard stays the way it is, behind it.
+    pub fn step_aside(&mut self) {
+        (self.osk, self.entry) = (None, None);
+        let mut b = self.clone();
+        b.fx.clear();
+        self.behind = Some(Box::new(b));
+    }
+
+    /// Whoever has the Guide goes on to something on the dashboard, which is theirs from now on.
+    pub(crate) fn keep_dashboard(&mut self) {
+        if self.behind.take().is_some() {
+            self.fx.push(Effect::Pictures);
+        }
+    }
+
+    /// The Guide that somebody else had is closed, so the dashboard is as it was before. What happened to
+    /// the PC in the meantime stays.
+    pub(crate) fn step_back(&mut self) {
+        let Some(b) = self.behind.take() else { return };
+        self.note_name();
+        let b = *b;
+        self.settings = crate::people::shared(&self.settings, b.settings);
+        (self.book, self.signed_out, self.people.current, self.seats.guest) = (b.book, b.signed_out, b.people.current, b.seats.guest);
+        (self.tab, self.focus, self.anchor, self.bar, self.bar_glow, self.view, self.scales) = (b.tab, b.focus, b.anchor, b.bar, b.bar_glow, b.view, b.scales);
+        (self.screens, self.leaving, self.screens_anim, self.entrance) = (b.screens, b.leaving, b.screens_anim, b.entrance);
+        (self.shows, self.finds, self.kept) = (b.shows, b.finds, b.kept);
+        (self.friends, self.achievements, self.turn, self.profile) = (b.friends, b.achievements, b.turn, b.profile);
+        (self.gamer, self.picker, self.newcomer) = (b.gamer, b.picker, b.newcomer);
+        // Something may have been asked since.
+        self.question = self.question.take().or(b.question);
+        self.history_changed();
+        self.fx.push(Effect::SteppedBack);
+        self.fx.extend(b.fx);
+    }
+
     /// Finish anything whose time is up.
     pub fn tick(&mut self, now: f64) {
+        if let Some(b) = &mut self.behind {
+            (b.live, b.window, b.toast) = (self.live.clone(), self.window, None);
+            b.clock.clone_from(&self.clock);
+        }
         self.guide_tick(now);
         self.interlude_tick(now);
         self.friends_tick(now);
@@ -1334,9 +1424,7 @@ impl State {
         if self.screens_anim.done(now) && self.leaving.is_some() {
             self.leaving = None;
         }
-        if self.toast.as_ref().is_some_and(|t| now >= t.1 + TOAST) {
-            self.toast = None;
-        }
+        self.notices_tick(now);
     }
 
     pub fn wake(&self, now: f64) -> Wake {
@@ -1355,10 +1443,10 @@ impl State {
         if moving {
             return Wake::Now;
         }
-        let toast = match &self.toast {
-            Some((_, t)) if now >= t + FADE && now < t + TOAST - FADE => Some(t + TOAST - FADE),
-            Some(_) => return Wake::Now,
-            None => None,
+        let toast = match self.notice_wake(now) {
+            Wake::At(t) => Some(t),
+            Wake::Now => return Wake::Now,
+            Wake::Never => None,
         };
         let next = [toast, self.friends_due(), self.player_due(now), self.starting_wake(now)].into_iter().flatten().fold(f64::MAX, f64::min);
         if next == f64::MAX { Wake::Never } else { Wake::At(next) }
@@ -1416,6 +1504,7 @@ fn default_focus(tab: &Tab) -> usize {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::notice::About;
 
     pub(crate) fn state() -> State {
         let mut s = State::new(Layout::built_in(), Settings::default(), 0.0);
@@ -1596,9 +1685,9 @@ pub(crate) mod tests {
         s.tick(1.0);
         assert_eq!(s.wake(1.0), Wake::Never);
         s.say("hi", 1.0);
-        assert_eq!(s.wake(2.0), Wake::At(1.0 + TOAST - FADE));
-        s.tick(1.0 + TOAST);
-        assert_eq!(s.wake(1.0 + TOAST), Wake::Never);
+        assert!(matches!(s.wake(2.0), Wake::At(t) if t > 3.0 && t < 4.5));
+        s.tick(5.0);
+        assert_eq!(s.wake(5.0), Wake::Never);
     }
 
     #[test]
@@ -1656,14 +1745,22 @@ pub(crate) mod tests {
     #[test]
     fn announces_controllers_that_come_and_go() {
         let mut s = state();
-        s.set_pads([Some(Battery::Wired), None, None, None], 1.0);
+        let pads = |all: &[(usize, Battery)]| {
+            let mut p: Pads = Default::default();
+            all.iter().for_each(|(n, b)| p[n - 1] = Some(*b));
+            p
+        };
+        let said = |s: &State| s.toast.as_ref().map(|t| (t.title.clone(), t.about));
+        s.set_pads(pads(&[(1, Battery::Wired)]), 1.0);
         assert!(s.toast.is_none(), "it was there from the start");
-        s.set_pads([Some(Battery::Wired), Some(Battery::Level(3)), None, None], 2.0);
-        assert_eq!(s.toast.as_ref().unwrap().0, "Controller 2 connected");
-        s.set_pads([None, Some(Battery::Level(3)), None, None], 3.0);
-        assert_eq!(s.toast.as_ref().unwrap().0, "Controller 1 disconnected");
-        s.set_pads([None, Some(Battery::Level(1)), None, None], 4.0);
-        assert_eq!(s.toast.as_ref().unwrap().0, "Controller 2 battery is low");
+        s.set_pads(pads(&[(1, Battery::Wired), (2, Battery::Level(3))]), 10.0);
+        assert_eq!(said(&s), Some(("Controller 2 connected".into(), About::Pad(2))));
+        s.set_pads(pads(&[(2, Battery::Level(3))]), 20.0);
+        assert_eq!(said(&s), Some(("Controller 1 disconnected".into(), About::Pad(1))));
+        s.set_pads(pads(&[(2, Battery::Level(1))]), 30.0);
+        assert_eq!(said(&s), Some(("Controller 2 battery is low".into(), About::Pad(2))));
+        s.set_pads(pads(&[(2, Battery::Level(1)), (8, Battery::Unknown)]), 40.0);
+        assert_eq!(said(&s), Some(("Controller 8 connected".into(), About::Pad(8))), "there can be eight");
     }
 
     #[test]

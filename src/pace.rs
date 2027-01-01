@@ -18,6 +18,12 @@ impl Pacer {
     }
 }
 
+/// Refreshes per second, from what the screen says in thousandths. Windows says 0 or 1 a second for "whatever is
+/// usual", which is no number to work out the time of a frame with.
+pub fn screen_rate(said: Option<u32>) -> f64 {
+    said.filter(|&m| m > 1000).map_or(60.0, |m| m as f64 / 1000.0)
+}
+
 /// How many frames may be under way at once. One gives the least delay, but then the processor and
 /// graphics card must both finish inside a single refresh, which is too tight above 144 Hz.
 pub fn frames_in_flight(hz: f64) -> u32 {
@@ -65,6 +71,13 @@ mod tests {
                 last = t;
             }
         }
+    }
+
+    #[test]
+    fn a_screen_that_does_not_say_its_rate_still_has_a_time_for_every_frame() {
+        assert_eq!([None, Some(0), Some(1000), Some(59_940), Some(144_000)].map(screen_rate), [60.0, 60.0, 60.0, 59.94, 144.0]);
+        let mut p = Pacer::default();
+        assert!((0..9).all(|i| p.next(i as f64, 1.0 / screen_rate(Some(0))).is_finite()));
     }
 
     #[test]

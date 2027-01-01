@@ -24,6 +24,8 @@ public static class Focus {
         Thread.Sleep(60);
         for (int i = keys.Length; i-- > 0;) keybd_event(keys[i], 0, 2, UIntPtr.Zero);
     }
+    public static void Down(byte key) { keybd_event(key, 0, 0, UIntPtr.Zero); }
+    public static void Up(byte key) { keybd_event(key, 0, 2, UIntPtr.Zero); }
     // Over the whole screen, as a game or a film is. It stays where it is among the others.
     public static void Fill(IntPtr w) { SetWindowPos(w, IntPtr.Zero, 0, 0, W, H, 0x0014); }
     // Tell a window that it is active and has the keyboard, though it is behind another one
@@ -77,8 +79,14 @@ try {
     Start-Sleep 3
     Save-Screen '1-guide'
     Assert-Pads 'With the Guide over the other program' $true
-    [Focus]::Press(0x0D) # The first row goes back to it.
-    Start-Sleep 3
+    # The first row goes back to it, but not before the key is up. The other program would take it for its own.
+    [Focus]::Down(0x0D)
+    Start-Sleep -Milliseconds 1200
+    Assert-Front 'While the key that goes back is down' 'rx360'
+    [Focus]::Up(0x0D)
+    Start-Sleep -Milliseconds 700
+    Assert-Front 'Once it is up' 'notepad'
+    Start-Sleep 2
     Save-Screen '2-back'
     Assert-Pads 'After going back to the other program' $false
     [Focus]::Press(0x11, 0x12, 0x47)

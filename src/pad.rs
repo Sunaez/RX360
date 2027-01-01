@@ -32,6 +32,11 @@ pub struct Snap {
 }
 
 impl Snap {
+    /// Whether a button is down that a game would take for its own when it comes to the front.
+    pub fn holds(&self) -> bool {
+        self.buttons & !GUIDE != 0
+    }
+
     /// Whether anyone does anything with it that a program could take for a button.
     #[cfg(any(windows, test))]
     pub fn pressed(&self) -> bool {

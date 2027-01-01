@@ -3,6 +3,18 @@
 What is under a version here is what its release says on GitHub. A version without a section here lists its commits
 there instead.
 
+## 0.9.5
+
+- **The time of a song in the Guide no longer jumps** back and forth between two seconds. It goes as fast as the clock.
+- **The song that plays is always on the dashboard.** It stays while the next one loads, and no longer goes back and forth
+  between two players. RX360 also keeps up with it while you use another program next to it. A song from a browser has the large
+  tile also if Liner is not installed, and goes to the tile of its website if the title of the window tells which one it is. A
+  song that is paused stays on the tile of its service, which says so.
+- **The battery of a controller is only full and charging if it is.** Windows says that of every controller that has its own
+  receiver in a USB port. RX360 shows no battery for those now, as nobody knows it. It asks the GameSir Cyclone 2 itself.
+- **Going back to a game or app no longer presses something in it.** It came to the front while A was still down, and took that
+  for its own. RX360 now waits until you let go of the button, for everything it opens or goes back to.
+
 ## 0.9.4
 
 - **Every press of the Guide button counts**, however fast they come. Those within a third of a second of the last one, and

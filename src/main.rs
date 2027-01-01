@@ -59,7 +59,7 @@ use lists::{File, Keys};
 use render::{Fit, Renderer};
 use state::{Action, Effect, Hit, Layout, Own, Place, Settings, State, Wake, What};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
     sync::{
@@ -324,6 +324,11 @@ struct App {
     overlay_focus: bool,
     /// When games are to stand still, or to go on.
     hold: Option<(f64, bool)>,
+    /// What is to happen once no button is down any more.
+    later: Vec<Effect>,
+    release: input::Release,
+    /// The keys and buttons of the mouse that are down in one of the windows.
+    keys: HashSet<input::Key>,
     /// What was in front when the Guide opened.
     front: Option<platform::Front>,
     /// Nothing of the launcher can be seen, so nothing needs drawing.
@@ -344,7 +349,7 @@ struct App {
     placed: Option<f64>,
     media: mpsc::Sender<media::Ask>,
     /// Whether it is asked what is playing.
-    watching: bool,
+    watching: media::Pace,
     startup: mpsc::Sender<platform::AtStart>,
     saver: saver::Saver,
     clock_due: f64,
@@ -791,6 +796,7 @@ impl App {
         let open = recall::running(&now.windows, &self.state.games, &self.state.apps, &mut self.launches, now.steam);
         let asking = self.launches.last().and_then(|l| recall::asking(&now.windows, l));
         let open = still_there(open, &self.state.live.open, &platform::held());
+        self.state.live.titles = recall::titles(&now.windows);
         self.state.set_open(open, asking, now.front.is_some(), t);
         if let Some(w) = now.front.filter(|_| self.settled) {
             self.state.used(w);
@@ -933,6 +939,10 @@ impl App {
         (self.main_focus, self.overlay_focus) = (main, overlay);
         self.settled |= main;
         self.pads.tell_focus(has);
+        if !has {
+            // Nobody tells when they go up in another program.
+            self.keys.clear();
+        }
         if had != has {
             self.hold_games(has);
         }
@@ -990,12 +1000,25 @@ impl App {
         platform::covered_by(self.gfx.as_ref().map_or(0, |g| platform::handle(&g.main.window)), &windows)
     }
 
-    /// Ask what is playing only while it can be seen: in the Guide, and around the music on the dashboard.
+    /// Whether anyone can see the dashboard, also if they are busy with something next to it.
+    fn in_view(&self) -> bool {
+        let there = !self.hidden && !self.state.away && self.gfx.as_ref().is_some_and(|g| g.main.window.is_minimized() != Some(true));
+        there && (self.main_focus || !self.state.playing_in_front(platform::in_front) && self.covering_window().is_none())
+    }
+
+    /// Ask what is playing only while it can be seen: often in the Guide and around the music on the dashboard, and now and
+    /// then in the rest of it, so that it is right when someone gets there.
     fn watch_song(&mut self) {
-        let on = self.state.guide.is_some() || self.main_focus && self.state.wants_song();
-        if on != self.watching {
-            self.watching = on;
-            let _ = self.media.send(media::Ask::Watch(on));
+        let pace = if self.state.guide.is_some() || self.main_focus && self.state.wants_song() {
+            media::Pace::Often
+        } else if self.in_view() {
+            media::Pace::Now
+        } else {
+            media::Pace::Off
+        };
+        if pace != self.watching {
+            self.watching = pace;
+            let _ = self.media.send(media::Ask::Watch(pace));
         }
     }
 
@@ -1025,7 +1048,7 @@ impl App {
         if matches!(a, Action::Guide | Action::Power) {
             // Nothing is drawn while minimised, so an earlier close may still be waiting.
             self.state.tick(now);
-            self.effects(el);
+            self.carry_out(el, true);
             self.state.dark = platform::dark_apps();
             if a == Action::Guide && self.state.join_insists() {
                 self.state.put_off_joining();
@@ -1036,7 +1059,7 @@ impl App {
                 self.come(who);
             }
             if a == Action::Guide { self.state.guide_press(!self.main_focus, now) } else { self.state.power_press(!self.main_focus, now) }
-        } else {
+        } else if self.later.is_empty() {
             self.state.input(a, now);
         }
         self.after(el);
@@ -1074,8 +1097,30 @@ impl App {
     }
 
     fn effects(&mut self, el: &ActiveEventLoop) {
-        for e in self.state.take_effects() {
+        self.carry_out(el, false);
+    }
+
+    /// Do what was decided. What gives way to another program waits until no button is down, and everything after it waits
+    /// with it, unless it has to be done `at_once`.
+    fn carry_out(&mut self, el: &ActiveEventLoop, mut at_once: bool) {
+        if at_once {
+            self.release = Default::default();
+        }
+        let mut all = std::mem::take(&mut self.later);
+        all.extend(self.state.take_effects());
+        let mut all = all.into_iter();
+        while let Some(e) = all.next() {
             let now = self.now();
+            if !at_once && e.gives_way() {
+                if self.release.waits(input::down() || !self.keys.is_empty(), now) {
+                    for e in std::iter::once(e).chain(all) {
+                        if let Effect::Play(s) = e { drop(self.sounds.send(audio::Order::Play(s))) } else { self.later.push(e) }
+                    }
+                    return;
+                }
+                // The rest belongs to it.
+                at_once = true;
+            }
             match e {
                 Effect::Play(s) => drop(self.sounds.send(audio::Order::Play(s))),
                 Effect::Listen => drop(self.sounds.send(audio::Order::Listen)),
@@ -2259,8 +2304,14 @@ impl ApplicationHandler<Msg> for App {
                     s
                 });
                 let now = self.now();
+                let changed = self.state.set_player(song, volume, now);
+                if changed {
+                    let tile = self.state.layout.tabs.iter().flat_map(|t| &t.tiles).find(|t| self.state.song_on(t).is_some());
+                    // installer/song.ps1 reads this.
+                    note!(Debug, "media", "a tile shows the song"; tile = tile.map_or("", |t| &t.id));
+                }
                 // The Guide also shows how far it is.
-                if self.state.set_player(song, volume, now) || self.state.guide.is_some() {
+                if changed || self.state.guide.is_some() {
                     self.redraw();
                 }
             }
@@ -2348,6 +2399,16 @@ impl ApplicationHandler<Msg> for App {
             return;
         }
         let overlay = pane == Pane::Guide;
+        let key = match &ev {
+            WindowEvent::KeyboardInput { event, .. } => Some((input::Key::Board(event.physical_key), event.state)),
+            WindowEvent::MouseInput { button, state, .. } => Some((input::Key::Mouse(*button), *state)),
+            _ => None,
+        };
+        match key {
+            Some((k, ElementState::Pressed)) => _ = self.keys.insert(k),
+            Some((k, ElementState::Released)) => _ = self.keys.remove(&k),
+            None => {}
+        }
         match ev {
             WindowEvent::CloseRequested if overlay => self.act(Action::Back, el),
             // Settings > Exit still turns it off.
@@ -2479,6 +2540,9 @@ impl ApplicationHandler<Msg> for App {
             self.hold = None;
             if on { platform::hold(&self.state.to_hold()) } else { platform::let_go() }
         }
+        if !self.later.is_empty() {
+            self.after(el);
+        }
         if self.state.asked.is_some() {
             self.ask_for_game(el);
         }
@@ -2513,6 +2577,9 @@ impl ApplicationHandler<Msg> for App {
         }
         if self.state.asked.is_some() {
             next = next.min(now + 0.25);
+        }
+        if !self.later.is_empty() {
+            next = next.min(now + 0.008);
         }
         if let Some(t) = self.placed {
             next = next.min(t + 1.01);
@@ -2732,6 +2799,9 @@ fn main() {
         covering: false,
         overlay_focus: false,
         hold: None,
+        later: vec![],
+        release: Default::default(),
+        keys: Default::default(),
         front: None,
         hidden: background,
         booting: has("--boot"),
@@ -2742,7 +2812,7 @@ fn main() {
         adding: false,
         placed: None,
         media,
-        watching: false,
+        watching: Default::default(),
         startup,
         saver,
         clock_due: 0.0,

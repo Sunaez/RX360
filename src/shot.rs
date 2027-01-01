@@ -379,6 +379,12 @@ pub fn run(args: &[String]) -> Res<()> {
                 s.set_player(Some(song), Some((0.45, false)), t);
                 continue;
             }
+            // The song is paused.
+            "paused" => {
+                let song = s.player.song.clone().map(|p| crate::guide::Song { playing: false, ..p });
+                s.set_player(song, Some((0.45, false)), t);
+                continue;
+            }
             "release" => {
                 s.update.installed = true;
                 s.update_event(crate::update::Event::Latest(Some("99.0.0".into())), true, t);

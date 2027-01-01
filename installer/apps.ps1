@@ -59,7 +59,8 @@ if ($what.Old) {
     if ((Find-It).DisplayVersion -ne $what.Old) { throw 'The old version was not installed' }
 }
 $null = New-Item -ItemType Directory -Force $home360
-@{ start_section = $what.Section } | ConvertTo-Json | Set-Content "$home360\settings.json"
+# A build says that it is 0.9.0, and the notice that there is a newer one would take the first key.
+@{ start_section = $what.Section; check_updates = $false } | ConvertTo-Json | Set-Content "$home360\settings.json"
 $rx = Start-Process (Resolve-Path $New).Path '--debug' -PassThru
 try {
     $began = Get-Date
@@ -71,7 +72,18 @@ try {
     foreach ($key in $what.Ask) { Save-Screen "1-tile"; [Keys]::Press($key); Start-Sleep 2 }
     Save-Screen '2-question'
     $opened = @(Get-Content $log | Where-Object { $_ -match '"opening something"' })
-    if ($opened -or [Keys]::Front() -ne $rx.Id) { throw "Something was opened without a question, and $(Front-Name) is in front" }
+    if ($opened -or [Keys]::Front() -ne $rx.Id) {
+        # Who started it, and when.
+        $all = Get-CimInstance Win32_Process
+        $it = $all | Where-Object ProcessId -eq ([Keys]::Front())
+        for ($i = 0; $it -and $i -lt 4; $i++) {
+            Say "In front: $($it.Name) since $($it.CreationDate.ToString('HH:mm:ss')), with $($it.CommandLine)"
+            $it = $all | Where-Object ProcessId -eq $it.ParentProcessId
+        }
+        Say "RX360 is $($rx.Id) since $($rx.StartTime.ToString('HH:mm:ss')), and opened $($opened.Count)"
+        Get-Content $log | Select-Object -Last 60 | ForEach-Object { Write-Host $_ }
+        throw "Something was opened without a question, and $(Front-Name) is in front"
+    }
     foreach ($key in $what.Yes) { [Keys]::Press($key); Start-Sleep 1 }
     $start = Get-Date
     Start-Sleep 2
@@ -92,6 +104,7 @@ try {
     if (Test-Path $log) { Get-Content $log | Where-Object { $_ -match ' (liner|youtube|play|focus) ' } | ForEach-Object { Write-Host $_ } }
     $threats = @(Get-MpThreatDetection -ErrorAction Ignore)
     Say "Defender found: $($threats.Count)"
+    $threats | ForEach-Object { Say "$((Get-MpThreat -ThreatID $_.ThreatID -ErrorAction Ignore).ThreatName) ($($_.ThreatID)) in $($_.Resources)" }
     $threats | Format-List | Out-String | Write-Host
     if ($rx -and -not $rx.HasExited) { $rx | Stop-Process -Force }
     Get-Process $what.Name -ErrorAction Ignore | Stop-Process -Force

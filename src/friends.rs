@@ -37,7 +37,7 @@ pub enum Stage {
     Failed(&'static str),
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Friends {
     pub online: Vec<Friend>,
     pub total: usize,

@@ -310,7 +310,7 @@ impl Client {
     /// A picture of an Xbox 360 game. Those without one of their own have a green one with "Xbox LIVE" on it.
     fn of_xbox(&self, id: u32, name: &str, to: &Path) -> Result<PathBuf, Fail> {
         let p = self.save(&[format!("{}/titles/{id:08X}/artwork/{name}.jpg", self.sites.xbox)], to)?;
-        let sum = fs::read(&p).map(|b| format!("{:x}", sha2::Sha256::digest(b))).unwrap_or_default();
+        let sum = fs::read(&p).map(|b| sha2::Sha256::digest(b).iter().map(|b| format!("{b:02x}")).collect::<String>()).unwrap_or_default();
         if NO_BOX.contains(&&*sum) {
             let _ = fs::remove_file(p);
             return Err(Fail::Missing);

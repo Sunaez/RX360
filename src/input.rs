@@ -1,14 +1,14 @@
-//! Reads controllers on their own threads: Xbox 360 and compatible ones through XInput, others
-//! (PlayStation, Switch) through gilrs.
+//! Reads controllers on their own threads: Xbox 360 and compatible ones through XInput, and any other through
+//! gilrs, which is only for those who have no controller of the first kind.
 use crate::{
-    pad::{Pad, Pads, Snap, bit},
+    pad::{Battery, Pad, Pads, Snap, bit},
     state::Action,
 };
-use gilrs::{Axis, Button, Gilrs};
+use gilrs::{Axis, Button, Gilrs, PowerInfo};
 use std::{
     collections::HashMap,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, AtomicU8, Ordering},
     },
     time::{Duration, Instant},
@@ -17,12 +17,45 @@ use std::{
 pub enum Event {
     /// What was pressed, and the number of the controller, from 1 to 8.
     Action(Action, u8),
-    /// A controller was plugged in or out, or its battery changed.
-    Pads(Pads),
+    /// A controller was plugged in or out, or its battery changed. The second is whether these are the ones of
+    /// Windows, which Xenia knows by the same numbers.
+    Pads(Pads, bool),
     /// Whether the controller that was to be turned off is off.
     #[cfg_attr(not(windows), allow(dead_code))]
     Off(bool),
 }
+
+/// The controller on which something was pressed last, wherever that went. Zero is none so far.
+static LAST: AtomicU8 = AtomicU8::new(0);
+/// A button is down on one of them.
+static TOUCHED: AtomicBool = AtomicBool::new(false);
+/// The controllers that were there last, a bit for each.
+#[cfg(windows)]
+static THERE: AtomicU8 = AtomicU8::new(0);
+
+/// See now who presses something. While a game has the controllers, they are only looked at now and then.
+pub fn look() {
+    #[cfg(windows)]
+    if let Some(xi) = crate::platform::XInput::load() {
+        let there = THERE.load(Ordering::Relaxed);
+        for i in (0..4u8).filter(|i| there & 1 << i != 0) {
+            if xi.read(i.into()).is_some_and(|s| s.buttons != 0) {
+                LAST.store(i + 1, Ordering::Relaxed);
+            }
+        }
+    }
+}
+
+/// The number of the controller on which something was pressed last, also if that was in a game.
+pub fn last() -> Option<u8> {
+    Some(LAST.load(Ordering::Relaxed)).filter(|n| *n != 0)
+}
+pub fn touched() -> bool {
+    TOUCHED.load(Ordering::Relaxed)
+}
+
+/// No controller has this number.
+const ANY: u8 = u8::MAX;
 
 #[derive(Clone, Default)]
 pub struct Shared {
@@ -30,10 +63,40 @@ pub struct Shared {
     pub live: Arc<AtomicBool>,
     /// The controllers that XInput sees, a bit for each.
     xinput: Arc<AtomicU8>,
-    /// How many others there are.
+    /// How many others there are, which only count while there is no Xbox one.
     others: Arc<AtomicU8>,
-    /// Turn off the controller that was used last.
-    off: Arc<AtomicBool>,
+    /// Turn off the controller with this number, or the one that was used last. Zero is none.
+    off: Arc<AtomicU8>,
+    found: Arc<Mutex<Found>>,
+}
+
+/// Which of the two threads knows of a controller.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum By {
+    #[cfg_attr(not(windows), allow(dead_code))]
+    XInput,
+    Others,
+}
+
+/// What each thread has found, once it has looked, and what was told of that.
+#[derive(Default)]
+struct Found {
+    by: [Option<Pads>; 2],
+    told: Option<(Pads, By)>,
+}
+
+impl Found {
+    /// The controllers that can be used, if that is news. Others only count while there is no Xbox one. Before both
+    /// threads have looked that is not known, and those that are there from the start are to be known all at once.
+    fn put(&mut self, by: By, pads: Pads) -> Option<(Pads, By)> {
+        self.by[by as usize] = Some(pads);
+        let all = match self.by {
+            [Some(xinput), _] if xinput.iter().any(Option::is_some) => (xinput, By::XInput),
+            [Some(_), Some(others)] => (others, By::Others),
+            _ => return None,
+        };
+        (self.told.replace(all) != Some(all)).then_some(all)
+    }
 }
 
 impl Shared {
@@ -44,12 +107,19 @@ impl Shared {
     }
 
     /// Returns false if no controller is there that could be turned off. Otherwise an event tells how it went.
-    pub fn turn_off(&self) -> bool {
+    pub fn turn_off(&self, pad: Option<u8>) -> bool {
         let there = self.xinput.load(Ordering::Relaxed) != 0;
         if there {
-            self.off.store(true, Ordering::Relaxed);
+            self.off.store(pad.unwrap_or(ANY), Ordering::Relaxed);
         }
         there
+    }
+
+    /// Returns false once the app has closed.
+    fn tell(&self, by: By, pads: Pads, send: &impl Fn(Event) -> bool) -> bool {
+        // Kept locked while sending, so that the newest is told last.
+        let mut found = self.found.lock().unwrap();
+        found.put(by, pads).is_none_or(|(all, by)| send(Event::Pads(all, by == By::XInput)))
     }
 }
 
@@ -60,6 +130,8 @@ pub fn start(shared: Shared, send: impl Fn(Event) -> bool + Clone + Send + 'stat
         let (shared, send) = (shared.clone(), send.clone());
         std::thread::spawn(move || xinput(shared, send));
     }
+    #[cfg(not(windows))]
+    shared.tell(By::XInput, Pads::default(), &send);
     std::thread::spawn(move || others(shared, send));
 }
 
@@ -91,46 +163,84 @@ fn snapshot(p: &gilrs::Gamepad) -> Snap {
     }
 }
 
-/// Windows shows an Xbox controller to both threads. Leave it to XInput, or every press would count twice.
-fn is_ours(vendor: Option<u16>, xinput: bool) -> bool {
-    const SONY: u16 = 0x054c;
-    const NINTENDO: u16 = 0x057e;
-    !xinput || matches!(vendor, Some(SONY | NINTENDO))
-}
-
 /// The first number that is free, counting from 1. `taken` has a bit for each that is not.
-/// XInput's controllers keep the numbers Windows gives them, and the others get what is left.
 fn free_number(taken: u8) -> u8 {
     (taken.trailing_ones() as u8 + 1).min(8)
 }
 
-/// Sleeps until a controller does something.
+/// In the steps that XInput has, too.
+fn battery(p: PowerInfo) -> Battery {
+    match p {
+        PowerInfo::Unknown => Battery::Unknown,
+        PowerInfo::Wired | PowerInfo::Charging(_) | PowerInfo::Charged => Battery::Wired,
+        PowerInfo::Discharging(n) => Battery::Level(match n {
+            0..=5 => 0,
+            6..=20 => 1,
+            21..=70 => 2,
+            _ => 3,
+        }),
+    }
+}
+
+/// How long it may take until all controllers are found that are there from the start.
+const SETTLING: f64 = 2.0;
+
+/// Sleeps until a controller does something, and looks now and then which ones there are.
 fn others(shared: Shared, send: impl Fn(Event) -> bool) {
     let mut gilrs = match Gilrs::new() {
         Ok(g) => g,
-        Err(e) => return crate::note!(Warn, "input", "controllers cannot be used"; error = e),
+        Err(e) => {
+            shared.tell(By::Others, Pads::default(), &send);
+            return crate::note!(Warn, "input", "controllers cannot be used"; error = e);
+        }
     };
     let t0 = Instant::now();
     let mut pads: HashMap<gilrs::GamepadId, (Pad, u8)> = HashMap::new();
+    // Their batteries by number, and when to look at them again.
+    let mut batteries = Pads::default();
+    let mut check = SETTLING;
     loop {
-        let wait = pads.values().any(|p| p.0.repeating()).then_some(Duration::from_millis(8));
+        let now = t0.elapsed().as_secs_f64();
+        let wait = if pads.values().any(|p| p.0.repeating()) {
+            Some(Duration::from_millis(8))
+        } else if now < SETTLING {
+            Some(Duration::from_secs_f64(SETTLING - now + 0.01))
+        } else {
+            // An Xbox controller may take the number of one of these without any of them being touched.
+            (!pads.is_empty()).then_some(Duration::from_secs(1))
+        };
         gilrs.next_event_blocking(wait);
         while gilrs.next_event().is_some() {}
         let live = shared.live.load(Ordering::Relaxed);
-        let windows = shared.xinput.load(Ordering::Relaxed);
-        let xinput = windows != 0;
+        // Windows shows an Xbox controller to both threads, and a PlayStation one that a program makes into an
+        // Xbox one is there a second time. Every press would count twice, the second time as a guest's.
+        if shared.xinput.load(Ordering::Relaxed) != 0 {
+            pads.clear();
+            batteries = Pads::default();
+            if !shared.tell(By::Others, batteries, &send) {
+                return;
+            }
+            continue;
+        }
         pads.retain(|id, _| gilrs.connected_gamepad(*id).is_some());
         let mut open = true;
-        for (id, p) in gilrs.gamepads().filter(|(_, p)| is_ours(p.vendor_id(), xinput)) {
-            let taken = pads.iter().filter(|(other, _)| **other != id).fold(windows, |n, (_, p)| n | 1 << (p.1 - 1));
+        for (id, p) in gilrs.gamepads() {
+            let taken = pads.values().fold(0, |n, p| n | 1 << (p.1 - 1));
             let (pad, number) = pads.entry(id).or_insert_with(|| (Pad::default(), free_number(taken)));
-            // An Xbox controller that came later may have been given this one's number.
-            if windows & 1 << (*number - 1) != 0 {
-                *number = free_number(taken);
-            }
             pad.update(&snapshot(&p), t0.elapsed().as_secs_f64(), live, |a| open &= send(Event::Action(a, *number)));
         }
         shared.others.store(pads.len() as u8, Ordering::Relaxed);
+        let now = t0.elapsed().as_secs_f64();
+        let there = |n: usize| pads.values().any(|p| p.1 as usize == n + 1);
+        let changed = (0..batteries.len()).any(|n| batteries[n].is_some() != there(n));
+        if now >= SETTLING && (changed || now >= check) {
+            check = now + 30.0;
+            batteries = Pads::default();
+            for (id, p) in &pads {
+                batteries[p.1 as usize - 1] = gilrs.connected_gamepad(*id).map(|g| battery(g.power_info()));
+            }
+            open &= shared.tell(By::Others, batteries, &send);
+        }
         if !open {
             return;
         }
@@ -139,13 +249,16 @@ fn others(shared: Shared, send: impl Fn(Event) -> bool) {
 
 #[cfg(windows)]
 fn xinput(shared: Shared, send: impl Fn(Event) -> bool) {
-    use crate::{pad::Battery, platform::XInput};
-    let Some(xi) = XInput::load() else { return crate::note!(Warn, "input", "XInput is not available") };
+    use crate::platform::XInput;
+    let Some(xi) = XInput::load() else {
+        shared.tell(By::XInput, Pads::default(), &send);
+        return crate::note!(Warn, "input", "XInput is not available");
+    };
     let t0 = Instant::now();
     let mut pads: [Pad; 4] = Default::default();
     let mut last: [Option<Snap>; 4] = [None; 4];
     let mut known: Option<Pads> = None;
-    let mut batteries: Pads = [None; 4];
+    let mut batteries = Pads::default();
     let (mut look, mut check, mut active) = (0.0, 0.0, 0.0);
     // The controller that did something last, and one that was told to turn off, with the time it has for that.
     let mut used = None;
@@ -169,6 +282,9 @@ fn xinput(shared: Shared, send: impl Fn(Event) -> bool) {
                     if last[i].as_ref() != Some(s) {
                         active = now;
                     }
+                    if s.buttons != 0 {
+                        LAST.store(i as u8 + 1, Ordering::Relaxed);
+                    }
                     pads[i].update(s, now, live, |a| {
                         used = Some(i);
                         open &= send(Event::Action(a, i as u8 + 1));
@@ -182,9 +298,11 @@ fn xinput(shared: Shared, send: impl Fn(Event) -> bool) {
             }
             last[i] = snap;
         }
-        if shared.off.swap(false, Ordering::Relaxed) {
+        TOUCHED.store(last.iter().flatten().any(Snap::pressed), Ordering::Relaxed);
+        let off = shared.off.swap(0, Ordering::Relaxed);
+        if off != 0 {
             // With nothing but a mouse used so far, it is the first one there is.
-            let i = used.filter(|&i| last[i].is_some()).or_else(|| last.iter().position(Option::is_some));
+            let i = (off <= 4).then(|| usize::from(off) - 1).or(used).filter(|&i| last[i].is_some()).or_else(|| last.iter().position(Option::is_some));
             match i.filter(|&i| batteries[i] != Some(Battery::Wired) && xi.turn_off(i as u32)) {
                 Some(i) => leaving = Some((i, now + 3.0)),
                 None => open &= send(Event::Off(false)),
@@ -197,7 +315,9 @@ fn xinput(shared: Shared, send: impl Fn(Event) -> bool) {
             leaving = None;
             open &= send(Event::Off(last[i].is_none()));
         }
-        shared.xinput.store(last.iter().enumerate().fold(0, |n, (i, s)| n | (s.is_some() as u8) << i), Ordering::Relaxed);
+        let there = last.iter().enumerate().fold(0, |n, (i, s)| n | (s.is_some() as u8) << i);
+        shared.xinput.store(there, Ordering::Relaxed);
+        THERE.store(there, Ordering::Relaxed);
         if now >= check {
             check = now + 30.0;
             for i in 0..4 {
@@ -206,7 +326,7 @@ fn xinput(shared: Shared, send: impl Fn(Event) -> bool) {
         }
         if known != Some(batteries) {
             known = Some(batteries);
-            open &= send(Event::Pads(batteries));
+            open &= shared.tell(By::XInput, batteries, &send);
         }
         if !open {
             return;
@@ -227,14 +347,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn controllers_are_numbered_around_those_of_windows() {
+    fn controllers_get_the_first_free_number() {
         assert_eq!([0, 0b1, 0b101, 0b1111, 0b1111_1111].map(free_number), [1, 2, 2, 5, 8]);
     }
 
     #[test]
-    fn xbox_controllers_are_not_read_twice() {
-        assert!(is_ours(Some(0x045e), false) && is_ours(None, false));
-        assert!(!is_ours(Some(0x045e), true) && !is_ours(None, true));
-        assert!(is_ours(Some(0x054c), true), "a PlayStation controller beside an Xbox one still works");
+    fn other_controllers_count_only_without_an_xbox_one() {
+        let pads = |all: &[usize]| -> Pads { std::array::from_fn(|i| all.contains(&(i + 1)).then_some(Battery::Wired)) };
+        let mut f = Found::default();
+        assert_eq!(f.put(By::XInput, pads(&[])), None, "the others may be there");
+        assert_eq!(f.put(By::Others, pads(&[1, 2, 3, 4, 5])), Some((pads(&[1, 2, 3, 4, 5]), By::Others)));
+        assert_eq!(f.put(By::Others, pads(&[1, 2, 3, 4, 5])), None);
+        assert_eq!(f.put(By::XInput, pads(&[1])), Some((pads(&[1]), By::XInput)), "at once");
+        assert_eq!(f.put(By::Others, pads(&[])), None);
+        assert_eq!(f.put(By::XInput, pads(&[])), Some((pads(&[]), By::Others)), "it is gone again");
+        assert_eq!([0, 15, 50, 100].map(|n| battery(PowerInfo::Discharging(n))), [0, 1, 2, 3].map(Battery::Level));
     }
 }

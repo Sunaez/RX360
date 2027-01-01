@@ -22,7 +22,7 @@ pub enum Key {
 const BOTTOM: [(Key, usize, usize); 5] =
     [(Key::Caps, 0, 1), (Key::Symbols, 1, 2), (Key::Space, 3, 3), (Key::Delete, 6, 2), (Key::Done, 8, 2)];
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Osk {
     pub row: usize,
     /// Column out of ten, kept when passing through the wide keys.

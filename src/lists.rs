@@ -16,6 +16,7 @@ pub const ROWS: usize = 10;
 /// Friends side by side, and rows of them on screen.
 pub const FRIENDS: (usize, usize) = (3, 5);
 
+#[derive(Clone)]
 pub struct List {
     pub sel: usize,
     /// In rows.
@@ -89,6 +90,8 @@ pub enum EntryFor {
     /// Names for a theme and for a new profile.
     Theme,
     Person,
+    /// The same, in the middle of a game that asks who is playing.
+    Player,
     /// What to look for on a shelf.
     Find(Which),
     /// The gamertag in Xbox 360 games.
@@ -96,6 +99,7 @@ pub enum EntryFor {
 }
 
 /// A text box with the on-screen keyboard under it.
+#[derive(Clone)]
 pub struct Entry {
     pub what: EntryFor,
     pub text: String,
@@ -131,6 +135,7 @@ pub enum Answer {
     Ps2(crate::ps2::menu::Say),
 }
 
+#[derive(Clone)]
 pub struct Question {
     pub title: String,
     pub text: String,
@@ -530,6 +535,7 @@ impl State {
                 self.fx.push(Effect::SaveLook(Box::new(look)));
             }
             EntryFor::Person => self.named_person(text, now),
+            EntryFor::Player => self.fx.push(Effect::AddPlayer(text)),
             EntryFor::Rename { app, target } => {
                 let list = if app { &mut self.apps } else { &mut self.games };
                 let mut old = String::new();

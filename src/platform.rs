@@ -96,10 +96,14 @@ pub fn open(target: &str, args: &str) -> io::Result<()> {
     Ok(())
 }
 
-/// Start a program with these arguments, and keep hold of it to know when it ends.
-pub fn run(program: &std::path::Path, args: &[String]) -> io::Result<std::process::Child> {
+/// Start a program with these arguments, and keep hold of it to know when it ends. What it says can be read, if
+/// that is wanted, and then has to be.
+pub fn run(program: &std::path::Path, args: &[String], listen: bool) -> io::Result<std::process::Child> {
     let mut c = std::process::Command::new(program);
     c.args(args).current_dir(program.parent().unwrap_or(std::path::Path::new(".")));
+    if listen {
+        c.stdout(std::process::Stdio::piped());
+    }
     #[cfg(windows)]
     // SAFETY: takes a number and nothing else.
     unsafe {
@@ -276,6 +280,27 @@ pub fn front() -> Option<Front> {
     }
 }
 
+/// Whether the program of a window is in front. With nothing in front, Windows is on the way from one to another.
+#[cfg(windows)]
+pub fn in_front(window: isize) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    // A game may have more windows than are known, or a new one since.
+    let program = |w| {
+        let mut pid = 0;
+        // SAFETY: Windows checks the handle, and the number is ours.
+        unsafe { GetWindowThreadProcessId(w, &mut pid) };
+        pid
+    };
+    // SAFETY: no pointers involved.
+    let front = unsafe { GetForegroundWindow() };
+    front.is_null() || front as isize == window || program(front) != 0 && program(front) == program(window as _)
+}
+
+#[cfg(not(windows))]
+pub fn in_front(_: isize) -> bool {
+    true
+}
+
 /// Whether Windows animates this window when it opens, closes or is minimised.
 #[cfg(windows)]
 pub fn animate(w: &winit::window::Window, on: bool) {
@@ -287,6 +312,22 @@ pub fn animate(w: &winit::window::Window, on: bool) {
 
 #[cfg(not(windows))]
 pub fn animate(_: &winit::window::Window, _: bool) {}
+
+/// The window never gets the focus, and clicks go to whatever is behind it.
+#[cfg(windows)]
+pub fn let_through(w: &winit::window::Window) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    let w = handle(w) as _;
+    // SAFETY: the window is ours. One with these styles is only shown once it has been told how opaque it is.
+    unsafe {
+        let styles = GetWindowLongPtrW(w, GWL_EXSTYLE);
+        SetWindowLongPtrW(w, GWL_EXSTYLE, styles | (WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE) as isize);
+        SetLayeredWindowAttributes(w, 0, 255, LWA_ALPHA);
+    }
+}
+
+#[cfg(not(windows))]
+pub fn let_through(_: &winit::window::Window) {}
 
 /// Go a little ahead of the other programs that start when the user signs in, or back in line.
 #[cfg(windows)]
@@ -303,6 +344,8 @@ pub fn hurry(_: bool) {}
 /// program in the background, unless it shares its input state with the one in front.
 #[cfg(windows)]
 pub fn take_front(w: &winit::window::Window) {
+    // A game that was on its way to the front just now is not any more.
+    RESUMED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     to_front(handle(w) as _);
 }
 
@@ -319,8 +362,10 @@ fn to_front(hwnd: windows_sys::Win32::Foundation::HWND) {
             return;
         }
         let us = GetCurrentThreadId();
-        let them = if front.is_null() { 0 } else { GetWindowThreadProcessId(front, std::ptr::null_mut()) };
-        let joined = them != 0 && them != us && AttachThreadInput(us, them, 1) != 0;
+        let mut program = 0;
+        let them = if front.is_null() { 0 } else { GetWindowThreadProcessId(front, &mut program) };
+        // One that stands still would keep us waiting with it.
+        let joined = them != 0 && !is_held(program) && them != us && AttachThreadInput(us, them, 1) != 0;
         BringWindowToTop(hwnd);
         SetForegroundWindow(hwnd);
         SetFocus(hwnd);
@@ -542,6 +587,10 @@ pub fn steam_user() -> Option<u64> {
     crate::library::last_user(&std::fs::read_to_string(steam_dir()?.join("config/loginusers.vdf")).ok()?)
 }
 
+/// Goes up with everything that is put in front, as only the last of them should stay there.
+#[cfg(windows)]
+static RESUMED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 /// Bring back a window, even one that was minimised or left behind other windows, and see to it that
 /// it stays: when the Guide's window goes, Windows may put the dashboard in front instead.
 #[cfg(windows)]
@@ -560,6 +609,8 @@ pub fn resume(window: isize) {
             }
         }
     }
+    use std::sync::atomic::Ordering::Relaxed;
+    let turn = RESUMED.fetch_add(1, Relaxed) + 1;
     // At once, while this program is in front and so may choose what comes next.
     go(window, false);
     if is_desktop(window) {
@@ -569,6 +620,10 @@ pub fn resume(window: isize) {
         let mut held = 0;
         for i in 0..30 {
             std::thread::sleep(std::time::Duration::from_millis(50));
+            // There is a Guide again, or another game.
+            if RESUMED.load(Relaxed) != turn {
+                return;
+            }
             // SAFETY: no pointers but our own.
             let (front, ours) = unsafe {
                 if IsWindow(window as _) == 0 {
@@ -622,6 +677,157 @@ pub fn close(windows: &[isize]) -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::{IsWindow, PostMessageW, WM_CLOSE};
     // SAFETY: Windows checks the handles.
     windows.iter().fold(true, |ok, &w| unsafe { IsWindow(w as _) == 0 || PostMessageW(w as _, WM_CLOSE, 0, 0) != 0 } && ok)
+}
+
+/// Presses keys in the window of a Xenia, wherever the keyboard is.
+pub struct Keys(pub isize);
+
+impl crate::xbox::signin::Window for Keys {
+    fn press(&mut self, k: crate::xbox::signin::Key) -> bool {
+        press(self.0, k)
+    }
+
+    #[cfg(windows)]
+    fn picture(&mut self) {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SMTO_NORMAL, SendMessageTimeoutW, WM_NULL};
+        // Longer than there is between two pictures on most screens. If it draws one now, it answers after that.
+        std::thread::sleep(std::time::Duration::from_millis(18));
+        // SAFETY: Windows checks the handle, and nothing is asked for.
+        unsafe { SendMessageTimeoutW(self.0 as _, WM_NULL, 0, 0, SMTO_NORMAL, 1000, std::ptr::null_mut()) };
+    }
+
+    #[cfg(not(windows))]
+    fn picture(&mut self) {}
+}
+
+/// Press a key in a window. Returns false if it is gone.
+#[cfg(windows)]
+fn press(window: isize, key: crate::xbox::signin::Key) -> bool {
+    use crate::xbox::signin::Key;
+    use windows_sys::Win32::UI::{
+        Input::KeyboardAndMouse::{MAPVK_VK_TO_VSC, MapVirtualKeyW, VK_DOWN, VK_END, VK_HOME, VK_LEFT, VK_RETURN, VK_RIGHT, VK_TAB},
+        WindowsAndMessaging::{IsWindow, PostMessageW, WM_CHAR, WM_KEYDOWN, WM_KEYUP},
+    };
+    let (vk, far) = match key {
+        Key::Home => (VK_HOME, true),
+        Key::End => (VK_END, true),
+        Key::Left => (VK_LEFT, true),
+        Key::Right => (VK_RIGHT, true),
+        Key::Down => (VK_DOWN, true),
+        Key::Tab => (VK_TAB, false),
+        Key::Enter => (VK_RETURN, false),
+        // SAFETY: Windows checks the handle.
+        Key::Char(c) => return c.encode_utf16(&mut [0; 2]).iter().all(|&u| unsafe { IsWindow(window as _) != 0 && PostMessageW(window as _, WM_CHAR, u as usize, 1) != 0 }),
+    };
+    // SAFETY: as above.
+    unsafe {
+        // Pressed once, its place on the keyboard, and whether it is one of those beside the numbers.
+        let is = 1 | (MapVirtualKeyW(vk.into(), MAPVK_VK_TO_VSC) as isize) << 16 | isize::from(far) << 24;
+        IsWindow(window as _) != 0 && PostMessageW(window as _, WM_KEYDOWN, vk.into(), is) != 0 && PostMessageW(window as _, WM_KEYUP, vk.into(), is | 0b11 << 30) != 0
+    }
+}
+
+#[cfg(not(windows))]
+fn press(_: isize, _: crate::xbox::signin::Key) -> bool {
+    false
+}
+
+/// A program that stands still: its number, a handle of it, and its windows.
+#[cfg(windows)]
+type Held = (u32, isize, Vec<isize>);
+#[cfg(windows)]
+static HELD: std::sync::Mutex<Vec<Held>> = std::sync::Mutex::new(vec![]);
+
+#[cfg(windows)]
+#[link(name = "ntdll", kind = "raw-dylib")]
+unsafe extern "system" {
+    fn NtSuspendProcess(process: windows_sys::Win32::Foundation::HANDLE) -> i32;
+    fn NtResumeProcess(process: windows_sys::Win32::Foundation::HANDLE) -> i32;
+}
+
+/// Also when a mistake somewhere else has ended the program: what stands still has to go on.
+#[cfg(windows)]
+fn all_held() -> std::sync::MutexGuard<'static, Vec<Held>> {
+    HELD.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+#[cfg(windows)]
+fn is_held(program: u32) -> bool {
+    all_held().iter().any(|h| h.0 == program)
+}
+
+/// Make the programs of these windows stand still. A game reads the controllers whether it is in front or not,
+/// and there is no other way to keep them from one.
+#[cfg(windows)]
+pub fn hold(windows: &[isize]) {
+    for &w in windows {
+        let mut pid = 0;
+        // SAFETY: Windows checks the handle.
+        unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(w as _, &mut pid) };
+        if pid != 0 && pid != std::process::id() {
+            hold_program(pid, w);
+        }
+    }
+}
+
+#[cfg(windows)]
+fn hold_program(pid: u32, window: isize) {
+    use windows_sys::Win32::{
+        Foundation::CloseHandle,
+        System::Threading::{OpenProcess, PROCESS_SUSPEND_RESUME, PROCESS_SYNCHRONIZE},
+    };
+    let mut held = all_held();
+    if let Some(h) = held.iter_mut().find(|h| h.0 == pid) {
+        if !h.2.contains(&window) {
+            h.2.push(window);
+        }
+        return;
+    }
+    // SAFETY: no pointers involved. The handle is kept until the program goes on.
+    unsafe {
+        let p = OpenProcess(PROCESS_SUSPEND_RESUME | PROCESS_SYNCHRONIZE, 0, pid);
+        // Some do not let anyone do this, such as those with protection against cheating.
+        if p.is_null() || NtSuspendProcess(p) < 0 {
+            crate::note!(Info, "play", "a game cannot be paused"; program = pid);
+            if !p.is_null() {
+                CloseHandle(p);
+            }
+            return;
+        }
+        crate::note!(Info, "play", "a game is paused"; program = pid);
+        held.push((pid, p as isize, vec![window]));
+    }
+}
+
+/// Let everything go on that stands still.
+#[cfg(windows)]
+pub fn let_go() {
+    for (pid, p, _) in all_held().drain(..) {
+        // SAFETY: the handle is ours, and is not used again.
+        let r = unsafe {
+            let r = NtResumeProcess(p as _);
+            windows_sys::Win32::Foundation::CloseHandle(p as _);
+            r
+        };
+        crate::note!(Info, "play", "a game goes on"; program = pid, result = r);
+    }
+}
+
+/// The windows of what stands still. Windows may take one for a program that hangs, and put a picture in its place.
+#[cfg(windows)]
+pub fn held() -> Vec<isize> {
+    use windows_sys::Win32::{Foundation::WAIT_TIMEOUT, System::Threading::WaitForSingleObject};
+    // SAFETY: the handles are ours, and nothing is waited for.
+    all_held().iter().filter(|h| unsafe { WaitForSingleObject(h.1 as _, 0) } == WAIT_TIMEOUT).flat_map(|h| h.2.clone()).collect()
+}
+
+#[cfg(not(windows))]
+pub fn hold(_: &[isize]) {}
+#[cfg(not(windows))]
+pub fn let_go() {}
+#[cfg(not(windows))]
+pub fn held() -> Vec<isize> {
+    vec![]
 }
 
 /// End the programs that windows belong to. Only ever done when the user has asked for just that.
@@ -1163,6 +1369,54 @@ fn pci_ids(s: &str) -> Option<(u32, u32)> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
+    use super::{held, hold_program, is_held, let_go};
+
+    /// Not a test of its own: the other program in the one below.
+    #[cfg(windows)]
+    #[test]
+    #[ignore]
+    fn something_that_counts() {
+        let Some(file) = std::env::var_os("RX360_COUNT") else { return };
+        for i in 0..400 {
+            std::fs::write(&file, i.to_string()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
+    /// Needs Windows, or Wine.
+    #[cfg(windows)]
+    #[test]
+    fn a_program_stands_still_and_goes_on() {
+        let file = std::env::temp_dir().join(format!("rx360-count-{}", std::process::id()));
+        let mut c = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["something_that_counts", "--ignored"])
+            .env("RX360_COUNT", &file)
+            .spawn()
+            .unwrap();
+        let wait = || std::thread::sleep(std::time::Duration::from_millis(400));
+        let count = || (0..50).find_map(|_| std::fs::read_to_string(&file).ok()?.parse::<u32>().ok()).unwrap_or(0);
+        (0..20).take_while(|_| count() == 0).for_each(|_| wait());
+        // Twice, as by two windows. It is only stopped once, so once is enough to let it go on.
+        hold_program(c.id(), 5);
+        hold_program(c.id(), 6);
+        wait();
+        let at = count();
+        wait();
+        assert!(at > 0 && count() == at && is_held(c.id()));
+        assert_eq!(held(), [5, 6]);
+        let_go();
+        wait();
+        assert!(count() > at && !is_held(c.id()) && held().is_empty());
+        // One that has ended while it stood still is not there any more.
+        hold_program(c.id(), 5);
+        c.kill().unwrap();
+        c.wait().unwrap();
+        assert!(held().is_empty());
+        let_go();
+        let _ = std::fs::remove_file(&file);
+    }
+
     #[test]
     fn keeps_the_settings_from_before_the_new_name() {
         let base = std::env::temp_dir().join(format!("rx360-rename-{}", std::process::id()));

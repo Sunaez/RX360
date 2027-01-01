@@ -4,11 +4,13 @@ use crate::{
     anim::{self, Ease},
     brands::brand,
     guide::{CLOSING, Control, Guide, Inner, MUSIC, OPENING, PAGES, ROWS as GUIDE_ROWS},
+    joining::COLUMNS,
     lang::tr,
     library::Game,
     looks::{self, Buttons, Corners, GuideColours, Names, Pattern, Selected},
+    notice::About,
     osk::Osk,
-    pad::Battery,
+    pad::{Battery, Pads},
     picker::{Kind as Art, LIST, Stage},
     screens,
     shelf::Which,
@@ -40,6 +42,12 @@ pub enum Kind {
     Pattern,
     /// Light on a glossy surface, with the thickness of its rim in `dir`.
     Gloss,
+    /// A ring in eight pieces. `dir` is how much it shines, and which piece has the first colour: 8 is all of them.
+    Arcs,
+    /// The same in four pieces. 8 is all of them here, too.
+    Quarters,
+    /// A ball of metal, from its colour in the light to that in the shade.
+    Orb,
 }
 
 /// `path` is a file, `icon:name` or `logo:name` for a built-in one, or `side:size:text` for text turned to read downwards. The size is in design units.
@@ -101,10 +109,23 @@ impl Default for Style {
     }
 }
 
-fn layers(s: &State) -> Layers {
+fn style(s: &State) -> Style {
     let s = &s.settings;
-    let style = Style { larger: s.text_size.clamp(100, 130) as f64 / 100.0, contrast: s.high_contrast, buttons: s.buttons };
+    Style { larger: s.text_size.clamp(100, 130) as f64 / 100.0, contrast: s.high_contrast, buttons: s.buttons }
+}
+
+fn layers(s: &State) -> Layers {
+    let style = style(s);
     std::array::from_fn(|_| Layer { style, ..Default::default() })
+}
+
+/// The gamer picture of whoever has the Guide.
+fn guide_picture(s: &State, pics: Pictures) -> Option<String> {
+    if s.behind.is_none() {
+        return pics("gamer");
+    }
+    let p = s.people.list.iter().find(|p| Some(&*p.id) == s.here())?;
+    Some(p.picture.as_ref()?.to_string_lossy().into_owned())
 }
 
 /// What is drawn over one another. Within a layer, letters are over everything that is not one. So what
@@ -720,8 +741,21 @@ pub fn upcoming(s: &State, pics: Pictures) -> Vec<Layers> {
             }
             out
         })
-        .chain([next_screens(s)])
+        .chain([next_screens(s), people(s, pics)])
         .collect()
+}
+
+/// Everyone's pictures, as they are on the cards when a game asks who is playing.
+fn people(s: &State, pics: Pictures) -> Layers {
+    let mut out = layers(s);
+    let g = Group { x: 0.0, y: 0.0, s: 1.0, a: 1.0, clip: HUGE };
+    for p in &s.people.list {
+        let own = (p.id == s.people.current).then(|| pics("gamer")).flatten();
+        gamer(&mut out[0], s, &g, [0.0, 0.0, JOIN.0, JOIN.0], own.or_else(|| p.picture.as_ref().map(|p| p.to_string_lossy().into_owned())));
+    }
+    out[0].image(&g, [0.0, 0.0, 24.0, 24.0], "logo:steam".into());
+    out[0].image(&g, [0.0, 0.0, JOIN.0 * 0.42, JOIN.0 * 0.42], "icon:plus".into());
+    out
 }
 
 fn next_screens(s: &State) -> Layers {
@@ -756,17 +790,20 @@ const TAB_FAINT: f32 = 0.7;
 
 /// The dashboard, raised tiles, what asks for something, and then the Guide and messages on top.
 pub fn build(s: &State, pics: Pictures, now: f64) -> Layers {
+    // The Guide may be that of somebody else.
+    let (me, s) = (s, s.behind.as_deref().unwrap_or(s));
     let mut out = layers(s);
+    out[3].style = style(me);
     let [base, top, over, last, front] = &mut out;
     let full = Group { x: 0.0, y: 0.0, s: 1.0, a: 1.0, clip: HUGE };
     // Behind the launch screen nothing has to be drawn. The game needs the graphics card now.
     if s.live.starting.as_ref().is_some_and(|x| x.leaving.is_none() && now >= x.opened + crate::play::STARTING_IN) {
         screens::starting(base, s, pics, now);
-        if s.guide.as_ref().is_some_and(|g| !g.over_game) {
-            guide(last, s, pics("gamer"), now);
+        if me.guide.as_ref().is_some_and(|g| !g.over_game) {
+            guide(last, me, pics, now);
         }
-        toast(last, s, now);
-        crate::interlude::draw(front, s, pics("gamer"), now);
+        toast(last, me, now);
+        crate::interlude::draw(front, me, pics("gamer"), now);
         return out;
     }
 
@@ -900,12 +937,12 @@ pub fn build(s: &State, pics: Pictures, now: f64) -> Layers {
         screens::question(over, s, now);
     }
     screens::starting(over, s, pics, now);
-    if s.guide.as_ref().is_some_and(|g| !g.over_game) {
-        guide(last, s, pics("gamer"), now);
+    if me.guide.as_ref().is_some_and(|g| !g.over_game) {
+        guide(last, me, pics, now);
     }
-    toast(last, s, now);
-    crate::interlude::draw(front, s, pics("gamer"), now);
-    if let Some(m) = &s.meter {
+    toast(last, me, now);
+    crate::interlude::draw(front, me, pics("gamer"), now);
+    if let Some(m) = &me.meter {
         last.fill(&full, [8.0, 8.0, 620.0, 26.0], [0.0, 0.0, 0.0, 0.75]);
         last.raw(&full, m, 14.0, 400, WHITE, 16.0, 11.0, Align::Left, 604.0, 1);
     }
@@ -933,7 +970,12 @@ fn lights(l: &mut Layer, s: &State, g: &Group, c: Rgba) {
 /// The Guide alone, for its own see-through window over a game.
 pub fn build_overlay(s: &State, pics: Pictures, now: f64) -> Layers {
     let mut out = layers(s);
-    guide(&mut out[0], s, pics("gamer"), now);
+    guide(&mut out[0], s, pics, now);
+    // The name of someone new who joins a game.
+    if let Some(o) = s.osk.as_ref().filter(|_| s.join_typing()) {
+        screens::entry(&mut out[2], s, now);
+        keyboard(&mut out[2], s, o, now);
+    }
     toast(&mut out[3], s, now);
     out
 }
@@ -1060,11 +1102,12 @@ fn shades(s: &State) -> Shades {
 pub(crate) fn sample(l: &mut Layer, s: &State, g: &Group, [x, y, w, _]: [f64; 4]) {
     let c = shades(s);
     let names = ["Home", "My Pins", "My Games", "My Apps", "Friends", "Settings"];
-    l.shadow(g, [x + 6.0, y + 6.0, w, names.len() as f64 * GUIDE_ROW], 18.0, 0.4);
+    const ROW: f64 = 42.0;
+    l.shadow(g, [x + 6.0, y + 6.0, w, names.len() as f64 * ROW], 18.0, 0.4);
     for (i, n) in names.iter().enumerate() {
-        let (y, on) = (y + i as f64 * GUIDE_ROW, i == 1);
-        l.fill(g, [x, y, w, GUIDE_ROW], if on { rgb(accent(s), 0) } else { c.page });
-        l.fill(g, [x, y + GUIDE_ROW - 1.0, w, 1.0], c.line);
+        let (y, on) = (y + i as f64 * ROW, i == 1);
+        l.fill(g, [x, y, w, ROW], if on { rgb(accent(s), 0) } else { c.page });
+        l.fill(g, [x, y + ROW - 1.0, w, 1.0], c.line);
         l.text(g, n, 20.0, 600, if on { WHITE } else { c.ink }, x + 18.0, y + 7.0, Align::Left, w - 36.0, 1);
     }
 }
@@ -1140,7 +1183,7 @@ fn player(l: &mut Layer, s: &State, g: &Group, at: Control, now: f64) {
 
 const GUIDE_Y: f64 = 204.0;
 const GUIDE_H: f64 = 315.0;
-const GUIDE_ROW: f64 = 42.0;
+const GUIDE_ROW: f64 = GUIDE_H / GUIDE_ROWS as f64;
 
 pub(crate) fn hex(c: u32) -> Rgba {
     rgb([(c >> 16) as u8, (c >> 8) as u8, c as u8], 0)
@@ -1185,22 +1228,149 @@ fn window(l: &mut Layer, s: &State, gd: &Guide, now: f64) {
     l.text(g, s.guide_heading(), 23.0, 400, WHITE, x + 52.0, y + 9.0, Align::Left, w - 70.0, 1);
     let all = s.guide_rows();
     l.raw(g, &s.power_note(), 21.0, 400, soft, x + 26.0, y + POWER_HEAD + 22.0, Align::Left, w - 52.0, 5);
-    for (i, r) in all.iter().enumerate() {
-        let (y, on) = (power_top(all.len()) + i as f64 * POWER_ROW, i == gd.row());
+    let shown = all.len().min(GUIDE_ROWS);
+    for (i, r) in all.iter().enumerate().skip(gd.top).take(GUIDE_ROWS) {
+        let (y, on) = (power_top(shown) + (i - gd.top) as f64 * POWER_ROW, i == gd.row());
         l.fill(g, [x, y, w, 1.0], line);
         if on {
             l.fill(g, [x, y, w, POWER_ROW], rgb(accent(s), 0));
         }
-        l.raw(g, &r.label, 20.0, 400, if on { WHITE } else { ink }, x + 26.0, y + 4.0, Align::Left, w - 52.0, 1);
+        let side = if r.value.is_empty() { 0.0 } else { 170.0 };
+        l.raw(g, &r.label, 20.0, 400, if on { WHITE } else { ink }, x + 26.0, y + 4.0, Align::Left, w - 52.0 - side, 1);
+        l.raw(g, &r.value, 16.0, 400, if on { WHITE } else { soft }, x + w - 26.0 - side, y + 7.0, Align::Right, side, 1);
+    }
+    if all.len() > GUIDE_ROWS {
+        // There are more than fit.
+        let (h, n) = (GUIDE_ROWS as f64 * POWER_ROW, all.len() as f64);
+        l.fill(g, [x + w - 6.0, power_top(GUIDE_ROWS) + h * gd.top as f64 / n, 4.0, h * GUIDE_ROWS as f64 / n], soft);
     }
     if strong {
         l.ring(g, POWER, WHITE, 0.0, 2.0);
     }
-    let foot = &g.moved(0.0, y + h + 10.0 - 675.0);
+    let foot = &g.moved(0.0, y + h + 6.0 - 675.0);
     // They are written on whatever is behind, which may be a bright game.
-    l.round(g, [x, y + h + 5.0, w, 28.0], [0.0, 0.0, 0.0, 0.5], if strong { 0.0 } else { 14.0 });
-    let next = button(l, foot, x + 8.0, "A", A, "Select");
+    l.fill(g, [x, y + h, w, 32.0], if strong { hex(0) } else { [0.10, 0.11, 0.12, 0.92] });
+    let next = button(l, foot, x + 26.0, "A", A, "Select");
     button(l, foot, next, "B", B, if matches!(gd.inner, Some(Inner::Sure(_) | Inner::SignOut | Inner::Close)) { "Back" } else { "Close" });
+}
+
+/// A card with someone to sign in as: their picture, and their name below it.
+const JOIN: (f64, f64) = (150.0, 200.0);
+const JOIN_GAP: f64 = 14.0;
+const JOIN_EDGE: f64 = 28.0;
+
+/// The window that `n` cards are in. It is as wide as they need, but never narrow.
+fn join_window(n: usize) -> [f64; 4] {
+    let (cols, rows) = (n.clamp(3, COLUMNS) as f64, n.div_ceil(COLUMNS).max(1) as f64);
+    let (w, h) = (cols * (JOIN.0 + JOIN_GAP) - JOIN_GAP + 2.0 * JOIN_EDGE, POWER_HEAD + rows * (JOIN.1 + JOIN_GAP) - JOIN_GAP + 2.0 * JOIN_EDGE);
+    [640.0 - w / 2.0, 320.0 - h / 2.0, w, h]
+}
+
+/// Where one of the `n` cards is. Fewer than fill the window are in the middle of it.
+fn join_card(i: usize, n: usize) -> [f64; 4] {
+    let [x, y, w, _] = join_window(n);
+    let used = n.min(COLUMNS) as f64 * (JOIN.0 + JOIN_GAP) - JOIN_GAP;
+    [x + (w - used) / 2.0 + (i % COLUMNS) as f64 * (JOIN.0 + JOIN_GAP), y + POWER_HEAD + JOIN_EDGE + (i / COLUMNS) as f64 * (JOIN.1 + JOIN_GAP), JOIN.0, JOIN.1]
+}
+
+/// Which controller it is about, as in the Guide. Without one it is the keyboard, and whoever is at it.
+fn pad_sign(l: &mut Layer, s: &State, g: &Group, x: f64, y: f64, k: f64, pad: Option<u8>) {
+    if pad.is_some() {
+        return ring_of_light(l, s, g, (x + k / 2.0, y + k / 2.0), k / 2.0, pad, 1.0);
+    }
+    l.round(g, [x, y, k, k], hex(0x4F8A12), k / 2.0);
+    l.round(g, [x + k * 0.054, y + k * 0.036, k * 0.89, k * 0.86], hex(0x6FAE20), k * 0.43);
+    l.tinted(g, [x + k * 0.2, y + k * 0.18, k * 0.6, k * 0.6], "icon:person".into(), WHITE);
+}
+
+/// A game asks who is playing: a card for everyone here, and one with a plus for someone new.
+fn join(l: &mut Layer, s: &State, gd: &Guide, pics: Pictures, now: f64) {
+    let (t, gone) = (now - gd.opened, gd.closing.map_or(0.0, |c| now - c));
+    let full = Group { x: 0.0, y: 0.0, s: 1.0, a: Ease::CubicOut.at(t / 0.110) * (1.0 - Ease::SineIn.at(gone / 0.165)), clip: HUGE };
+    // Xenia has a window open there that asks the same. Until that is gone it stays dark, also without the cards.
+    l.fill(&full, HUGE, [0.0, 0.0, 0.0, 0.92]);
+    let (came, left) = s.join_times();
+    let (t, left) = (now - came.max(gd.opened), left.map_or(0.0, |t| now - t));
+    let cards = Ease::CubicOut.at(t / 0.110) * (1.0 - Ease::SineIn.at(left / 0.140));
+    let g = &Group { a: full.a * cards, ..full.zoomed(0.95 + 0.05 * Ease::CubicOut.at(t / 0.2) - 0.03 * Ease::SineIn.at(left / 0.140), 640.0, 320.0) };
+    let strong = s.settings.high_contrast;
+    let (page, card, ink, soft, edge) = if strong { (hex(0), hex(0), WHITE, WHITE, grey(1.0, 0.6)) } else { (hex(0xEEF1F2), WHITE, hex(0x33383C), hex(0x667076), hex(0xCBD2D6)) };
+    let cards = s.join_cards();
+    let r = join_window(cards.len());
+    let [x, y, w, h] = r;
+    l.shadow(g, [x + 5.0, y + 5.0, w, h], 16.0, 0.5);
+    l.fill(g, r, page);
+    if strong {
+        l.fill(g, [x, y + POWER_HEAD - 2.0, w, 2.0], WHITE);
+        l.ring(g, r, WHITE, 0.0, 2.0);
+    } else {
+        l.grad(g, [x, y, w, POWER_HEAD], hex(0xA3ABBD), hex(0x5F687E), [0.0, 1.0]);
+        l.fill(g, [x, y, w, 1.0], grey(1.0, 0.5));
+    }
+    pad_sign(l, s, g, x + 11.0, y + 6.0, 38.0, s.join_pad());
+    l.text(g, "Sign In", 23.0, 400, WHITE, x + 56.0, y + 9.0, Align::Left, w - 74.0, 1);
+
+    // When nobody signs in, they go the way they are.
+    let busy = s.join_waits() && s.join_times().1.is_none();
+    // With the next controller, they come in from the side.
+    let body = &g.moved(gd.shift.at(now), 0.0);
+    // The one that is selected comes last, as it is over the others.
+    let order = (0..cards.len()).filter(|&i| i != gd.row()).chain([gd.row()]);
+    for (i, c) in order.filter_map(|i| Some((i, cards.get(i)?))) {
+        let on = i == gd.row() && (!busy || s.join_chosen());
+        let [x, y, w, h] = join_card(i, cards.len());
+        // It grows while the frame of the last one is on its way out.
+        let focus = if on { 1.0 - gd.nudge.at(now) / 5.0 } else { 0.0 };
+        let g = &body.zoomed(1.0 + 0.045 * focus, x + w / 2.0, y + h / 2.0);
+        l.shadow(g, [x + 2.0, y + 3.0, w, h], if on { 14.0 } else { 6.0 }, if on { 0.45 } else { 0.18 });
+        l.fill(g, [x, y, w, h], if on { rgb(accent(s), 0) } else { card });
+        let art = [x, y, w, w];
+        let person = c.person.map(|i| (i, &s.people.list[i]));
+        match person {
+            Some((_, p)) => {
+                let own = (p.id == s.people.current).then(|| pics("gamer")).flatten();
+                gamer(l, s, g, art, own.or_else(|| p.picture.as_ref().map(|p| p.to_string_lossy().into_owned())));
+                if p.linked().is_some() {
+                    l.round(g, [x + w - 35.0, y + w - 35.0, 29.0, 29.0], hex(0x171D25), 14.5);
+                    l.image(g, [x + w - 32.5, y + w - 32.5, 24.0, 24.0], "logo:steam".into());
+                }
+            }
+            None => {
+                l.fill(g, art, if strong { hex(0) } else { hex(0xDDE3E6) });
+                l.tinted(g, [x + w * 0.29, y + w * 0.29, w * 0.42, w * 0.42], "icon:plus".into(), if on { rgb(accent(s), 0) } else { soft });
+            }
+        }
+        // Whoever cannot be chosen steps back, and so does everyone else once somebody is.
+        if c.held.is_some() || busy && !on {
+            let c = if strong { hex(0) } else { page };
+            l.fill(g, art, [c[0], c[1], c[2], 0.62]);
+        }
+        if c.held.is_some() {
+            pad_sign(l, s, g, x + 5.0, y + 5.0, 36.0, c.held);
+        }
+        let name = person.map_or_else(|| t!("Create Profile"), |(i, _)| s.person_name(i));
+        let quiet = c.held.is_some() || busy;
+        let colour = if on { WHITE } else if quiet { soft } else { ink };
+        l.raw(g, &name, 17.0, 600, colour, x + 6.0, y + w + if c.here { 6.0 } else { 13.0 }, Align::Centre, w - 12.0, 1);
+        if c.here {
+            l.text(g, "Signed in", 13.0, 400, if on { WHITE } else { soft }, x + 6.0, y + w + 27.0, Align::Centre, w - 12.0, 1);
+        }
+        if on {
+            let c = if strong { YELLOW } else { rgb(accent(s), 0) };
+            l.ring(&Group { a: g.a * focus, ..*g }, [x - 3.0, y - 3.0, w + 6.0, h + 6.0], c, 0.0, 3.0);
+        } else {
+            l.ring(g, [x, y, w, h], edge, 0.0, 1.0);
+        }
+    }
+
+    let foot = &g.moved(0.0, y + h + 6.0 - 675.0);
+    // It is written on whatever is behind, which may be a bright game.
+    l.fill(g, [x, y + h, w, 32.0], if strong { hex(0) } else { [0.10, 0.11, 0.12, 0.92] });
+    if busy {
+        return l.text(g, "One moment", 16.0, 400, WHITE, x + JOIN_EDGE, y + h + 5.0, Align::Left, w - 2.0 * JOIN_EDGE, 1);
+    }
+    let next = button(l, foot, x + JOIN_EDGE, "A", A, "Select");
+    button(l, foot, next, "B", B, s.join_back());
 }
 
 /// How far through the part from `a` to `b` this is, easing out.
@@ -1210,13 +1380,17 @@ fn stage(u: f64, a: f64, b: f64) -> f64 {
 }
 
 /// From 0 to 1, going a little past 1 on the way.
-fn settle(t: f64) -> f64 {
+pub(crate) fn settle(t: f64) -> f64 {
     let t = t.clamp(0.0, 1.0) - 1.0;
     1.0 + 2.4 * t.powi(3) + 1.4 * t.powi(2)
 }
 
-fn guide(l: &mut Layer, s: &State, picture: Option<String>, now: f64) {
+fn guide(l: &mut Layer, s: &State, pics: Pictures, now: f64) {
     let Some(gd) = &s.guide else { return };
+    if s.joins() {
+        return join(l, s, gd, pics, now);
+    }
+    let picture = guide_picture(s, pics);
     if gd.is_window() {
         return window(l, s, gd, now);
     }
@@ -1242,9 +1416,7 @@ fn guide(l: &mut Layer, s: &State, picture: Option<String>, now: f64) {
     // Which controller this is: the one used last, or the first there is.
     let number = s.pad_used.or_else(|| s.pads.and_then(|p| p.iter().position(Option::is_some)).map(|i| i as u8 + 1));
     if let Some(n) = number {
-        let r = [912.0, 164.0, 28.0, 28.0];
-        l.ring(top, r, rgb([0x6C, 0xC4, 0x17], 0), 14.0, 3.0);
-        l.raw(top, &n.to_string(), 17.0, 600, light, r[0], 167.0, Align::Centre, r[2], 1);
+        ring_of_light(l, s, top, (924.0, 179.0), 19.0, Some(n), 1.0);
     }
 
     let battery = number.and_then(|n| s.pads?.get(n as usize - 1).copied().flatten());
@@ -1299,7 +1471,10 @@ fn guide(l: &mut Layer, s: &State, picture: Option<String>, now: f64) {
         if on {
             l.fill(body, [x, y, w, GUIDE_ROW], rgb(accent(s), 0));
         }
-        l.fill(body, [x, y + GUIDE_ROW - 1.0, w, 1.0], c.line);
+        if i + 1 < gd.top + GUIDE_ROWS {
+            l.fill(body, [x, y + GUIDE_ROW - 1.0, w, 1.0], c.line);
+        }
+        let y = y + (GUIDE_ROW - 42.0) / 2.0;
         let ink = if on { WHITE } else { c.ink };
         let g = &body.moved(if on { gd.nudge.at(now) } else { 0.0 }, 0.0);
         let room = if r.value.is_empty() { 420.0 } else { 240.0 };
@@ -1327,27 +1502,166 @@ fn guide(l: &mut Layer, s: &State, picture: Option<String>, now: f64) {
     }
 }
 
-fn toast(over: &mut Layer, s: &State, now: f64) {
-    let full = Group { x: 0.0, y: 0.0, s: 1.0, a: 1.0, clip: HUGE };
-    if let Some((msg, t)) = &s.toast {
-        let a = ((now - t) / FADE).min((t + TOAST - now) / FADE).clamp(0.0, 1.0);
-        let g = &Group { a, ..full };
-        // As wide as what it says.
-        let w = (msg.chars().map(wide).sum::<f64>() * 18.0 * over.style.larger + 60.0).clamp(420.0, 1000.0);
-        let x = 640.0 - w / 2.0;
-        over.shadow(g, [x, 592.0, w, 46.0], 16.0, 0.4);
-        over.round(g, [x, 590.0, w, 46.0], [0.10, 0.11, 0.11, 0.96], 23.0);
-        over.raw(g, msg, 18.0, 400, WHITE, x + 16.0, 601.0, Align::Centre, w - 32.0, 1);
+/// The part of the screen that a message can take up, with its shadow.
+pub const NOTICE_AREA: [f64; 4] = [60.0, 550.0, 1160.0, 124.0];
+/// The middle of it, from the top.
+const NOTICE_Y: f64 = 610.0;
+const NOTICE_H: f64 = 64.0;
+
+/// News alone, for its own small window over a game.
+pub fn build_notice(s: &State, now: f64) -> Layers {
+    let mut out = layers(s);
+    if s.shows_news() {
+        notice(&mut out[0], s, now);
     }
+    out
+}
+
+fn toast(over: &mut Layer, s: &State, now: f64) {
+    if !(s.apart && s.shows_news()) {
+        notice(over, s, now);
+    }
+}
+
+fn notice(l: &mut Layer, s: &State, now: f64) {
+    let Some(n) = &s.toast else { return };
+    let look = n.look(now);
+    if look.circle <= 0.0 {
+        return;
+    }
+    let larger = l.style.larger;
+    let page = measure(&n.title, &n.text, larger);
+    let (h, mut w) = (page.h, page.w);
+    if let Some((was, _)) = &n.was {
+        let before = measure(was, "", larger).w;
+        w = before + (w - before) * n.resized(now);
+    }
+    let wide_now = h + (w - h) * look.open;
+    let g = &Group { x: 0.0, y: 0.0, s: 1.0, a: look.circle.min(1.0), clip: HUGE }.zoomed(look.circle, 640.0, NOTICE_Y);
+    let (x, y) = (640.0 - wide_now / 2.0, NOTICE_Y - h / 2.0);
+    let pill = [x, y, wide_now, h];
+    // As round as what it is of, unlike that of a tile.
+    let soft = 11.0;
+    l.push(g, [x - soft, y - soft + 4.0, wide_now + 2.0 * soft, h + 2.0 * soft], [0.0, 0.0, 0.0, 0.42], [0.0, 0.0, 0.0, 0.42], [(1.8 * soft * g.s) as f32, 1.0], h / 2.0 + soft, Kind::Light, None);
+    if s.settings.high_contrast {
+        l.round(g, pill, [0.0, 0.0, 0.0, 1.0], h / 2.0);
+    } else {
+        l.push(g, pill, grey(0.34, 1.0), grey(0.19, 1.0), [0.0, 1.0], h / 2.0, Kind::Fill, None);
+    }
+    l.ring(g, pill, grey(if s.settings.high_contrast { 1.0 } else { 0.80 }, 1.0), h / 2.0, 1.5);
+    let player = match n.about {
+        About::Answer => None,
+        About::Pad(n) => Some(n),
+        About::Achievement(player) => player,
+    };
+    ring_of_light(l, s, g, (x + h / 2.0, NOTICE_Y), h / 2.0 - 3.5, player, look.light);
+    if look.words > 0.0 {
+        // Words never reach past the end of what is there of it.
+        let g = &Group { a: g.a * look.words, ..g.within([x + h, y, (wide_now - h - 12.0).max(0.0), h]) };
+        let (left, room) = (640.0 - w / 2.0 + h + 16.0, w - h - 40.0);
+        let size = page.size;
+        // The middle of a line is this far below the top of it, whatever the size of the letters is.
+        let mut line = |text: &str, middle: f64| l.raw(g, text, size, 400, WHITE, left, middle - size * 0.68, Align::Left, room, 1);
+        if page.wraps {
+            let top = NOTICE_Y - size * 1.345 * larger + size * (larger - 1.0) * 0.665;
+            // As many lines as become two of them with letters of this size.
+            l.raw(g, &n.title, size, 400, WHITE, left, top, Align::Left, room, (2.0 * larger).ceil() as usize);
+        } else if n.text.is_empty() {
+            line(&n.title, NOTICE_Y);
+        } else {
+            let half = size * 0.62 * larger;
+            line(&n.title, NOTICE_Y - half);
+            line(&n.text, NOTICE_Y + half);
+        }
+    }
+}
+
+/// How a message is laid out.
+struct Page {
+    w: f64,
+    h: f64,
+    size: f64,
+    /// One text that needs two lines.
+    wraps: bool,
+}
+
+fn measure(title: &str, text: &str, larger: f64) -> Page {
+    /// Up to here, one line is easy to read.
+    const LONG: f64 = 760.0;
+    let long = |t: &str, size: f64| t.chars().map(wide).sum::<f64>() * size * 1.04 * larger;
+    let wraps = text.is_empty() && long(title, 22.0) > LONG;
+    // Both lines are alike, as they were there.
+    let two = wraps || !text.is_empty();
+    let size = if two { 20.0 } else { 22.0 };
+    // Words do not break exactly in the middle.
+    let words = if wraps { long(title, size) * 0.5 + 60.0 } else { long(title, size).max(long(text, size)) };
+    // Larger letters need more room, above all two lines of them.
+    let h = NOTICE_H * if two { 0.4 + 0.6 * larger } else { 1.0 };
+    Page { w: (h + 16.0 + words + 32.0).clamp(300.0, 1040.0), h, size, wraps }
+}
+
+/// The arc of each player, counted clockwise from the top, in a ring of four as on the console.
+const QUARTER_OF: [u8; 4] = [3, 0, 2, 1];
+/// The same in a ring of eight. The first four are in the quarter that they have in the other one, and the
+/// next four are beside them.
+const ARC_OF: [u8; crate::notice::PLAYERS] = [7, 0, 4, 3, 6, 1, 5, 2];
+
+/// The kind of ring, and which of its arcs is lit. It has four arcs, and eight once there are more
+/// controllers than that, or if it is about one with a higher number.
+fn arcs(pads: Option<Pads>, player: Option<u8>) -> (Kind, Option<u8>) {
+    let pads = pads.unwrap_or_default();
+    let place = player.and_then(|n| n.checked_sub(1)).map(usize::from);
+    let four = pads.iter().flatten().count() <= 4 && pads[4..].iter().all(Option::is_none) && place.is_none_or(|n| n < 4);
+    let (kind, all) = if four { (Kind::Quarters, &QUARTER_OF[..]) } else { (Kind::Arcs, &ARC_OF[..]) };
+    (kind, place.and_then(|n| all.get(n)).copied())
+}
+
+/// The ring of light around a ball with the mark of RX360. The arc of the player is lit, or all of them if it is
+/// for everyone. `light` goes from 0, when it is still dark, to 1, and is above that while it flashes.
+fn ring_of_light(l: &mut Layer, s: &State, g: &Group, (x, y): (f64, f64), r: f64, player: Option<u8>, light: f64) {
+    /// For the shader, this is every arc of either ring.
+    const ALL: f32 = 8.0;
+    let (lit, dark) = ([0.54, 0.89, 0.12], if s.settings.high_contrast { 0.36 } else { 0.50 });
+    let (kind, arc) = arcs(s.pads, player);
+    let square = |k: f64| [x - k, y - k, 2.0 * k, 2.0 * k];
+    let on = light.min(1.0) as f32;
+    l.push(g, square(r), grey(0.05, 1.0), grey(0.15, 1.0), [0.0, 1.0], r, Kind::Fill, None);
+    let lit = lit.map(|c: f32| dark + (c - dark) * on);
+    l.push(g, square(r), [lit[0], lit[1], lit[2], 1.0], grey(dark, 1.0), [(light * 0.62) as f32, arc.map_or(ALL, f32::from)], r, kind, None);
+    let ball = r * 0.63;
+    l.push(g, square(ball), grey(0.97, 1.0), grey(0.42, 1.0), [0.0, 1.0], ball, Kind::Orb, None);
+    // The mark is cut into the ball, and lit from inside.
+    let k = ball * 0.76;
+    let mark = |l: &mut Layer, down: f64, c: Rgba| l.tinted(g, [x - k, y - k + down, 2.0 * k, 2.0 * k], "icon:mark".into(), c);
+    mark(l, ball * 0.05, grey(1.0, 0.75));
+    mark(l, -ball * 0.03, [0.05, 0.12, 0.0, 0.8]);
+    mark(l, 0.0, [0.20 + 0.10 * on, 0.36 + 0.24 * on, 0.05, 1.0]);
+}
+
+/// The key of the on-screen keyboard at this point.
+fn key_hit(x: f64, y: f64) -> Option<Hit> {
+    let (c, r) = ((x - KEYS_X) / KEY.0, (y - KEYS_Y) / KEY.1);
+    (c >= 0.0 && r >= 0.0 && c < crate::osk::COLS as f64 && r < 5.0).then_some(Hit::Key(r as usize, c as usize))
 }
 
 /// What is under a point given in design coordinates.
 pub fn hit(s: &State, x: f64, y: f64, now: f64) -> Option<Hit> {
+    if s.join_typing() {
+        return key_hit(x, y);
+    }
+    if s.joins() {
+        // While Xenia is told, it is decided.
+        let n = if s.join_busy() { 0 } else { s.join_cards().len() };
+        return (0..n).find(|&i| {
+            let r = join_card(i, n);
+            (r[0]..r[0] + r[2]).contains(&x) && (r[1]..r[1] + r[3]).contains(&y)
+        }).map(Hit::GuideRow);
+    }
     if let Some(g) = &s.guide {
         if g.is_window() {
-            let n = s.guide_rows().len();
+            let n = s.guide_rows().len().min(GUIDE_ROWS);
             let i = (y - power_top(n)) / POWER_ROW;
-            return (x >= POWER[0] && x < POWER[0] + POWER[2] && i >= 0.0 && i < n as f64).then_some(Hit::GuideRow(i as usize));
+            return (x >= POWER[0] && x < POWER[0] + POWER[2] && i >= 0.0 && i < n as f64).then_some(Hit::GuideRow(i as usize + g.top));
         }
         if !(GUIDE_Y..GUIDE_Y + GUIDE_H).contains(&y) {
             return None;
@@ -1376,8 +1690,7 @@ pub fn hit(s: &State, x: f64, y: f64, now: f64) -> Option<Hit> {
         return screens::question_hit(s, x, y);
     }
     if s.osk.is_some() {
-        let (c, r) = ((x - KEYS_X) / KEY.0, (y - KEYS_Y) / KEY.1);
-        return (c >= 0.0 && r >= 0.0 && c < crate::osk::COLS as f64 && r < 5.0).then_some(Hit::Key(r as usize, c as usize));
+        return key_hit(x, y);
     }
     if let Some(p) = &s.picker {
         let (x, y, up) = (x - PICK_X, y - PICK_Y, p.scroll.at(now));
@@ -1418,6 +1731,34 @@ mod tests {
         let mut s = State::new(Layout::built_in(), Settings::default(), 0.0);
         s.set_games(games(n));
         s
+    }
+
+    #[test]
+    fn a_long_message_gets_a_second_line_and_stays_in_its_window() {
+        let short = measure("Controller 1 connected", "", 1.0);
+        assert!(!short.wraps && short.w < 460.0 && short.h == NOTICE_H);
+        let long = "Windows did not allow that. It may be running as administrator, or somebody else has it open";
+        for larger in [1.0, 1.15, 1.3] {
+            let p = measure(long, "", larger);
+            assert!(p.wraps && p.w < 1000.0, "{larger}: {}", p.w);
+            // With its shadow, also while it is a little too wide at first.
+            assert!(p.w * 1.08 + 22.0 < NOTICE_AREA[2] && NOTICE_Y + p.h / 2.0 + 15.0 < NOTICE_AREA[1] + NOTICE_AREA[3] && NOTICE_Y - p.h / 2.0 - 7.0 > NOTICE_AREA[1]);
+        }
+        assert!(!measure("Achievement unlocked", long, 1.0).wraps, "that has two lines already");
+    }
+
+    #[test]
+    fn the_ring_has_eight_arcs_only_if_four_are_not_enough() {
+        let pads = |all: &[usize]| Some(std::array::from_fn(|i| all.contains(&(i + 1)).then_some(Battery::Wired)));
+        // Nobody can press anything on a controller before it is known, but the keyboard is always there.
+        assert_eq!(arcs(None, None), (Kind::Quarters, None));
+        let four = pads(&[1, 2, 3, 4]);
+        assert_eq!([1, 2, 3, 4].map(|n| arcs(four, Some(n))), [3, 0, 2, 1].map(|a| (Kind::Quarters, Some(a))));
+        let five = pads(&[1, 2, 3, 4, 5]);
+        assert_eq!([1, 2, 5].map(|n| arcs(five, Some(n))), [7, 0, 6].map(|a| (Kind::Arcs, Some(a))));
+        assert_eq!(arcs(pads(&[1, 2, 3, 4, 5, 6, 7, 8]), None), (Kind::Arcs, None));
+        // A ring of four has no place for the fifth, even if it is the only one or has just gone.
+        assert_eq!((arcs(pads(&[6]), Some(6)), arcs(four, Some(5))), ((Kind::Arcs, Some(1)), (Kind::Arcs, Some(6))));
     }
 
     #[test]

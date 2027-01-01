@@ -69,6 +69,15 @@ impl Fit {
         let scale = (w as f64 / 1280.0).min(h as f64 / 720.0);
         Self { scale, x: (w as f64 - 1280.0 * scale) / 2.0, y: (h as f64 - 720.0 * scale) / 2.0 }
     }
+    /// For a window as wide as this part of the design space, with nothing of the rest.
+    pub fn part(area: [f64; 4], w: u32) -> Self {
+        let scale = w as f64 / area[2];
+        Self { scale, x: -area[0] * scale, y: -area[1] * scale }
+    }
+    /// Where a part of the design space is in the window: left, top, width and height.
+    pub fn place(&self, area: [f64; 4]) -> [i32; 4] {
+        self.rect(area).map(|v| v.round() as i32)
+    }
     /// The whole window in design coordinates.
     pub fn window(&self) -> [f64; 4] {
         let (x, y) = (self.x / self.scale, self.y / self.scale);
@@ -527,8 +536,12 @@ impl Renderer {
 
     /// `clear` shows wherever nothing is drawn.
     pub fn draw(&mut self, layers: &Layers, w: u32, h: u32, target: &wgpu::TextureView, clear: wgpu::Color) {
+        self.draw_part(layers, Fit::new(w, h), w, h, target, clear);
+    }
+
+    /// The same for a window that shows only a part of the screen.
+    pub fn draw_part(&mut self, layers: &Layers, fit: Fit, w: u32, h: u32, target: &wgpu::TextureView, clear: wgpu::Color) {
         self.frame += 1;
-        let fit = Fit::new(w, h);
         self.queue.write_buffer(&self.view_buf, 0, bytemuck::cast_slice(&[w as f32, h as f32, 0.0, 0.0]));
         self.viewport.update(&self.queue, Resolution { width: w, height: h });
 
@@ -570,6 +583,9 @@ impl Renderer {
                         Kind::Ring => 6.0,
                         Kind::Pattern => 7.0,
                         Kind::Gloss => 8.0,
+                        Kind::Arcs => 9.0,
+                        Kind::Quarters => 10.0,
+                        Kind::Orb => 11.0,
                     }],
                 });
                 let paint = match q.kind {

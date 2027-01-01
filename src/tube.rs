@@ -12,7 +12,7 @@ use std::path::PathBuf;
 pub const CAN_INSTALL: bool = cfg!(any(windows, test));
 const RELEASES: &str = "https://github.com/shy1132/VacuumTube/releases";
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Tube {
     /// The program and its version.
     pub installed: Option<(PathBuf, String)>,

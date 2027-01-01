@@ -22,6 +22,8 @@ pub fn has_icon(name: &str) -> bool {
 fn icon_paths(name: &str) -> &'static str {
     match name {
         "pad" => r#"<path d="M7 8h10a4 4 0 0 1 4 4.5l-.5 4a2.2 2.2 0 0 1-4 .8L15 15H9l-1.500 2.300a2.200 2.200 0 0 1-4-.8l-.5-4A4 4 0 0 1 7 8z"/><path d="M8.500 10v3M7 11.500h3M15.500 10.800v.1M17 12.400v.1"/>"#,
+        // The X of RX360, cut like the letter in its icon
+        "mark" => r##"<path fill="#fff" stroke-width=".4" d="M2.500 3.200h4.700L12 9.300l4.800-6.100h4.700L14.400 12l7.100 8.800h-4.700L12 14.700l-4.800 6.100H2.500L9.600 12z"/>"##,
         "cross" => r#"<path d="M5 5l14 14M19 5L5 19"/>"#,
         "circle" => r#"<circle cx="12" cy="12" r="8"/>"#,
         "square" => r#"<path d="M5 5h14v14H5z"/>"#,

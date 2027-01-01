@@ -361,7 +361,7 @@ fn play(dir: &Path, kept: &Kept, s: Start, mut pc: Pc, send: &impl Fn(Event) -> 
     }
     note!(Info, "ps2.play", "starting PCSX2"; game = s.target, program = x.exe.display(), arguments = crate::xbox::config::line(&args));
     let since = Instant::now();
-    let mut child = cover::quiet_start(|| crate::platform::run(&x.exe, &args)).map_err(|e| e.to_string())?;
+    let mut child = cover::quiet_start(|| crate::platform::run(&x.exe, &args, false)).map_err(|e| e.to_string())?;
     let veil = Veil::over(child.id());
     let mut w = Watch { target: &s.target, log: &log, closing: None, force: false, busy: false, why: None, gone: None, had: false };
     let (code, ended) = loop {

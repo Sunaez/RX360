@@ -718,7 +718,7 @@ mod tests {
         s.export_person(9.0);
         s.import_person(9.0);
         s.found_pack(pack("E0300000000000AA", true), 9.0);
-        assert!(s.take_effects().is_empty() && s.toast.as_ref().unwrap().0.contains("Halo 3"));
+        assert!(s.take_effects().is_empty() && s.toast.as_ref().unwrap().title.contains("Halo 3"));
         s.xbox.running = None;
         (2..=people::MOST).for_each(|i| s.people.list.push(Person { id: i.to_string(), ..Default::default() }));
         s.found_pack(pack("E0300000000000AA", true), 10.0);

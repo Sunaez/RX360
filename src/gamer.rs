@@ -28,7 +28,7 @@ pub struct Folder {
     pub pics: Vec<String>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Gamer {
     pub folders: Vec<Folder>,
     /// The games that are on this PC, by their plain names.

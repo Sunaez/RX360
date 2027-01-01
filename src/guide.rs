@@ -107,6 +107,8 @@ pub enum Inner {
     SignOut,
     /// Asking whether to really close the game in `Guide::what`.
     Close,
+    /// A game asks who is playing.
+    Join,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -124,6 +126,10 @@ pub enum Cmd {
     SignIn,
     CreateProfile,
     SignOut,
+    /// It is this one of the people who plays, someone new, or nobody.
+    Join(usize),
+    JoinNew,
+    JoinNot,
     /// The settings section of the dashboard.
     Settings,
     SoundSet,
@@ -150,9 +156,12 @@ pub struct Row {
     pub cmd: Cmd,
 }
 
+#[derive(Clone)]
 pub struct Guide {
     /// Shown in its own window because something else is in front of the launcher.
     pub over_game: bool,
+    /// The controller that opened it, and has it to itself. Nothing if that was the keyboard.
+    pub by: Option<u8>,
     pub page: usize,
     pub sel: [usize; PAGES],
     /// Shown in place of the page's rows, and the row that is selected in there.
@@ -168,7 +177,7 @@ pub struct Guide {
     pub opened: f64,
     pub closing: Option<f64>,
     /// Hand the screen back to whatever was in front before.
-    back_to_game: bool,
+    pub(crate) back_to_game: bool,
     pub shift: Tween,
     pub nudge: Tween,
 }
@@ -181,7 +190,7 @@ impl Guide {
 
     /// A window of its own is there in place of the Guide: the power menu, or a question.
     pub fn is_window(&self) -> bool {
-        self.is_power() || self.warns()
+        self.is_power() || self.warns() || self.inner == Some(Inner::Join)
     }
 
     /// It asks about something that may be lost.
@@ -210,6 +219,7 @@ impl State {
     pub fn guide_rows(&self) -> Vec<Row> {
         self.guide.as_ref().map_or(vec![], |g| match g.inner {
             Some(Inner::Friends) => self.friend_rows(),
+            Some(Inner::Join) => self.join_rows(),
             Some(Inner::Power) => self.power_rows(),
             Some(Inner::Sure(p)) => sure_rows(p),
             Some(Inner::Close) => {
@@ -225,6 +235,7 @@ impl State {
     pub fn guide_heading(&self) -> &'static str {
         match self.guide.as_ref().map(|g| (g.inner, g.page)) {
             Some((Some(Inner::Friends), _)) => "Friends",
+            Some((Some(Inner::Join), _)) => "Sign In",
             Some((Some(Inner::Power), _)) => "Power",
             Some((Some(Inner::Sure(p)), _)) => p.name(),
             Some((Some(Inner::SignOut), _)) => "Sign Out",
@@ -237,8 +248,9 @@ impl State {
     /// What the power menu says about the row that is selected, or before it does something.
     pub fn power_note(&self) -> String {
         match self.guide.as_ref().map(|g| (g.inner, &g.what)) {
+            Some((Some(Inner::Join), _)) => t!("Xenia did not take the answer. It has a window of its own open in the game: choose there who is playing."),
             Some((Some(Inner::Close), Some(o))) => t!("Are you sure you would like to close {}? Any unsaved progress will be lost.", o.title),
-            Some((Some(Inner::SignOut), _)) => match self.xbox.running.as_ref().or(self.ps2.running.as_ref()) {
+            Some((Some(Inner::SignOut), _)) => match self.xbox.running.as_ref().filter(|_| self.plays()).or(self.ps2.running.as_ref().filter(|_| self.plays_ps2())) {
                 Some((_, title)) => t!("Are you sure you want to sign out? {} will be closed, and any unsaved progress will be lost.", title),
                 None => t!("Are you sure you want to sign out? Games that are open stay open."),
             },
@@ -397,12 +409,22 @@ impl State {
         }
     }
 
+    /// Whether the Guide button opens the Guide now.
+    pub(crate) fn can_open_guide(&self, now: f64) -> bool {
+        self.guide.is_none() && now - self.last_guide >= DEBOUNCE
+    }
+
     /// Open the Guide, or close it if it is open.
     pub fn guide_press(&mut self, over_game: bool, now: f64) {
         if now - self.last_guide < DEBOUNCE {
             return;
         }
         self.last_guide = now;
+        if self.joining.is_some() && self.guide.as_ref().is_some_and(|g| g.closing.is_none()) {
+            // The game waits for an answer, and gets one.
+            (self.osk, self.entry) = (None, None);
+            return self.join_run(Cmd::JoinNot, now);
+        }
         (self.osk, self.entry) = (None, None);
         match &self.guide {
             Some(g) if g.closing.is_some() => {}
@@ -416,6 +438,7 @@ impl State {
     fn open_guide(&mut self, over_game: bool, now: f64) {
         self.guide = Some(Guide {
             over_game,
+            by: self.seats.acting,
             page: HOME,
             sel: [0; PAGES],
             inner: None,
@@ -432,6 +455,18 @@ impl State {
         });
         self.play(Sound::GuideOpen);
         self.fx.push(Effect::GuideShown { over_game });
+    }
+
+    /// Nothing but the question who is playing, over the game, for this controller.
+    pub(crate) fn open_joining(&mut self, pad: Option<u8>, now: f64) {
+        if let Some(g) = self.guide.as_mut().filter(|g| g.closing.is_none()) {
+            // It is there already, for the one before.
+            g.by = pad;
+            return;
+        }
+        let acting = std::mem::replace(&mut self.seats.acting, pad);
+        self.open_guide(true, now);
+        self.seats.acting = acting;
     }
 
     /// Ask whether to really close a game, in a window like the power menu.
@@ -454,8 +489,8 @@ impl State {
             self.guide_press(over_game, now);
         }
         let Some(g) = self.guide.as_mut().filter(|g| g.closing.is_none()) else { return };
-        // Two sources can report the same hold.
-        if g.is_power() {
+        // Two sources can report the same hold, and a game that asks something comes first.
+        if g.is_power() || g.inner == Some(Inner::Join) {
             return;
         }
         if !opened {
@@ -471,9 +506,9 @@ impl State {
         }
     }
 
-    fn guide_inner(&mut self, i: Inner, at: usize, now: f64) {
+    pub(crate) fn guide_inner(&mut self, i: Inner, at: usize, now: f64) {
         let Some(g) = &mut self.guide else { return };
-        (g.inner, g.at, g.top) = (Some(i), at, 0);
+        (g.inner, g.at, g.top) = (Some(i), at, keep_in_view(0, at, ROWS));
         g.shift = Tween::new(26.0, 0.0, now, 0.155, Ease::CubicOut);
     }
 
@@ -503,11 +538,25 @@ impl State {
         }
     }
 
-    pub fn close_guide(&mut self, back_to_game: bool, now: f64) {
+    /// Close it, either to go back to what was there before, or on to something on the dashboard. That is then
+    /// the dashboard of whoever has the Guide.
+    pub fn close_guide(&mut self, back: bool, now: f64) {
+        if !back && self.guide.as_ref().is_some_and(|g| g.closing.is_none()) {
+            self.keep_dashboard();
+        }
+        self.put_guide_away(back, now);
+    }
+
+    /// Close it, and leave the dashboard to whoever had it.
+    pub fn put_guide_away(&mut self, back_to_game: bool, now: f64) {
         let Some(g) = self.guide.as_mut().filter(|g| g.closing.is_none()) else { return };
         g.closing = Some(now);
         g.back_to_game = back_to_game && g.over_game;
         self.play(Sound::GuideClose);
+        // Something else came to the front, or their controller went. Xenia still asks in its own window.
+        if self.joining.is_some() && !self.join_busy() {
+            self.leave_to_xenia(now);
+        }
     }
 
     pub(crate) fn guide_tick(&mut self, now: f64) {
@@ -516,6 +565,7 @@ impl State {
         {
             self.fx.push(Effect::GuideGone { back_to_game: g.back_to_game });
             self.guide = None;
+            self.step_back();
         }
     }
 
@@ -525,7 +575,7 @@ impl State {
     }
 
     pub(crate) fn guide_moving(&self, now: f64) -> bool {
-        self.guide.as_ref().is_some_and(|g| g.closing.is_some() || now < g.opened + OPENING || !g.shift.done(now) || !g.nudge.done(now))
+        self.guide.as_ref().is_some_and(|g| g.closing.is_some() || now < g.opened + OPENING || self.joins() && self.join_times().1.is_some_and(|t| now < t + CLOSING) || !g.shift.done(now) || !g.nudge.done(now))
     }
 
     /// The song's progress moves by itself, slowly.
@@ -594,6 +644,9 @@ impl State {
 
     pub(crate) fn guide_input(&mut self, a: Action, now: f64) {
         let Some(g) = self.guide.as_ref().filter(|g| g.closing.is_none()) else { return };
+        if g.inner == Some(Inner::Join) {
+            return self.join_input(a, now);
+        }
         // A rescan can shorten a page while it is open.
         let (page, control, inner) = (g.page, g.control, g.inner.is_some());
         let window = g.is_window();
@@ -624,6 +677,11 @@ impl State {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn guide_launch(&mut self, r: Ref, now: f64) {
+        self.guide_run(Cmd::Launch(r), now);
+    }
+
     fn guide_run(&mut self, cmd: Cmd, now: f64) {
         let before = self.fx.len();
         self.guide_do(cmd, now);
@@ -640,7 +698,7 @@ impl State {
             Cmd::Nothing => {}
             Cmd::Resume => match self.open_game().cloned() {
                 Some(g) => {
-                    self.close_guide(false, now);
+                    self.put_guide_away(false, now);
                     self.enter(g, now);
                 }
                 // Its window was not found, so go back to what was in front.
@@ -680,7 +738,7 @@ impl State {
             // Asked first, with No selected.
             Cmd::SignOut if self.guide.as_ref().is_some_and(|g| g.inner != Some(Inner::SignOut)) => self.guide_inner(Inner::SignOut, 1, now),
             Cmd::SignOut => {
-                self.close_guide(false, now);
+                self.put_guide_away(false, now);
                 self.sign_out(now);
             }
             Cmd::SignIn | Cmd::CreateProfile => {
@@ -693,6 +751,7 @@ impl State {
                 }
             }
             Cmd::PadOff => self.fx.push(Effect::PadOff),
+            Cmd::Join(_) | Cmd::JoinNew | Cmd::JoinNot => self.join_run(cmd, now),
             // Nothing is lost by sleeping. For the others, Cancel is the one that is selected.
             Cmd::Turn(p) if p != Power::Sleep => self.guide_inner(Inner::Sure(p), 1, now),
             Cmd::Turn(p) | Cmd::Do(p) => {
@@ -707,6 +766,7 @@ impl State {
                 if !over {
                     self.guide = None;
                     self.fx.push(Effect::GuideGone { back_to_game: false });
+                    self.step_back();
                 }
                 self.go(crate::interlude::Kind::Leaving, !over, now);
             }

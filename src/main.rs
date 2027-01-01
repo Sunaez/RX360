@@ -14,6 +14,7 @@ mod guide;
 mod images;
 mod input;
 mod interlude;
+mod joining;
 mod keys;
 mod lang;
 mod library;
@@ -21,6 +22,7 @@ mod log;
 mod lists;
 mod looks;
 mod media;
+mod notice;
 mod osk;
 mod pace;
 mod pack;
@@ -36,6 +38,7 @@ mod report;
 mod saver;
 mod scene;
 mod screens;
+mod seats;
 mod settings;
 mod shelf;
 mod shot;
@@ -176,7 +179,7 @@ impl View {
 }
 
 fn refresh_rate(w: &Window) -> f64 {
-    w.current_monitor().and_then(|m| m.refresh_rate_millihertz()).map_or(60.0, |m| m as f64 / 1000.0)
+    pace::screen_rate(w.current_monitor().and_then(|m| m.refresh_rate_millihertz()))
 }
 
 struct Gpu {
@@ -239,12 +242,53 @@ struct Gfx {
     main: View,
     /// The Guide's own window. It exists only while the Guide is open over a game.
     overlay: Option<View>,
+    /// The window for news over a game. It exists only while there is some.
+    notice: Option<View>,
     renderer: Renderer,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Pane {
+    Main,
+    Guide,
+    Notice,
+}
+
 impl Gfx {
+    /// Which of the windows this is. One that has closed may still be spoken of for a moment.
+    fn pane(&self, id: WindowId) -> Option<Pane> {
+        let is = |v: &View| v.window.id() == id;
+        if is(&self.main) {
+            Some(Pane::Main)
+        } else if self.overlay.as_ref().is_some_and(is) {
+            Some(Pane::Guide)
+        } else {
+            self.notice.as_ref().is_some_and(is).then_some(Pane::Notice)
+        }
+    }
+
     fn view(&mut self, id: WindowId) -> Option<&mut View> {
-        std::iter::once(&mut self.main).chain(&mut self.overlay).find(|v| v.window.id() == id)
+        std::iter::once(&mut self.main).chain(&mut self.overlay).chain(&mut self.notice).find(|v| v.window.id() == id)
+    }
+
+    /// A window for the Guide over a whole screen. It is not shown yet.
+    fn new_overlay(&self, el: &ActiveEventLoop, at: winit::dpi::PhysicalPosition<i32>, size: winit::dpi::PhysicalSize<u32>) -> Result<View, String> {
+        let attrs = Window::default_attributes()
+            .with_title("RX360 Guide")
+            .with_visible(false)
+            .with_transparent(true)
+            .with_decorations(false)
+            .with_window_level(WindowLevel::AlwaysOnTop)
+            .with_inner_size(size)
+            .with_position(at);
+        #[cfg(windows)]
+        let attrs = {
+            use winit::platform::windows::WindowAttributesExtWindows;
+            attrs.with_skip_taskbar(true).with_drag_and_drop(false)
+        };
+        let window = Arc::new(el.create_window(attrs).map_err(|e| e.to_string())?);
+        let surface = self.gpu.instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
+        View::new(&self.gpu, window, surface, true)
     }
 }
 
@@ -266,8 +310,12 @@ struct App {
     hz: f64,
     /// Letters and artwork still to prepare for screens not seen yet.
     warm: bool,
+    /// A window for the Guide was made once already.
+    practised: bool,
     main_focus: bool,
     overlay_focus: bool,
+    /// When games are to stand still, or to go on.
+    hold: Option<(f64, bool)>,
     /// What was in front when the Guide opened.
     front: Option<platform::Front>,
     /// Nothing of the launcher can be seen, so nothing needs drawing.
@@ -676,6 +724,7 @@ impl App {
         let t = self.now();
         let open = recall::running(&now.windows, &self.state.games, &self.state.apps, &mut self.launches, now.steam);
         let asking = self.launches.last().and_then(|l| recall::asking(&now.windows, l));
+        let open = still_there(open, &self.state.live.open, &platform::held());
         self.state.set_open(open, asking, now.elsewhere, t);
     }
 
@@ -700,6 +749,20 @@ impl App {
         self.use_sounds();
         self.restyle();
         self.load_pictures();
+    }
+
+    /// Someone else has the Guide now, or a guest, without any ceremony.
+    fn come(&mut self, who: Option<String>) {
+        let (now, before) = (self.now(), self.state.interlude);
+        match who {
+            Some(id) => self.become_person(id),
+            None => {
+                // Someone's own files may be read again soon.
+                self.saver.finish();
+                self.state.become_guest(now);
+            }
+        }
+        self.state.interlude = before;
     }
 
     fn save_people(&mut self) {
@@ -743,7 +806,9 @@ impl App {
             }
             w.set_visible(true);
             self.state.entrance.start = now;
-            if self.state.people.should_ask() && self.state.screens.is_empty() {
+            // The controller that brings it back says who it is, if they have signed in on it.
+            let known = self.state.pad_of(&self.state.people.current).is_some_and(|p| self.state.seats.acting == Some(p)) && !self.state.signed_out;
+            if self.state.people.should_ask() && !known && self.state.screens.is_empty() {
                 self.state.open_people(now);
             }
             // Steam may have started, or someone else signed in, since this program did.
@@ -778,6 +843,8 @@ impl App {
         // While the Guide covers a game, the launcher behind it can wait, but not once it is about to be seen.
         if let Some(o) = &g.overlay {
             o.window.request_redraw();
+        } else if let Some(n) = &g.notice {
+            return n.window.request_redraw();
         }
         if !self.hidden && (g.overlay.is_none() || self.state.uncovers_dashboard()) {
             g.main.window.request_redraw();
@@ -791,8 +858,24 @@ impl App {
     }
 
     fn set_focus(&mut self, main: bool, overlay: bool) {
+        let (had, has) = (self.main_focus || self.overlay_focus, main || overlay);
         (self.main_focus, self.overlay_focus) = (main, overlay);
-        self.live.store(main || overlay, Ordering::Relaxed);
+        self.live.store(has, Ordering::Relaxed);
+        if had != has {
+            self.hold_games(has);
+        }
+    }
+
+    /// Whoever uses the Guide or the dashboard does not play at the same time. A game gets a moment to notice
+    /// that it is not in front any more, and the Guide one to get from its own window to the dashboard.
+    fn hold_games(&mut self, on: bool) {
+        self.hold = Some((self.now() + if on { 0.15 } else { 0.1 }, on));
+    }
+
+    /// Games go on at once, to be shown or to close.
+    fn let_go(&mut self) {
+        self.hold = None;
+        platform::let_go();
     }
 
     fn act(&mut self, a: Action, el: &ActiveEventLoop) {
@@ -802,9 +885,29 @@ impl App {
             self.state.tick(now);
             self.effects(el);
             self.state.dark = platform::dark_apps();
+            if a == Action::Guide && self.state.join_insists() {
+                self.state.put_off_joining();
+            }
+            // Everyone has a Guide of their own. The dashboard behind it stays until they go to theirs.
+            if let Some(who) = self.state.wanted_by(a, now) {
+                self.state.step_aside();
+                self.come(who);
+            }
             if a == Action::Guide { self.state.guide_press(!self.main_focus, now) } else { self.state.power_press(!self.main_focus, now) }
         } else {
             self.state.input(a, now);
+        }
+        self.after(el);
+    }
+
+    /// A game asks who is playing. Pass it on once the game is in front.
+    fn ask_for_game(&mut self, el: &ActiveEventLoop) {
+        let now = self.now();
+        if self.state.asked.is_some() && (self.state.join_goes() || !self.main_focus && !self.overlay_focus) {
+            self.state.ask_for_game(platform::front().map(|f| f.window), now);
+            if self.state.joining.is_some() {
+                self.hold_games(true);
+            }
         }
         self.after(el);
     }
@@ -872,6 +975,7 @@ impl App {
                     }
                 }
                 Effect::Enter { window, hide } => {
+                    self.let_go();
                     platform::resume(window);
                     if hide {
                         self.minimise();
@@ -879,11 +983,13 @@ impl App {
                 }
                 Effect::Hide => self.minimise(),
                 Effect::Close(windows) => {
+                    self.let_go();
                     if !platform::close(&windows) {
                         self.state.close_refused(now);
                     }
                 }
                 Effect::End(windows) => {
+                    self.let_go();
                     if !platform::end(&windows) {
                         self.state.close_refused(now);
                     }
@@ -900,6 +1006,13 @@ impl App {
                     self.become_person(id);
                     return self.effects(el);
                 }
+                Effect::SteppedBack => {
+                    self.home = people::home(&self.dir, &self.state.people.current);
+                    self.save_people();
+                    self.use_sounds();
+                    self.restyle();
+                    self.load_pictures();
+                }
                 Effect::AddPerson(new) => {
                     self.state.note_name();
                     let r = people::add(&self.dir, &mut self.state.people, &new.name, &self.state.settings);
@@ -914,13 +1027,36 @@ impl App {
                     }
                     return self.effects(el);
                 }
+                Effect::AddPlayer(name) => {
+                    let r = people::add(&self.dir, &mut self.state.people, &name, &self.state.settings);
+                    match r {
+                        Ok(id) => {
+                            let xbox = self.state.default_xbox(&name);
+                            if let Some(p) = self.state.people.list.iter_mut().find(|p| p.id == id) {
+                                (p.steam, p.xbox) = (Some(0), Some(xbox));
+                            }
+                            self.save_people();
+                            self.state.player_added(&id, now);
+                        }
+                        Err(e) => drop(self.check("That was not saved", Err(e))),
+                    }
+                    return self.effects(el);
+                }
+                Effect::Come(id) => {
+                    self.come(Some(id));
+                    return self.effects(el);
+                }
                 Effect::RemovePerson(id) => {
                     let was = self.state.people.current == id;
                     self.saver.finish();
                     let r = people::remove(&self.dir, &mut self.state.people, &id);
                     if self.check("Could not remove that", r) {
-                        if was && !self.state.signed_out {
-                            self.become_person(String::new());
+                        let was = was && !self.state.signed_out;
+                        self.state.person_removed(&id, was);
+                        if was {
+                            // The first profile is for whoever is left, unless it is in use.
+                            if self.state.pad_of("").is_some() { self.come(None) } else { self.become_person(String::new()) }
+                            self.save_people();
                         } else {
                             self.save_people();
                             self.state.people_changed();
@@ -1138,7 +1274,15 @@ impl App {
                         self.state.update_failed();
                     }
                 }
-                Effect::Xbox(ask) => self.xbox(ask),
+                Effect::Xbox(ask) => {
+                    match &ask {
+                        xbox::work::Ask::Stop(_) => self.let_go(),
+                        // It goes on once nobody presses anything any more.
+                        xbox::work::Ask::Answer(_) => self.hold = None,
+                        _ => {}
+                    }
+                    self.xbox(ask);
+                }
                 Effect::Ps2(ask) => self.ps2(ask),
                 Effect::Cover(game) => {
                     if let Some(g) = &self.gfx {
@@ -1180,7 +1324,10 @@ impl App {
                     }
                 }
                 Effect::GuideShown { over_game } => {
-                    self.front = platform::front().filter(|_| over_game);
+                    // In place of what was over the game already, it is still over that game.
+                    if !(over_game && self.overlay_focus) {
+                        self.front = platform::front().filter(|_| over_game);
+                    }
                     self.state.live.front = self.front.map(|f| f.window);
                     self.look(recall::now());
                     self.set_clock();
@@ -1191,13 +1338,16 @@ impl App {
                         if let Err(e) = self.open_overlay(el) {
                             note!(Error, "guide", "the Guide has no window over the game"; error = e);
                             self.state.guide = None;
+                            self.state.step_back();
                         }
+                        self.hold_games(true);
                     }
                 }
                 Effect::GuideGone { back_to_game } => {
                     let _ = self.media.send(media::Ask::Watch(false));
                     let front = self.front.take();
                     if back_to_game && let Some(f) = front {
+                        self.let_go();
                         platform::resume(f.window);
                     }
                     if let Some(g) = &mut self.gfx {
@@ -1220,7 +1370,8 @@ impl App {
                     });
                 }
                 Effect::PadOff => {
-                    if !self.pads.turn_off() {
+                    let pad = self.state.guide.as_ref().and_then(|g| g.by).or(self.state.pad_used);
+                    if !self.pads.turn_off(pad) {
                         self.state.pad_off(false, now);
                     }
                 }
@@ -1335,6 +1486,10 @@ impl App {
             let steam = p.linked().filter(|_| !p.plain).and_then(|id| s.accounts.iter().find(|a| a.id == id)?.profile.picture.clone());
             p.picture = own.or(steam);
         }
+        // The dashboard is still that of somebody else.
+        if s.behind.is_some() {
+            return;
+        }
         // With nobody signed in it looks as it did when it was new.
         self.pictures = if s.signed_out { HashMap::new() } else { find_pictures(&self.home) };
         let me = s.people.list.iter().find(|p| p.id == s.people.current).filter(|_| !s.signed_out);
@@ -1348,44 +1503,86 @@ impl App {
 
     /// A borderless, see-through window above everything on the game's screen.
     fn open_overlay(&mut self, el: &ActiveEventLoop) -> Result<(), String> {
-        let Some(g) = &mut self.gfx else { return Ok(()) };
-        let screen = self
-            .front
-            .and_then(|f| {
-                el.available_monitors().find(|m| {
-                    let (p, s) = (m.position(), m.size());
-                    (p.x..p.x + s.width as i32).contains(&f.centre.0) && (p.y..p.y + s.height as i32).contains(&f.centre.1)
-                })
-            })
-            .or_else(|| g.main.window.current_monitor())
-            .or_else(|| el.available_monitors().next())
-            .ok_or("no screen found")?;
-        let attrs = Window::default_attributes()
-            .with_title("RX360 Guide")
-            .with_visible(false)
-            .with_transparent(true)
-            .with_decorations(false)
-            .with_window_level(WindowLevel::AlwaysOnTop)
-            .with_inner_size(screen.size())
-            .with_position(screen.position());
-        #[cfg(windows)]
-        let attrs = {
-            use winit::platform::windows::WindowAttributesExtWindows;
-            attrs.with_skip_taskbar(true).with_drag_and_drop(false)
-        };
-        let window = Arc::new(el.create_window(attrs).map_err(|e| e.to_string())?);
-        let surface = g.gpu.instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
-        let view = View::new(&g.gpu, window.clone(), surface, true)?;
+        if self.overlay_focus && self.gfx.as_ref().is_some_and(|g| g.overlay.is_some()) {
+            self.restart_guide();
+            self.redraw();
+            return Ok(());
+        }
+        let Some(g) = &self.gfx else { return Ok(()) };
+        let screen = screen_of(self.front, el, &g.main.window)?;
+        let view = g.new_overlay(el, screen.position(), screen.size())?;
+        let window = view.window.clone();
         if view.config.format != g.main.config.format {
             return Err("the two windows need different colour formats".into());
         }
-        g.overlay = Some(view);
+        self.gfx.as_mut().unwrap().overlay = Some(view);
         self.pointer = None;
         self.restart_guide();
         self.paint(window.id());
         window.set_visible(true);
         platform::take_front(&window);
+        note!(Debug, "guide", "its window is there");
         self.restart_guide();
+        Ok(())
+    }
+
+    /// Whether news needs a window of its own: a game is in front of the dashboard, and not the Guide.
+    fn wants_notice(&self) -> bool {
+        !self.main_focus && !self.booting && self.state.shows_news() && self.state.playing_in_front(platform::in_front) && self.gfx.as_ref().is_some_and(|g| g.overlay.is_none())
+    }
+
+    /// Open or close that window, and go on to the next message, also while nothing else is being drawn.
+    fn look_after_notices(&mut self, el: &ActiveEventLoop) {
+        let now = self.now();
+        let guide = self.gfx.as_ref().is_some_and(|g| g.overlay.is_some());
+        self.state.set_noticed(guide || !self.hidden || self.state.playing_in_front(platform::in_front));
+        if self.state.has_news() && self.state.notices_tick(now) {
+            self.after(el);
+        }
+        let (wanted, there) = (self.wants_notice(), self.gfx.as_ref().is_some_and(|g| g.notice.is_some()));
+        if wanted && !there {
+            if let Err(e) = self.open_notice(el) {
+                note!(Warn, "notice", "there is no window for it over the game"; error = e);
+                self.state.set_noticed(false);
+            }
+        } else if there && !wanted {
+            self.state.apart = false;
+            if let Some(g) = &mut self.gfx {
+                g.notice = None;
+            }
+            // The dashboard or the Guide may have to show the rest of it.
+            self.redraw();
+        }
+    }
+
+    /// A small, see-through window at the bottom of the game's screen. The game keeps the focus, and all
+    /// clicks and buttons.
+    fn open_notice(&mut self, el: &ActiveEventLoop) -> Result<(), String> {
+        let Some(g) = &mut self.gfx else { return Ok(()) };
+        let screen = screen_of(platform::front(), el, &g.main.window)?;
+        let (at, size) = (screen.position(), screen.size());
+        let [x, y, w, h] = Fit::new(size.width, size.height).place(scene::NOTICE_AREA);
+        let window = Arc::new(el.create_window(notice_window(PhysicalPosition::new(at.x + x, at.y + y), PhysicalSize::new(w.max(1) as u32, h.max(1) as u32))).map_err(|e| e.to_string())?);
+        let surface = g.gpu.instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
+        let view = View::new(&g.gpu, window.clone(), surface, true)?;
+        if view.config.format != g.main.config.format {
+            return Err("the two windows need different colour formats".into());
+        }
+        // Better none than a black box over the game.
+        if cfg!(windows) && view.config.alpha_mode != wgpu::CompositeAlphaMode::PreMultiplied {
+            return Err("the window cannot be see-through".into());
+        }
+        g.notice = Some(view);
+        self.state.apart = true;
+        let _ = window.set_cursor_hittest(false);
+        platform::let_through(&window);
+        self.state.restart_notice(self.now());
+        self.paint(window.id());
+        window.set_visible(true);
+        // Showing it has set its styles again.
+        platform::let_through(&window);
+        self.state.restart_notice(self.now());
+        window.request_redraw();
         Ok(())
     }
 
@@ -1501,10 +1698,10 @@ impl App {
         use wgpu::CurrentSurfaceTexture as T;
         let hidden = self.hidden;
         let Some(g) = &mut self.gfx else { return };
-        let overlay = g.main.window.id() != id;
-        // The Guide's window may have closed since this redraw was asked for.
-        let Some(v) = std::iter::once(&mut g.main).chain(&mut g.overlay).find(|v| v.window.id() == id) else { return };
-        if (hidden && !overlay) || v.config.width == 0 || v.config.height == 0 {
+        // The window may have closed since this redraw was asked for.
+        let Some(pane) = g.pane(id) else { return };
+        let Some(v) = std::iter::once(&mut g.main).chain(&mut g.overlay).chain(&mut g.notice).find(|v| v.window.id() == id) else { return };
+        if (hidden && pane == Pane::Main) || v.config.width == 0 || v.config.height == 0 {
             return;
         }
         let frame = match v.surface.get_current_texture() {
@@ -1536,12 +1733,14 @@ impl App {
                 self.state.meter = Some(format!("{fps:.0} fps on a {:.0} Hz screen, longest gap {worst:.1} ms, {}", self.hz, g.gpu.name));
             }
         }
-        let (layers, clear) = if overlay {
-            (scene::build_overlay(&self.state, &|id| self.pictures.get(id).cloned(), now), wgpu::Color::TRANSPARENT)
-        } else {
-            (scene::build(&self.state, &|id| self.pictures.get(id).cloned(), now), wgpu::Color::BLACK)
+        let pics = |id: &str| self.pictures.get(id).cloned();
+        let (w, h) = (v.config.width, v.config.height);
+        let (layers, fit, clear) = match pane {
+            Pane::Main => (scene::build(&self.state, &pics, now), Fit::new(w, h), wgpu::Color::BLACK),
+            Pane::Guide => (scene::build_overlay(&self.state, &pics, now), Fit::new(w, h), wgpu::Color::TRANSPARENT),
+            Pane::Notice => (scene::build_notice(&self.state, now), Fit::part(scene::NOTICE_AREA, w), wgpu::Color::TRANSPARENT),
         };
-        g.renderer.draw(&layers, v.config.width, v.config.height, &frame.texture.create_view(&Default::default()), clear);
+        g.renderer.draw_part(&layers, fit, w, h, &frame.texture.create_view(&Default::default()), clear);
         v.window.pre_present_notify();
         g.renderer.queue.present(frame);
         if more {
@@ -1551,8 +1750,12 @@ impl App {
     }
 
     /// Get ready for the screens that could come next, while nothing is moving.
-    fn prepare(&mut self) {
+    fn prepare(&mut self, el: &ActiveEventLoop) {
         let Some(g) = &mut self.gfx else { return };
+        // The first window of its kind takes much longer than those after it. Nobody should wait for that over a game.
+        if !std::mem::replace(&mut self.practised, true) && g.overlay.is_none() {
+            drop(g.new_overlay(el, Default::default(), winit::dpi::PhysicalSize::new(64, 64)));
+        }
         for l in scene::upcoming(&self.state, &|id| self.pictures.get(id).cloned()) {
             g.renderer.warm(&l, g.main.config.width, g.main.config.height);
         }
@@ -1639,7 +1842,7 @@ impl App {
         if !self.state.away {
             platform::take_front(&main.window);
         }
-        Ok(Gfx { gpu, main, overlay: None, renderer })
+        Ok(Gfx { gpu, main, overlay: None, notice: None, renderer })
     }
 }
 
@@ -1687,14 +1890,23 @@ impl ApplicationHandler<Msg> for App {
         match m {
             Msg::Hotkey => self.act(Action::Guide, el),
             Msg::Pad(input::Event::Action(a, pad)) => {
-                self.state.pad_used = Some(pad);
-                self.show_pointer(false);
-                self.act(a, el);
-            }
-            Msg::Pad(input::Event::Pads(p)) => {
+                // Nothing happens in the Guide or on the dashboard of somebody else.
                 let now = self.now();
+                if self.state.pad_acts(pad, a, now) {
+                    self.show_pointer(false);
+                    self.act(a, el);
+                    self.state.seats.acting = None;
+                } else {
+                    // It may have been told why.
+                    self.redraw();
+                }
+            }
+            Msg::Pad(input::Event::Pads(p, windows)) => {
+                let now = self.now();
+                self.state.pads_elsewhere = !windows;
                 self.state.set_pads(p, now);
-                self.redraw();
+                // The Guide may have lost its controller.
+                self.after(el);
             }
             Msg::Pad(input::Event::Off(off)) => {
                 let now = self.now();
@@ -1738,7 +1950,17 @@ impl ApplicationHandler<Msg> for App {
                 self.redraw();
             }
             // An answer to someone who is not here any more.
-            Msg::Friends(turn, _) | Msg::Achievements(turn, _) if turn != self.state.turn => {}
+            Msg::Friends(turn, _) | Msg::Achievements(turn, _) if turn != self.state.turn => {
+                let now = self.now();
+                // Unless they only wait behind the Guide of somebody else.
+                if let Some(b) = self.state.behind.as_mut().filter(|b| b.turn == turn) {
+                    match m {
+                        Msg::Friends(_, f) => b.friends_reply(f, now),
+                        Msg::Achievements(_, r) => b.achievements_reply(r, now),
+                        _ => {}
+                    }
+                }
+            }
             Msg::Friends(_, f) => {
                 let now = self.now();
                 self.state.friends_reply(f, now);
@@ -1773,7 +1995,19 @@ impl ApplicationHandler<Msg> for App {
                     self.launches.retain(|l| l.target != *target);
                 }
                 let now = self.now();
+                if let xbox::work::Event::Asks(wanted) = e {
+                    // It may have opened its window only just now.
+                    self.look(recall::now());
+                    self.state.game_asks(wanted, input::last(), now);
+                    self.ask_for_game(el);
+                    return;
+                }
+                let told = matches!(e, xbox::work::Event::Answered { .. });
                 self.state.xbox_event(e, now);
+                // It went on to hear the answer. The dashboard is in front by now, or it did not work.
+                if told && (self.main_focus || self.state.joining.is_some()) {
+                    self.hold_games(true);
+                }
                 self.after(el);
             }
             Msg::Ps2(e) => {
@@ -1867,10 +2101,23 @@ impl ApplicationHandler<Msg> for App {
     fn window_event(&mut self, el: &ActiveEventLoop, id: WindowId, ev: WindowEvent) {
         // Events also arrive from windows that are already gone.
         let Some(g) = self.gfx.as_mut() else { return };
-        let overlay = g.main.window.id() != id;
-        if g.view(id).is_none() {
+        let Some(pane) = g.pane(id) else { return };
+        if pane == Pane::Notice {
+            // It can only be looked at.
+            match ev {
+                WindowEvent::RedrawRequested => self.draw(id, el),
+                WindowEvent::Resized(s) if s.width > 0 && s.height > 0 => {
+                    let device = g.gpu.device.clone();
+                    if let Some(v) = g.view(id) {
+                        v.resize(&device, s.width, s.height);
+                        v.window.request_redraw();
+                    }
+                }
+                _ => {}
+            }
             return;
         }
+        let overlay = pane == Pane::Guide;
         match ev {
             WindowEvent::CloseRequested if overlay => self.act(Action::Back, el),
             // Settings > Exit still turns it off.
@@ -1888,7 +2135,7 @@ impl ApplicationHandler<Msg> for App {
                 // Switching to something else puts the Guide away.
                 if had && !f && self.state.guide.as_ref().is_some_and(|g| g.over_game == overlay) {
                     let now = self.now();
-                    self.state.close_guide(false, now);
+                    self.state.put_guide_away(false, now);
                 }
                 if f && !overlay && std::mem::take(&mut self.adding) {
                     self.find_own();
@@ -1984,9 +2231,11 @@ impl ApplicationHandler<Msg> for App {
     }
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        self.look_after_notices(el);
         let now = self.now();
         let overlay = self.gfx.as_ref().is_some_and(|g| g.overlay.is_some());
-        let seen = overlay || !self.hidden;
+        let notice = self.gfx.as_ref().is_some_and(|g| g.notice.is_some());
+        let seen = overlay || notice || !self.hidden;
         if self.booting {
             // The desktop appears a moment after signing in, on top of everything.
             if now > BOOT {
@@ -2007,6 +2256,13 @@ impl ApplicationHandler<Msg> for App {
                 self.redraw();
             }
         }
+        if let Some((_, on)) = self.hold.filter(|h| now >= h.0) {
+            self.hold = None;
+            if on { platform::hold(&self.state.to_hold()) } else { platform::let_go() }
+        }
+        if self.state.asked.is_some() {
+            self.ask_for_game(el);
+        }
         // Not while it is still being moved.
         if self.placed.is_some_and(|t| now > t + 1.0) {
             self.check_save();
@@ -2020,14 +2276,24 @@ impl ApplicationHandler<Msg> for App {
                 f64::MAX
             }
         };
+        // News waits its turn even while nothing can be drawn.
+        if !seen && self.state.has_news() {
+            next = now + 0.25;
+        }
         if self.warm && self.state.wake(now) != Wake::Now && !self.hidden {
-            self.prepare();
+            self.prepare(el);
         }
         if seen {
             next = next.min(self.clock_due);
         }
         if self.booting {
             next = next.min(now + 0.4);
+        }
+        if let Some((t, _)) = self.hold {
+            next = next.min(t);
+        }
+        if self.state.asked.is_some() {
+            next = next.min(now + 0.25);
         }
         if let Some(t) = self.placed {
             next = next.min(t + 1.01);
@@ -2039,11 +2305,59 @@ impl ApplicationHandler<Msg> for App {
     }
 
     fn exiting(&mut self, _: &ActiveEventLoop) {
+        platform::let_go();
         if self.placed.is_some() {
             self.check_save();
         }
         self.saver.finish();
     }
+}
+
+/// A window that is only there to be seen. `platform::let_through` does the rest.
+fn notice_window(at: PhysicalPosition<i32>, size: PhysicalSize<u32>) -> winit::window::WindowAttributes {
+    let attrs = Window::default_attributes()
+        .with_title("RX360 notification")
+        .with_visible(false)
+        .with_active(false)
+        .with_transparent(true)
+        .with_decorations(false)
+        .with_resizable(false)
+        .with_window_level(WindowLevel::AlwaysOnTop)
+        .with_inner_size(size)
+        .with_position(at);
+    #[cfg(windows)]
+    let attrs = {
+        use winit::platform::windows::WindowAttributesExtWindows;
+        // Without a picture of its own that Windows keeps, there is nothing behind what is drawn.
+        attrs.with_skip_taskbar(true).with_drag_and_drop(false).with_no_redirection_bitmap(true)
+    };
+    // Elsewhere it would be given the focus as soon as it is there.
+    #[cfg(target_os = "linux")]
+    let attrs = winit::platform::x11::WindowAttributesExtX11::with_override_redirect(attrs, true);
+    attrs
+}
+
+/// The screen that a window is on, or else the one of the dashboard.
+fn screen_of(front: Option<platform::Front>, el: &ActiveEventLoop, main: &Window) -> Result<MonitorHandle, String> {
+    let on = |f: platform::Front| {
+        el.available_monitors().find(|m| {
+            let (p, s) = (m.position(), m.size());
+            (p.x..p.x + s.width as i32).contains(&f.centre.0) && (p.y..p.y + s.height as i32).contains(&f.centre.1)
+        })
+    };
+    front.and_then(on).or_else(|| main.current_monitor()).or_else(|| el.available_monitors().next()).ok_or("no screen found".into())
+}
+
+/// What is open, and what was open and now stands still, which can seem to have no window.
+fn still_there(mut open: Vec<play::Open>, before: &[play::Open], held: &[isize]) -> Vec<play::Open> {
+    let is_held = |o: &&play::Open| o.windows.iter().any(|w| held.contains(w));
+    for (i, o) in before.iter().enumerate().filter(|(_, o)| is_held(o)) {
+        if !open.iter().any(|n| n.windows.iter().any(|w| o.windows.contains(w))) {
+            open.retain(|n| !(n.is(&o.title, o.target.as_deref()) && n.windows.is_empty()));
+            open.insert(i.min(open.len()), o.clone());
+        }
+    }
+    open
 }
 
 /// The folder the sounds of a set are in.
@@ -2081,6 +2395,7 @@ fn main() {
     note!(Info, "start", "RX360 starts"; version = env!("CARGO_PKG_VERSION"), system = platform::system(), language = platform::language(), arguments = args.join(" "));
     let folder = dir.clone();
     std::panic::set_hook(Box::new(move |p| {
+        platform::let_go();
         note!(Error, "crash", "RX360 stopped working"; why = p);
         report(&folder, &format!("RX360 stopped working.\n\n{p}"));
     }));
@@ -2152,6 +2467,10 @@ fn main() {
     state.welcome = first && !background;
     let (accounts, steam_now) = local_accounts();
     state.steam_found(accounts, steam_now);
+    if !first && state.people.should_ask() {
+        // Nobody has signed in yet, whoever was here the last time.
+        state.become_guest(0.0);
+    }
     // This is not the copy that Windows was told to start, or it was told so in the old way.
     let s = &state.settings;
     let moved = std::env::current_exe().is_ok_and(|e| *e.to_string_lossy() != *s.startup_exe);
@@ -2184,9 +2503,10 @@ fn main() {
         meter: Default::default(),
         meter_shown: 0.0,
         hz: 60.0,
-        warm: false,
+        warm: false,        practised: false,
         main_focus: !background,
         overlay_focus: false,
+        hold: None,
         front: None,
         hidden: background,
         booting: has("--boot"),
@@ -2222,6 +2542,16 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_game_that_stands_still_is_still_open() {
+        let game = |t: &str, windows: &[isize]| play::Open { title: t.into(), target: Some(t.into()), windows: windows.to_vec(), ..Default::default() };
+        let before = [game("a", &[1]), game("b", &[2])];
+        assert_eq!(still_there(vec![], &before, &[1]), [game("a", &[1])], "the other one has closed");
+        assert_eq!(still_there(vec![game("c", &[3]), game("a", &[])], &before, &[1]), [game("a", &[1]), game("c", &[3])]);
+        assert_eq!(still_there(vec![game("a", &[1])], &before, &[1]), [game("a", &[1])]);
+        assert!(still_there(vec![], &before, &[]).is_empty());
+    }
 
     #[test]
     fn a_window_only_goes_back_to_where_it_can_be_seen() {

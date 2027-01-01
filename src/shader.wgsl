@@ -4,6 +4,64 @@ fn box_distance(p: vec2f, r: vec4f, radius: f32) -> f32 {
     return length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0) - radius;
 }
 
+/// How far a point is outside of an arc, which has parallel sides and corners that are a little round.
+/// `turned` is how far it is around the ring from the middle of the arc.
+fn arc_distance(far: f32, turned: f32, count: f32, r: f32) -> f32 {
+    let soft = r * 0.03;
+    let gap = r * select(0.062, 0.115, count < 5.0);
+    let side = far * sin(clamp(3.14159265 / count - abs(turned), -1.5707963, 1.5707963)) - gap;
+    let band = min(r * 0.925 - far, far - r * 0.70);
+    let q = vec2f(soft - band, soft - side);
+    return length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0) - soft;
+}
+
+/// A ring of arcs, counted clockwise from the top. d.y is the one that is lit, or 8 for all of them, and d.x
+/// is how much it shines. c0 is lit, c1 is not.
+fn ring_of_light(o: Out, count: f32) -> vec4f {
+    let r = o.params.z;
+    let v = o.p - o.rect.xy - o.rect.zw * 0.5;
+    let far = length(v);
+    let turn = fract(atan2(v.x, -v.y) / 6.2831853 + 1.0) * count;
+    let near = (fract(turn) - 0.5) * 6.2831853 / count;
+    var lit = near;
+    if (o.params.y < 7.5) {
+        let off = turn - o.params.y - 0.5;
+        lit = (off - count * round(off / count)) * 6.2831853 / count;
+    }
+    let dark = clamp(0.5 - arc_distance(far, near, count, r), 0.0, 1.0);
+    let out = arc_distance(far, lit, count, r);
+    let light = clamp(0.5 - out, 0.0, 1.0);
+    // Like a lamp behind it: brightest along the middle, a little darker at the edges.
+    let across = (far - r * 0.8125) / (r * 0.1125);
+    let lamp = mix(o.c0.rgb, vec3f(1.0), 0.34 * o.params.x * exp(-across * across * 2.2)) * mix(1.0, 0.86, across * across);
+    let dull = o.c1.rgb * mix(1.12, 0.88, uvy(o));
+    let shine = o.params.x * 0.62 * exp(-max(out, 0.0) / (r * 0.085)) * clamp((r - far) / (r * 0.05), 0.0, 1.0);
+    var c = vec4f(dull, 1.0) * dark * o.c1.a;
+    let glow = clamp(shine, 0.0, 1.0) * o.c0.a;
+    c = vec4f(o.c0.rgb, 1.0) * glow + c * (1.0 - glow);
+    let a = light * o.c0.a;
+    return vec4f(clamp(lamp, vec3f(0.0), vec3f(1.0)), 1.0) * a + c * (1.0 - a);
+}
+
+fn uvy(o: Out) -> f32 { return clamp((o.p.y - o.rect.y) / o.rect.w, 0.0, 1.0); }
+
+/// A ball of brushed metal, lit from above on the left. c0 is its colour in the light and c1 in the shade.
+fn orb(o: Out) -> vec4f {
+    let r = o.params.z;
+    let v = (o.p - o.rect.xy - o.rect.zw * 0.5) / r;
+    let far = length(v);
+    let n = vec3f(v, sqrt(max(1.0 - far * far, 0.0)));
+    let sun = normalize(vec3f(-0.42, -0.72, 0.62));
+    let half = normalize(sun + vec3f(0.0, 0.0, 1.0));
+    var c = mix(o.c1.rgb, o.c0.rgb, smoothstep(-0.25, 0.95, dot(n, sun)));
+    // What is below it throws some light back, and the edge turns away.
+    c = c + vec3f(0.16) * smoothstep(0.35, 1.0, v.y) * smoothstep(0.55, 0.95, far);
+    c = c * (1.0 - 0.38 * smoothstep(0.80, 1.0, far));
+    c = c + vec3f(0.55) * pow(max(dot(n, half), 0.0), 26.0);
+    let a = clamp((1.0 - far) * r + 0.5, 0.0, 1.0) * o.c0.a;
+    return vec4f(clamp(c, vec3f(0.0), vec3f(1.0)) * a, a);
+}
+
 @fragment fn fs(o: Out) -> @location(0) vec4f {
     let uv = clamp((o.p - o.rect.xy) / o.rect.zw, vec2f(0.0), vec2f(1.0));
     // Sampled before any early exit, as WGSL requires.
@@ -12,7 +70,10 @@ fn box_distance(p: vec2f, r: vec4f, radius: f32) -> f32 {
     let d = o.params.xy;
     var c = mix(o.c0, o.c1, dot(uv, d) / (d.x + d.y));
     var cover = 0.0;
-    if (o.params.w > 7.5) {
+    if (o.params.w > 10.5) { return orb(o); }
+    if (o.params.w > 8.5) {
+        return ring_of_light(o, select(8.0, 4.0, o.params.w > 9.5));
+    } else if (o.params.w > 7.5) {
         // Shine: light on the upper half that ends in a gentle curve, a glow from below, and a bright rim.
         let inside = -box_distance(o.p, o.rect, o.params.z);
         let bow = 0.50 - 0.09 * (uv.x - 0.5) * (uv.x - 0.5) * 4.0;

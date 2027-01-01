@@ -16,6 +16,38 @@ there instead.
 - Everyone who has a profile has PS2 memory cards of their own, ready to use. They go along when you save your profile to
   a file. Closing a game waits until it has finished saving.
 
+## 0.8.8
+
+- **Everyone has a controller of their own.** Sign in with your controller, and its Guide button opens your Guide. On a
+  controller nobody has signed in on, it offers to sign in or to make a profile. A profile is only ever on one controller,
+  and all of this is forgotten when RX360 is closed.
+- **Everyone has a dashboard of their own.** Your Guide opens over whatever is there, and Home goes to your dashboard.
+  Only your controller works in your Guide and on your dashboard. The keyboard always does.
+- **Xbox 360 games stand still behind the Guide and the dashboard**, as they went on listening to the controllers. Settings
+  > Launching > Pause behind the Guide does that for all games, or for none.
+- **Xbox 360 games know everyone who is signed in**, each on their own controller, with their own saved games and
+  achievements. Before, only one profile was signed in, always as the first player.
+- **When an Xbox 360 game asks someone to sign in, RX360 asks who it is**, over the game: choose your
+  card or make a new profile with your controller, and the game goes on. A game for more players asks about
+  each controller in turn. Before, Xenia opened a window of its own, made for a mouse. Settings > Xbox 360 > Ask who is
+  playing like the Guide turns it off.
+- An Xbox 360 game cannot be started by a guest.
+- Signing out ends an Xbox 360 game that you play, also if others play it too.
+- With more than one profile, nobody is signed in until someone is chosen. Going back from that question used to open the
+  dashboard of whoever was there last.
+- PlayStation and Switch controllers are left alone while there is an Xbox one, so that a PlayStation controller that a
+  program makes into an Xbox one does not count twice.
+- **Notifications like on the console.** A bubble with a ring of light opens at the bottom, also over games, with a sound
+  of its own in every sound style. The ring has four arcs, one for each player, and eight with more than four
+  controllers. Settings > Display > Notifications turns them off.
+- **Achievements in Xbox 360 games are announced** while you play, a few seconds after they are unlocked, with the arc of
+  the player who did. Xenia's own message is turned off for that.
+- The Guide shows which controller you are using with the same ring, instead of a number.
+- PlayStation and Switch controllers are told of as well when they are connected, disconnected or low on battery.
+- Seven rows fill the Guide exactly, without half an empty one below them, and the buttons under the power menu and other
+  questions are part of their window.
+- A long message at the bottom gets a second line and stays longer. Before, its end was cut off.
+
 ## 0.8.7
 
 - **Games from Epic Games, GOG and the EA app** are in My Games by themselves, with covers and genres where Steam's store

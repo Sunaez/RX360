@@ -4,6 +4,7 @@ use crate::{
     audio::Sound,
     lists::{Answer, Question},
     library::Source,
+    looks::Pause,
     state::{Action, Effect, Ref, State, What},
     t,
 };
@@ -93,6 +94,34 @@ impl State {
     /// The game to go back to.
     pub fn open_game(&self) -> Option<&Open> {
         self.live.open.iter().find(|o| !o.app && !o.windows.is_empty())
+    }
+
+    /// A game is being played, or has only just ended.
+    pub fn playing_game(&self) -> bool {
+        self.xbox.running.is_some() || self.ps2.running.is_some() || self.open_game().is_some() || self.live.playing.as_ref().is_some_and(|p| !p.app)
+    }
+
+    /// Whether the game being played is also in front, and not a browser for example. `in_front` tells that of
+    /// a window. As long as no window of a game is known, it is taken to be.
+    pub fn playing_in_front(&self, in_front: impl Fn(isize) -> bool) -> bool {
+        let mut windows = self.live.open.iter().filter(|o| !o.app).flat_map(|o| &o.windows).peekable();
+        self.playing_game() && (windows.peek().is_none() || windows.any(|&w| in_front(w)))
+    }
+
+    /// The windows of the games that are to stand still while the Guide or the dashboard has the controllers.
+    /// Not while one is starting or closing: it could never get done.
+    pub fn to_hold(&self) -> Vec<isize> {
+        // Xenia's own window would take every button that is pressed over it.
+        let asks = self.joining.is_some();
+        let which = self.settings.pause;
+        if which == Pause::Off && !asks || self.join_busy() || self.live.closing.is_some() || self.live.starting.as_ref().is_some_and(|s| s.leaving.is_none()) {
+            return vec![];
+        }
+        let xbox = |o: &Open| self.xbox.running.as_ref().is_some_and(|r| o.target.as_deref() == Some(&r.0));
+        // PCSX2 stands still by itself when it is not in front. Held from outside it could not finish saving.
+        let ps2 = |o: &Open| o.target.as_deref().is_some_and(crate::ps2::menu::is_ps2);
+        let games = self.live.open.iter().filter(|o| !o.app && !o.shared && !ps2(o));
+        games.filter(|o| if xbox(o) { !self.xbox_ending() } else { which == Pause::All }).flat_map(|o| o.windows.clone()).collect()
     }
 
     /// The app the Guide is over, or the last one that was opened from here.
@@ -423,6 +452,45 @@ mod tests {
     }
 
     #[test]
+    fn a_game_behind_another_program_is_not_in_front() {
+        let mut s = ready();
+        assert!(!s.playing_in_front(|_| true), "nothing is being played");
+        s.xbox.running = Some(("xenia:4D5307E6".into(), String::new()));
+        s.set_open(vec![paint(&[7])], None, true, 1.0);
+        assert!(s.playing_in_front(|w| w == 7), "its window is not known yet");
+        s.set_open(vec![paint(&[7]), hades(&[4, 5])], None, true, 2.0);
+        assert!(s.playing_in_front(|w| w == 5));
+        assert!(!s.playing_in_front(|w| w == 7), "Paint is in front");
+    }
+
+    #[test]
+    fn games_stand_still_behind_the_guide_but_not_while_they_come_or_go() {
+        const X: &str = "xenia:4D5307E6";
+        let mut s = ready();
+        let halo = Open { title: "Halo 3".into(), target: Some(X.into()), windows: vec![8], ..Default::default() };
+        s.live.open = vec![halo.clone(), hades(&[7]), paint(&[4])];
+        s.xbox.running = Some((X.into(), "Halo 3".into()));
+        assert_eq!(s.to_hold(), [8], "a game that is played online is not stopped unless that is wanted");
+        s.settings.pause = Pause::All;
+        assert_eq!(s.to_hold(), [8, 7], "never an app");
+        s.settings.pause = Pause::Off;
+        assert!(s.to_hold().is_empty());
+        s.settings.pause = Pause::Xbox;
+        s.end_xbox();
+        assert!(s.to_hold().is_empty(), "it is to end");
+        let mut s = ready();
+        s.settings.pause = Pause::All;
+        go(&mut s, G, 10.0);
+        s.live.open = vec![hades(&[7])];
+        assert!(s.to_hold().is_empty(), "it is still starting");
+        s.set_open(vec![hades(&[7])], None, false, 30.0);
+        s.tick(31.0);
+        assert_eq!(s.to_hold(), [7]);
+        s.close_now(hades(&[7]), 32.0);
+        assert!(s.to_hold().is_empty(), "it is to close");
+    }
+
+    #[test]
     fn the_launch_screen_stays_until_the_game_is_there() {
         let mut s = ready();
         go(&mut s, G, 10.0);
@@ -572,7 +640,7 @@ mod tests {
         s.input(Action::Activate, 51.0);
         assert_eq!(did(&mut s), [Effect::End(vec![7])]);
         s.set_open(vec![], None, false, 52.0);
-        assert_eq!(s.toast.as_ref().unwrap().0, "G002 is closed");
+        assert_eq!(s.toast.as_ref().unwrap().title, "G002 is closed");
         assert!(did(&mut s).is_empty() && !s.busy());
 
         // It closes while the question about it is on the screen.

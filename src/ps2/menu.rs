@@ -28,7 +28,7 @@ const HOW_BIOS: &str = "https://pcsx2.net/docs/setup/bios/";
 const WIKI: &str = "https://wiki.pcsx2.net/index.php?search=";
 
 /// Everything about PS2 games that the dashboard knows.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Ps2 {
     pub kept: Kept,
     pub seen: Seen,
@@ -36,6 +36,8 @@ pub struct Ps2 {
     pub stage: Stage,
     /// The game that is being played, by its target, and its title.
     pub running: Option<(String, String)>,
+    /// The profile whose memory cards it has.
+    pub who: String,
     /// To be started as soon as there is everything it needs.
     pub next: Option<String>,
     /// The game whose settings are open.
@@ -142,6 +144,11 @@ impl State {
         }
     }
 
+    /// Whether the game that is running saves for the one with the dashboard.
+    pub(crate) fn plays_ps2(&self) -> bool {
+        self.ps2.running.is_some() && self.here() == Some(&*self.ps2.who)
+    }
+
     /// The user wants this closed. True if it is a PS2 game, which is closed with care.
     pub(crate) fn close_ps2(&mut self, target: Option<&str>) -> bool {
         let Some((t, _)) = self.ps2.running.as_ref().filter(|r| Some(&*r.0) == target) else { return false };
@@ -191,7 +198,7 @@ impl State {
         let Some(file) = g.place.clone() else { return self.say("Could not open that", now) };
         self.remember(&g.target);
         self.ps2.running = Some((g.target.clone(), g.title.clone()));
-        self.ps2.stopped = false;
+        (self.ps2.stopped, self.ps2.who) = (false, self.people.current.clone());
         let (who, disc) = (self.people.current.clone(), self.ps2.more.get(&g.target).map(|m| m.disc.clone()));
         self.fx.push(Effect::Ps2(Ask::Start(Box::new(Start { title: g.title.clone(), target: g.target.clone(), file, who, disc }))));
         self.begin(&g.title, &g.target, false, now);
@@ -839,7 +846,7 @@ pub(crate) mod tests {
         s.input(Action::Activate, now);
     }
     fn toast(s: &State) -> &str {
-        s.toast.as_ref().map_or("", |t| &t.0)
+        s.toast.as_ref().map_or("", |t| &t.title)
     }
     fn started(asks: &[Ask]) -> Option<&Start> {
         asks.iter().find_map(|a| if let Ask::Start(s) = a { Some(&**s) } else { None })

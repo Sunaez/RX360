@@ -293,6 +293,21 @@ pub fn run(args: &[String]) -> Res<()> {
                 }
                 continue;
             }
+            // The Guide of the second one over the dashboard of the first.
+            "visit" => {
+                s.step_aside();
+                s.pad_acts(2, Action::Guide, t);
+                s.become_person("1".into(), Settings { gamertag: "Mara".into(), accent: crate::looks::ACCENTS[3].1, ..Default::default() }, Default::default(), t);
+                s.interlude = None;
+                s.guide_press(false, t);
+                continue;
+            }
+            "seats" => {
+                for (i, p) in s.people.list.clone().into_iter().take(2).enumerate() {
+                    s.sit(i as u8 + 1, p.id);
+                }
+                continue;
+            }
             "song" => {
                 use crate::guide::Song;
                 let song = Song { title: "Harbour Lights".into(), artist: "The Demo Tapes".into(), app: "Spotify".into(), cover: arg(6).map(|d| format!("{d}/song.png").into()), at: 83.0, length: 214.0, playing: true };
@@ -473,7 +488,29 @@ pub fn run(args: &[String]) -> Res<()> {
                 continue;
             }
             "battery" => {
-                s.pads = Some([Some(crate::pad::Battery::Level(2)), None, None, None]);
+                s.pads = Some(std::array::from_fn(|i| (i == 0).then_some(crate::pad::Battery::Level(2))));
+                continue;
+            }
+            // So many controllers are connected: pads:5
+            w if w.starts_with("pads:") => {
+                let n: usize = w[5..].parse()?;
+                s.pads = Some(std::array::from_fn(|i| (i < n).then_some(crate::pad::Battery::Level(2))));
+                continue;
+            }
+            // Controller 6 is there: pad:6
+            w if w.starts_with("pad:") => {
+                let n: usize = w[4..].parse()?;
+                s.announce(crate::notice::Notice::pad(n, crate::t!("Controller {} connected", n)), t);
+                continue;
+            }
+            // Player 2 has a new achievement: unlocked:2
+            w if w.starts_with("unlocked") => {
+                let player = w.strip_prefix("unlocked:").map_or(Ok(1), str::parse)?;
+                s.announce(crate::notice::Notice::achievement(Some(player), "The Long Way Home", Some(20)), t);
+                continue;
+            }
+            w if w.starts_with("said") => {
+                s.say(w.strip_prefix("said:").unwrap_or("Xenia is up to date").replace('_', " "), t);
                 continue;
             }
             "opening" => {
@@ -493,6 +530,22 @@ pub fn run(args: &[String]) -> Res<()> {
                 s.welcome = true;
                 s.steam_found(vec![crate::accounts::Account { id: 1, profile: crate::state::Profile { name: "SteamName".into(), picture: None } }], Some(1));
                 s.open_welcome(t);
+                continue;
+            }
+            // A game asks who is playing, on a controller nobody is signed in on. The number is how many it wants.
+            "ask1" | "ask4" => {
+                const X: &str = "xenia:4D5307E6";
+                s.xbox.running = Some((X.into(), "Halo 3".into()));
+                s.live.open = vec![crate::play::Open { title: "Halo 3".into(), target: Some(X.into()), windows: vec![8], ..Default::default() }];
+                // Some of them have a Steam account, and some a picture.
+                for (i, name) in ["Marlowe", "Ann", "Ben", "Zoe", "tobi", "Iris", "Kai", "Noor"].into_iter().take(if word == "ask1" { 3 } else { 8 }).enumerate() {
+                    let picture = arg(6).filter(|_| i % 4 != 2).map(|d| format!("{d}/cover{}.png", i % 4).into());
+                    s.people.list.push(crate::people::Person { id: name.into(), name: name.into(), steam: Some((i % 3 == 0).into()), picture, ..Default::default() });
+                }
+                s.set_pads(crate::pad::first([Some(crate::pad::Battery::Unknown), Some(crate::pad::Battery::Unknown), None, None]), t);
+                s.sit(1, "Marlowe".into());
+                s.game_asks(if word == "ask1" { 1 } else { 4 }, Some(2), t);
+                s.ask_for_game(Some(8), t);
                 continue;
             }
             "guide" | "over" => {

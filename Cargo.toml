@@ -11,7 +11,7 @@ wgpu = "30"
 winit = "0.30"
 glyphon = "0.12"
 bytemuck = { version = "1", features = ["derive"] }
-pollster = "0.4"
+pollster = "1.0"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "webp"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -20,17 +20,17 @@ kira = { version = "0.12", default-features = false, features = ["cpal", "mp3", 
 
 ureq = { version = "3", default-features = false, features = ["native-tls-no-default", "win-system-proxy", "json"] }
 base64 = "0.22"
-sha2 = "0.10"
+sha2 = "0.11"
 resvg = { version = "0.45", default-features = false }
-sha1 = "0.10"
+sha1 = "0.11"
 crc32fast = "1"
 sevenz-rust2 = { version = "0.30", default-features = false }
 miniz_oxide = { version = "0.9", features = ["with-alloc"] }
 chd = "0.4"
 
 [target.'cfg(windows)'.dependencies]
-windows-registry = "0.6"
-windows = { version = "0.62", features = [
+windows-registry = "0.101"
+windows = { version = "0.101", features = [
     "Media_Control",
     "Storage_Streams",
     "Win32_Graphics_Gdi",

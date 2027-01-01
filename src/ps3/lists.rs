@@ -8,14 +8,13 @@ use std::{collections::HashMap, fs, path::Path};
 /// Where the lists are. Tests point this at a server of their own.
 #[derive(Clone, Debug)]
 pub struct Sites {
-    pub update: String,
     pub site: String,
     pub config: String,
 }
 
 impl Default for Sites {
     fn default() -> Self {
-        Self { update: "https://update.rpcs3.net".into(), site: "https://rpcs3.net".into(), config: "https://api.rpcs3.net".into() }
+        Self { site: "https://rpcs3.net".into(), config: "https://api.rpcs3.net".into() }
     }
 }
 
@@ -134,14 +133,14 @@ pub(crate) mod tests {
     fn the_lists_are_got_and_kept() {
         let (d, p) = (dir("ps3-lists"), dir("ps3-lists-codes"));
         let (base, _) = server(answer);
-        assert!(refresh(&Sites { update: base.clone(), site: base.clone(), config: base }, &d, &p));
+        assert!(refresh(&Sites { site: base.clone(), config: base }, &d, &p));
         assert!(fs::read_to_string(p.join(CODES)).unwrap().starts_with("Version: 1.2"));
         let k = known(&d, &["BLUS30443", "BCES00569", "BLUS00000"]);
         assert_eq!(k["BLUS30443"], Known { config: "Video:\n  Write Color Buffers: true\n".into(), runs: 4, newest: "01.02".into() });
         assert_eq!((k["BCES00569"].runs, k["BLUS00000"].runs), (2, 0));
         // Without a network, or with something else in its place, what is there stays.
         let (odd, _) = server(|_| Some(b"<html>sign in to this network</html>".to_vec()));
-        assert!(!refresh(&Sites { update: odd.clone(), site: odd.clone(), config: odd }, &d, &p));
+        assert!(!refresh(&Sites { site: odd.clone(), config: odd }, &d, &p));
         assert_eq!(known(&d, &["BLUS30443"])["BLUS30443"].runs, 4);
         assert!(codes(r#"{"sha256":"00","patch":"Version: 1.2"}"#).is_err());
     }

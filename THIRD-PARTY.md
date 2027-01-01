@@ -27,10 +27,10 @@ RX360 contains the logos of the services on its tiles as shapes, in `src/brands.
 
 ## Xbox 360 games
 
-Nothing of these is in RX360. Your PC gets them from their own pages when they are needed:
+Nothing of these is in RX360. You get Xenia yourself, and your PC gets the others from their own pages when they are needed:
 
 - **Xenia Canary** (https://github.com/xenia-canary/xenia-canary), copyright (c) the Xenia project, under the 3-clause BSD
-  licence. The licence is next to the program, in `xenia\builds`.
+  licence, which is next to the program.
 - **Xenia-Game-Settings** (https://github.com/A1eNaz/Xenia-Game-Settings) by A1eNaz and contributors: which settings a game
   needs. RX360 reads the pages of the games you have, and links to them.
 - **x360db** (https://github.com/xenia-manager/x360db): names, numbers and pictures of games. The pictures belong to the
@@ -38,10 +38,10 @@ Nothing of these is in RX360. Your PC gets them from their own pages when they a
 
 ## PS2 games
 
-Nothing of these is in RX360 either. Your PC gets them from their own pages when they are needed:
+Nothing of these is in RX360 either. You get PCSX2 yourself, and your PC gets the pictures when they are needed:
 
 - **PCSX2** (https://github.com/PCSX2/pcsx2), copyright (c) the PCSX2 team, under the GNU General Public Licence 3.0 or
-  later. RX360 starts it as a program of its own, unchanged. Its licence is next to it, in `pcsx2\builds`. The 60 fps and
+  later. RX360 starts it as a program of its own, unchanged. It makes a copy of yours on your PC, with its licence, in `pcsx2\builds`. The 60 fps and
   widescreen codes, and what is known about each game, come with it.
 - **ps2-covers** (https://github.com/xlenore/ps2-covers) by xlenore and contributors: pictures of games. They belong to the
   makers of the games.
@@ -51,7 +51,7 @@ written for RX360, from descriptions of the format.
 
 ## PS3 games
 
-Nothing of these is in RX360. Your PC gets them from their own pages when they are needed:
+Nothing of these is in RX360. You get RPCS3 yourself, and your PC gets the others from their own pages when they are needed:
 
 - **RPCS3** (https://github.com/RPCS3/rpcs3), copyright (c) the RPCS3 team, under the GNU General Public Licence 2.0. RX360
   starts it as a program of its own, unchanged. The settings, codes and test results for each game come from its page too.

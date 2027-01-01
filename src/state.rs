@@ -459,8 +459,6 @@ pub enum Effect {
     /// Look for VacuumTube on this PC.
     TubeLook,
     UpdateCheck,
-    UpdateDownload(String),
-    UpdateInstall(PathBuf),
     /// The Guide opened: give it a window of its own if a game is in front.
     GuideShown { over_game: bool },
     /// It was closing, and is not any more.

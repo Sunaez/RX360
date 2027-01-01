@@ -379,7 +379,7 @@ pub fn run(args: &[String]) -> Res<()> {
             }
             "release" => {
                 s.update.installed = true;
-                s.update_event(crate::update::Event::Latest(Some("99.0.0".into())), true, t);
+                s.update_event(crate::update::Event::Latest(Some("99.0.0".into())), t);
                 continue;
             }
             "update" => {
@@ -477,13 +477,14 @@ pub fn run(args: &[String]) -> Res<()> {
             "ps2-get" => {
                 if let Some(r) = s.find("pcsx2:SLUS-20001") {
                     s.start_ps2(r, t);
+                    s.ps2_event(crate::ps2::work::Event::Own(crate::emu::own::Event::Sought(None)), t);
                 }
                 continue;
             }
             "ps2-bios" => {
-                use crate::ps2::{menu::Say, work::Event};
+                use crate::{emu::own, ps2::work::Event};
                 s.question = None;
-                s.answer_ps2(Say::Get, t);
+                s.ps2_event(Event::Own(own::Event::Ready("copy-1".into())), t);
                 s.ps2_event(Event::Looked { bios: vec![], cards: 0 }, t);
                 continue;
             }

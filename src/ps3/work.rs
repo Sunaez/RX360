@@ -1,4 +1,4 @@
-//! The slow parts, each on a thread of its own: getting RPCS3 and Sony's file, looking for games, and playing. How it
+//! The slow parts, each on a thread of its own: putting Sony's file in place, looking for games, and playing. How it
 //! went comes back to the dashboard as an `Event`.
 use super::{
     codes, config,
@@ -14,7 +14,7 @@ use crate::{
     achievements::Grade,
     emu::{
         cover::{self, Alone, Veil},
-        get,
+        own,
     },
     library::Game,
     note,
@@ -71,8 +71,10 @@ pub enum Ask {
     Find,
     /// Wait for it to be downloaded.
     Wait,
-    /// Get the newest RPCS3, if there is a newer one. By hand, one the user went back from counts too.
-    Update { by_hand: bool },
+    /// Get hold of the one the user has downloaded.
+    Own(own::Ask),
+    /// Get the lists that RPCS3's people have about the games again.
+    Lists,
     /// Put Sony's file in place.
     Sony(PathBuf),
     /// Put in an update of this game.
@@ -116,12 +118,9 @@ fn ordered(all: &Mutex<BTreeSet<String>>, target: &str) -> bool {
 #[derive(Debug, PartialEq)]
 pub enum Event {
     Seen(Box<Seen>),
-    /// So many in a hundred of the download.
-    Loading(u8),
-    /// This one was not put in, because it is here, or because the user went back from it.
-    Newest(String),
-    Installed(String),
-    NoRpcs3(String),
+    Own(own::Event),
+    /// The lists are as new as they can be.
+    Lists,
     /// Everything was looked through for Sony's file.
     Looked(Option<PathBuf>),
     /// It came while that was waited for.
@@ -250,12 +249,19 @@ pub fn run(sites: &Sites, dir: &Path, kept: &Kept, ask: Ask, pc: Pc, send: impl 
             send(Event::Looked(found.map(|f| f.0)));
         }
         Ask::Wait => wait(&send),
-        Ask::Update { by_hand } => {
-            let e = update(sites, dir, kept, by_hand, |p| _ = send(Event::Loading(p))).unwrap_or_else(|e| {
-                note!(Warn, "rpcs3.update", "RPCS3 was not updated"; by_hand = by_hand, error = e);
-                Event::NoRpcs3(e)
-            });
-            send(e);
+        Ask::Own(a) => {
+            let in_use = |exe: &Path| rpcs3::find(dir, kept).is_some_and(|h| h.exe == exe);
+            let take = |exe: &Path| {
+                // What is known about each game has to be there before the first one starts.
+                let build = rpcs3::take(dir, exe)?;
+                lists::refresh(sites, &rpcs3::lists(dir), &rpcs3::patches(dir));
+                Ok(build)
+            };
+            send(Event::Own(own::work(&rpcs3::RPCS3, a, in_use, rpcs3::has_own, take)));
+        }
+        Ask::Lists => {
+            lists::refresh(sites, &rpcs3::lists(dir), &rpcs3::patches(dir));
+            send(Event::Lists);
         }
         Ask::Sony(file) => _ = send(Event::Sony(put_sony(dir, kept, &file))),
         Ask::Package { file, serial } => _ = send(Event::Package(put_package(dir, kept, &file, &serial))),
@@ -300,23 +306,6 @@ fn wait(send: &impl Fn(Event) -> bool) {
     WAITING.store(false, Ordering::Relaxed);
 }
 
-fn update(sites: &Sites, dir: &Path, kept: &Kept, by_hand: bool, progress: impl Fn(u8)) -> Result<Event, String> {
-    // Their lists change more often than RPCS3 itself, and no game waits for them.
-    let (s, l, p) = (sites.clone(), rpcs3::lists(dir), rpcs3::patches(dir));
-    let lists = std::thread::spawn(move || lists::refresh(&s, &l, &p));
-    let r = rpcs3::latest(sites)?;
-    let new = if by_hand { kept.build.as_ref() != Some(&r.tag) || rpcs3::find(dir, kept).is_none() } else { kept.wants(&r) };
-    note!(Info, "rpcs3.update", "looked for the newest version"; newest = r.tag, here = kept.build.as_deref().unwrap_or("none"), skipped = kept.skip.as_deref().unwrap_or("none"), by_hand = by_hand, get_it = new);
-    if !new {
-        let _ = lists.join();
-        return Ok(Event::Newest(r.tag));
-    }
-    let archive = get::download(&rpcs3::RPCS3, &r, get::in_hundred(progress))?;
-    rpcs3::back_up(dir, "before an update")?;
-    rpcs3::install(dir, &r.tag, &archive)?;
-    let _ = lists.join();
-    Ok(Event::Installed(r.tag))
-}
 
 /// Have the RPCS3 that RX360 looks after do something without a window.
 fn quietly(dir: &Path, kept: &Kept, what: &str, file: &Path) -> Result<(), String> {
@@ -652,8 +641,8 @@ pub fn games(dir: &Path, folders: &[PathBuf], send: impl Fn(Vec<Game>, HashMap<S
 mod tests {
     use super::*;
     use crate::{
-        ps3::{disc::tests::copied, rpcs3::tests::sites},
-        xbox::tests::dir,
+        ps3::rpcs3::tests::unpacked,
+        xbox::tests::{dir, server},
     };
     use std::cell::RefCell;
 
@@ -667,17 +656,20 @@ mod tests {
     }
 
     #[test]
-    fn rpcs3_comes_with_its_lists_and_is_looked_for_again() {
-        let (d, s, mut k) = (dir("ps3-work"), sites("0.0.44-20816"), Kept::default());
-        let all = done(&s, &d, &k, Ask::Update { by_hand: true });
-        assert_eq!((all.first(), all.last()), (Some(&Event::Loading(100)), Some(&Event::Installed("0.0.44-20816".into()))));
+    fn rpcs3_comes_with_its_lists() {
+        let (d, mut k) = (dir("ps3-work"), Kept::default());
+        let (base, _) = server(lists::tests::answer);
+        let s = Sites { site: base.clone(), config: base };
+        let all = done(&s, &d, &k, Ask::Own(own::Ask::Take { exe: unpacked(&dir("ps3-work-unpacked")), sure: false }));
+        let [Event::Own(own::Event::Ready(build))] = &all[..] else { panic!("{all:?}") };
         assert!(rpcs3::patches(&d).join(lists::CODES).is_file() && rpcs3::lists(&d).join(lists::CONFIGS).is_file());
-        k.switch("0.0.44-20816");
-        assert_eq!(done(&s, &d, &k, Ask::Update { by_hand: true }), [Event::Newest("0.0.44-20816".into())]);
+        k.switch(build);
         let all = done(&s, &d, &k, Ask::Look);
         assert!(matches!(&all[..], [Event::Seen(s)] if s.rpcs3.as_ref().unwrap().ours && s.sony.is_none()));
-        let gone = Sites { update: "http://127.0.0.1:1".into(), site: "http://127.0.0.1:1".into(), config: "http://127.0.0.1:1".into() };
-        assert!(matches!(&done(&gone, &d, &k, Ask::Update { by_hand: true })[..], [Event::NoRpcs3(_)]));
+        // Without a network, what is there stays.
+        let gone = Sites { site: "http://127.0.0.1:1".into(), config: "http://127.0.0.1:1".into() };
+        assert_eq!(done(&gone, &d, &k, Ask::Lists), [Event::Lists]);
+        assert!(rpcs3::lists(&d).join(lists::CONFIGS).is_file());
     }
 
     #[test]
@@ -733,7 +725,7 @@ mod tests {
 
     #[cfg(unix)]
     fn start(d: &Path, target: &str) -> Box<Start> {
-        copied(&d.join("game"), "BLUS30443", "Iron Tide");
+        crate::ps3::disc::tests::copied(&d.join("game"), "BLUS30443", "Iron Tide");
         Box::new(Start { title: "Iron Tide".into(), target: target.into(), place: d.join("game"), who: "2".into(), name: "Someone".into(), more: More::default() })
     }
 

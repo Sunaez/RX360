@@ -1,0 +1,468 @@
+//! The emulators, which the user gets themselves. RX360 opens the page they are published on, finds the program once it is
+//! unpacked, and asks whether to use it. It never downloads, unpacks or updates one.
+use crate::{
+    lists::{Answer, File, Question},
+    note,
+    state::{Effect, State, What},
+    t,
+};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    time::SystemTime,
+};
+
+pub struct Program {
+    pub name: &'static str,
+    /// What its file is called.
+    pub file: &'static str,
+    /// Where the people who make it publish it.
+    pub page: &'static str,
+    /// Where the log says things about it.
+    pub area: &'static str,
+    /// Whether RX360 can use this one.
+    pub good: fn(&Path) -> bool,
+}
+
+/// Which of them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Console {
+    Xbox,
+    Ps2,
+    Ps3,
+}
+
+pub const ALL: [Console; 3] = [Console::Xbox, Console::Ps2, Console::Ps3];
+
+impl Console {
+    pub fn program(self) -> &'static Program {
+        match self {
+            Self::Xbox => &crate::xbox::xenia::XENIA,
+            Self::Ps2 => &crate::ps2::pcsx2::PCSX2,
+            Self::Ps3 => &crate::ps3::rpcs3::RPCS3,
+        }
+    }
+
+    fn file(self) -> File {
+        match self {
+            Self::Xbox => File::Xenia,
+            Self::Ps2 => File::Pcsx2,
+            Self::Ps3 => File::Rpcs3,
+        }
+    }
+
+    fn ask(self, a: Ask) -> Effect {
+        match self {
+            Self::Xbox => Effect::Xbox(crate::xbox::work::Ask::Own(a)),
+            Self::Ps2 => Effect::Ps2(crate::ps2::work::Ask::Own(a)),
+            Self::Ps3 => Effect::Ps3(crate::ps3::work::Ask::Own(a)),
+        }
+    }
+}
+
+/// What the answers to the questions about them do.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Way {
+    /// Open its download page.
+    Page,
+    Choose,
+    NotNow,
+    Take(PathBuf),
+    /// Play with its own settings and saved games.
+    Own(PathBuf),
+    /// Play with those of RX360.
+    Ours(PathBuf),
+}
+
+/// The slow parts.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Ask {
+    /// Look where people unpack and install things.
+    Seek,
+    /// Use this one, with the settings and saved games of RX360. `sure`: also if it has some of its own.
+    Take { exe: PathBuf, sure: bool },
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Event {
+    /// One that is not in use yet.
+    Sought(Option<PathBuf>),
+    /// It has saved games of its own.
+    HasOwn(PathBuf),
+    /// It can be used. This is what `build` is from now on.
+    Ready(String),
+    /// It cannot, and why.
+    Not(String),
+}
+
+/// How far the user is with getting one.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Hunt {
+    looking: bool,
+    /// They are waiting for what comes of it.
+    ask: bool,
+    /// They went to the download page. What is new when they come back is offered.
+    page_open: bool,
+    taking: bool,
+    /// The one being chosen keeps its own settings and saved games.
+    pub as_it_is: bool,
+    /// It has just come, so what else is missing is asked for now.
+    pub fresh: bool,
+}
+
+impl Hunt {
+    pub fn busy(&self) -> bool {
+        self.looking && self.ask || self.taking
+    }
+}
+
+/// Where a version is. Its name is that of a folder in `builds`, or the whole path of a program elsewhere.
+pub fn place(builds: &Path, build: &str, file: &str) -> PathBuf {
+    if Path::new(build).is_absolute() { build.into() } else { builds.join(build).join(file) }
+}
+
+/// The name of a version for a program, which is its path unless it is one of those in `builds`.
+pub fn build(builds: &Path, exe: &Path) -> Result<String, String> {
+    let inside = exe.strip_prefix(builds).ok().and_then(|p| p.iter().next()).and_then(|n| n.to_str());
+    inside.or(exe.to_str()).map(String::from).ok_or_else(|| exe.display().to_string())
+}
+
+/// What a copy of the user's program is called, before its number.
+pub const COPY: &str = "copy-";
+
+/// The version, if that is known, as it is of those an older RX360 has downloaded.
+pub fn version(build: &str) -> Option<&str> {
+    (!Path::new(build).is_absolute() && !build.starts_with(COPY)).then_some(build)
+}
+
+/// The same for the screen.
+pub fn shown(build: Option<&str>) -> String {
+    build.map_or(String::new(), |b| version(b).map_or_else(|| t!("Ready"), String::from))
+}
+
+/// What the row in the settings says of it. `ours`: whether RX360 keeps the settings and saved games, if there is one.
+pub fn state(h: &Hunt, ours: Option<bool>, build: Option<&str>) -> String {
+    match ours {
+        _ if h.busy() => t!("One moment"),
+        None => t!("Not here yet"),
+        Some(false) => t!("My own"),
+        Some(true) => shown(build),
+    }
+}
+
+/// Where a program could have been unpacked or installed, and how many folders deep to look.
+fn places() -> Vec<(PathBuf, usize)> {
+    let of = |name: &str| std::env::var_os(name).map(PathBuf::from);
+    let mut all: Vec<(PathBuf, usize)> = crate::ps3::sony::downloads().map(|d| (d, 3)).into_iter().collect();
+    if let Some(home) = of("USERPROFILE") {
+        all.extend(["Desktop", "Documents", r"OneDrive\Desktop", r"OneDrive\Documents", "Games", "Emulators"].map(|n| (home.join(n), 2)));
+    }
+    all.extend(of("LOCALAPPDATA").map(|d| (d.join("Programs"), 2)));
+    all.extend(of("ProgramFiles").map(|d| (d, 1)));
+    if let Some(drive) = of("SystemDrive") {
+        let root = PathBuf::from(format!("{}\\", drive.display()));
+        all.extend([(root.join("Games"), 2), (root.join("Emulators"), 2), (root, 1)]);
+    }
+    all
+}
+
+/// So many folders are looked into at most.
+const MOST: usize = 4000;
+
+/// The files of this name in these places, the newest first. Only names are looked at.
+fn search(places: &[(PathBuf, usize)], file: &str) -> Vec<PathBuf> {
+    let mut left = MOST;
+    let mut all: Vec<(SystemTime, PathBuf)> = vec![];
+    let mut next: std::collections::VecDeque<(PathBuf, usize)> = places.iter().cloned().collect();
+    while let Some((folder, deep)) = next.pop_front() {
+        if left == 0 {
+            break;
+        }
+        left -= 1;
+        for e in fs::read_dir(&folder).into_iter().flatten().flatten() {
+            let Ok(kind) = e.file_type() else { continue };
+            if kind.is_dir() && deep > 0 {
+                next.push_back((e.path(), deep - 1));
+            } else if kind.is_file() && e.file_name().to_str().is_some_and(|n| n.eq_ignore_ascii_case(file)) && !all.iter().any(|a| a.1 == e.path()) {
+                all.push((e.metadata().and_then(|m| m.modified()).unwrap_or(SystemTime::UNIX_EPOCH), e.path()));
+            }
+        }
+    }
+    all.sort_by(|a, b| b.0.cmp(&a.0));
+    all.into_iter().map(|a| a.1).collect()
+}
+
+/// Do what was asked. `in_use`: this one is the one that is used already. `has_own`: it has saved games of its own. `take`
+/// makes it the one to use, and says what its `build` is.
+pub fn work(p: &Program, ask: Ask, in_use: impl Fn(&Path) -> bool, has_own: impl Fn(&Path) -> bool, take: impl FnOnce(&Path) -> Result<String, String>) -> Event {
+    match ask {
+        Ask::Seek => {
+            let all = search(&places(), p.file);
+            let found = all.iter().find(|f| (p.good)(f));
+            note!(Info, p.area, "looked for the program on this PC"; of_that_name = all.len(), newest = found.map_or("none".into(), |f| f.display().to_string()));
+            Event::Sought(found.filter(|f| !in_use(f)).cloned())
+        }
+        Ask::Take { exe, .. } if !(p.good)(&exe) => {
+            note!(Warn, p.area, "that is no program that RX360 can use"; program = exe.display());
+            Event::Not(t!("That is no {} that RX360 can use", p.name))
+        }
+        Ask::Take { exe, sure: false } if has_own(&exe) => Event::HasOwn(exe),
+        Ask::Take { exe, .. } => match take(&exe) {
+            Ok(build) => {
+                note!(Info, p.area, "this program is used from now on"; program = exe.display(), build = build);
+                Event::Ready(build)
+            }
+            Err(why) => {
+                note!(Error, p.area, "the program cannot be used"; program = exe.display(), why = why);
+                Event::Not(t!("{} cannot be used: {}", p.name, why))
+            }
+        },
+    }
+}
+
+/// A path that fits into a question.
+fn short(p: &Path) -> String {
+    let all: Vec<char> = p.to_string_lossy().chars().collect();
+    if all.len() <= 60 {
+        return all.into_iter().collect();
+    }
+    format!("{}…{}", all[..20].iter().collect::<String>(), all[all.len() - 38..].iter().collect::<String>())
+}
+
+impl State {
+    fn hunt(&mut self, c: Console) -> &mut Hunt {
+        match c {
+            Console::Xbox => &mut self.xbox.hunt,
+            Console::Ps2 => &mut self.ps2.hunt,
+            Console::Ps3 => &mut self.ps3.hunt,
+        }
+    }
+
+    /// The game that waits for it is not started after all.
+    fn let_it_be(&mut self, c: Console) {
+        match c {
+            Console::Xbox => self.xbox.next = None,
+            Console::Ps2 => self.ps2.next = None,
+            Console::Ps3 => self.ps3.next = None,
+        }
+    }
+
+    fn ask_emulator(&mut self, c: Console, title: String, text: String, ways: Vec<(&'static str, Way)>, now: f64) {
+        let answers = ways.into_iter().map(|(label, way)| (label, Answer::Emulator(c, way))).collect();
+        self.question = Some(Question { title, text, answers, sel: 0, opened: now });
+    }
+
+    /// There is none. Perhaps it is on this PC already, and otherwise the user is told where to get it.
+    pub(crate) fn need_emulator(&mut self, c: Console, now: f64) {
+        self.hunt(c).ask = true;
+        self.say("One moment", now);
+        self.seek_emulator(c);
+    }
+
+    fn seek_emulator(&mut self, c: Console) {
+        let h = self.hunt(c);
+        if !h.taking && !std::mem::replace(&mut h.looking, true) {
+            self.fx.push(c.ask(Ask::Seek));
+        }
+    }
+
+    /// The row in the settings, while there is one that RX360 keeps the saved games for.
+    pub(crate) fn another_emulator(&mut self, c: Console, now: f64) {
+        if self.hunt(c).busy() {
+            return self.say("One moment", now);
+        }
+        self.ask_emulator(
+            c,
+            t!("Another version of {}?", c.program().name),
+            t!("RX360 does not update it. Get a newer one from its page on GitHub and unpack it, then come back here. You can go back to the one you have."),
+            vec![("Open the download page", Way::Page), ("Use one I have", Way::Choose), ("Leave it", Way::NotNow)],
+            now,
+        );
+    }
+
+    /// The dashboard is in front again. Whoever was on a download page may have got something there.
+    pub fn back_from_page(&mut self) {
+        if self.away {
+            return;
+        }
+        for c in ALL {
+            let plays = [&self.xbox.running, &self.ps2.running, &self.ps3.running].iter().any(|r| r.is_some());
+            if self.hunt(c).page_open && !plays {
+                self.seek_emulator(c);
+            }
+        }
+    }
+
+    /// The user chose a file. `good` is whether it can be used, and only counts for one that is used as it is.
+    pub fn chose_emulator(&mut self, c: Console, exe: PathBuf, good: bool, now: f64) {
+        if !std::mem::take(&mut self.hunt(c).as_it_is) {
+            return self.take_emulator(c, exe, false);
+        }
+        self.own_emulator(c, exe, good, now);
+    }
+
+    pub(crate) fn take_emulator(&mut self, c: Console, exe: PathBuf, sure: bool) {
+        self.hunt(c).taking = true;
+        self.fx.push(c.ask(Ask::Take { exe, sure }));
+    }
+
+    fn own_emulator(&mut self, c: Console, exe: PathBuf, good: bool, now: f64) {
+        self.hunt(c).page_open = false;
+        match c {
+            Console::Xbox => self.own_xenia(exe, good, now),
+            Console::Ps2 => self.own_pcsx2(exe, good, now),
+            Console::Ps3 => self.own_rpcs3(exe, good, now),
+        }
+    }
+
+    pub(crate) fn answer_emulator(&mut self, c: Console, way: Way, now: f64) {
+        match way {
+            Way::Page => {
+                self.hunt(c).page_open = true;
+                self.fx.push(Effect::Open { target: c.program().page.into(), args: String::new(), what: What::Link });
+                self.say("Come back here when it is unpacked", now);
+            }
+            Way::Choose => {
+                self.hunt(c).as_it_is = false;
+                self.fx.push(Effect::Choose(c.file()));
+            }
+            Way::NotNow => {
+                self.hunt(c).page_open = false;
+                self.let_it_be(c);
+            }
+            Way::Take(exe) => self.take_emulator(c, exe, false),
+            Way::Ours(exe) => self.take_emulator(c, exe, true),
+            Way::Own(exe) => self.own_emulator(c, exe, true, now),
+        }
+    }
+
+    pub(crate) fn emulator_event(&mut self, c: Console, e: Event, now: f64) {
+        let name = c.program().name;
+        let guide = self.guide.as_ref().is_some_and(|g| g.closing.is_none());
+        let free = !self.away && !guide && self.question.is_none() && self.live.starting.is_none();
+        match e {
+            Event::Sought(found) => {
+                self.hunt(c).looking = false;
+                let ask = std::mem::take(&mut self.hunt(c).ask);
+                if !free {
+                    if ask {
+                        self.let_it_be(c);
+                    }
+                    return;
+                }
+                if let Some(exe) = found {
+                    self.hunt(c).page_open = false;
+                    self.ask_emulator(
+                        c,
+                        t!("Use this {}?", name),
+                        t!("It was found here: {}. RX360 plays with it, and keeps the settings and saved games itself.", short(exe.parent().unwrap_or(&exe))),
+                        vec![("Use it", Way::Take(exe)), ("Choose another one", Way::Choose), ("Not now", Way::NotNow)],
+                        now,
+                    );
+                } else if ask {
+                    self.ask_emulator(
+                        c,
+                        t!("{} is missing", name),
+                        t!("These games need {}, a free program by other people. Get it from its page on GitHub and unpack it, then come back here. RX360 finds it in your downloads.", name),
+                        vec![("Open the download page", Way::Page), ("Use one I have", Way::Choose), ("Not now", Way::NotNow)],
+                        now,
+                    );
+                }
+            }
+            Event::HasOwn(exe) => {
+                self.hunt(c).taking = false;
+                if !free {
+                    return self.let_it_be(c);
+                }
+                self.ask_emulator(
+                    c,
+                    t!("Which saved games?"),
+                    t!("This {} has saved games of its own. RX360 can play with those, or keep its own for everyone who has a profile here. Nothing is deleted.", name),
+                    vec![("Use its own", Way::Own(exe.clone())), ("Use RX360's", Way::Ours(exe)), ("Not now", Way::NotNow)],
+                    now,
+                );
+            }
+            Event::Ready(build) => {
+                *self.hunt(c) = Hunt { fresh: true, ..Default::default() };
+                match c {
+                    Console::Xbox => self.xenia_ready(&build),
+                    Console::Ps2 => self.pcsx2_ready(&build),
+                    Console::Ps3 => self.rpcs3_ready(&build),
+                }
+                self.say(t!("{} is ready", name), now);
+            }
+            Event::Not(why) => {
+                self.hunt(c).taking = false;
+                self.let_it_be(c);
+                self.say(why, now);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::xbox::tests::dir;
+
+    #[test]
+    fn the_newest_one_is_found_wherever_it_was_unpacked() {
+        let d = dir("own");
+        let put = |at: &str, seconds: u64| {
+            let f = d.join(at);
+            fs::create_dir_all(f.parent().unwrap()).unwrap();
+            let file = fs::File::create(&f).unwrap();
+            file.set_modified(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(seconds)).unwrap();
+            f
+        };
+        let (old, new) = (put("a/b.exe", 5), put("x/y/B.EXE", 9));
+        put("x/y/z/b.exe", 20);
+        put("a/c.exe", 30);
+        fs::create_dir_all(d.join("b.exe")).unwrap();
+        assert_eq!(search(&[(d.clone(), 2), (d.join("a"), 0), (d.join("none"), 2)], "b.exe"), [new, old.clone()]);
+        assert_eq!(search(&[(d.join("a"), 0)], "b.exe"), [old]);
+    }
+
+    #[test]
+    fn a_build_is_a_folder_of_rx360_or_a_path() {
+        let d = dir("own-build");
+        let (inside, outside) = (d.join("v1/x.exe"), std::env::temp_dir().join("x.exe"));
+        assert_eq!(build(&d, &inside).unwrap(), "v1");
+        assert_eq!(place(&d, "v1", "x.exe"), inside);
+        let b = build(&d, &outside).unwrap();
+        assert_eq!(place(&d, &b, "y.exe"), outside);
+        assert_eq!((version("v1"), version(&b), version("copy-1")), (Some("v1"), None, None));
+    }
+
+    /// With the newest Xenia, PCSX2 and RPCS3 unpacked in Downloads: cargo test the_real_ones -- --ignored --nocapture
+    #[test]
+    #[ignore = "needs the real programs"]
+    fn the_real_ones_are_found_and_can_be_used() {
+        let d = dir("own-real");
+        for c in ALL {
+            let p = c.program();
+            let Event::Sought(Some(exe)) = work(p, Ask::Seek, |_| false, |_| false, |_| Err(String::new())) else { panic!("{} was not found", p.name) };
+            let (take, ours): (fn(&Path, &Path) -> Result<String, String>, fn(&Path, String) -> Option<PathBuf>) = match c {
+                Console::Xbox => (crate::xbox::xenia::take, |d, b| crate::xbox::xenia::find(d, &crate::xbox::xenia::Kept { build: Some(b), ..Default::default() }).map(|h| h.exe)),
+                Console::Ps2 => (crate::ps2::pcsx2::take, |d, b| crate::ps2::pcsx2::find(d, &crate::ps2::pcsx2::Kept { build: Some(b), ..Default::default() }).map(|h| h.exe)),
+                Console::Ps3 => (crate::ps3::rpcs3::take, |d, b| crate::ps3::rpcs3::find(d, &crate::ps3::rpcs3::Kept { build: Some(b), ..Default::default() }).map(|h| h.exe)),
+            };
+            let Event::Ready(b) = work(p, Ask::Take { exe: exe.clone(), sure: true }, |_| false, |_| false, |e| take(&d, e)) else { panic!("{} cannot be used", p.name) };
+            println!("{}: {} is {b}", p.name, exe.display());
+            assert!(ours(&d, b).is_some_and(|e| e.is_file() && (p.good)(&e)));
+        }
+        let missing: Vec<&str> = {
+            let exe = search(&places(), crate::xbox::xenia::XENIA.file).remove(0);
+            let known = crate::xbox::xenia::known(&d, &exe).unwrap();
+            crate::xbox::config::names().filter(|n| !known.has(n)).collect()
+        };
+        assert!(missing.is_empty(), "Xenia has no {missing:?}");
+    }
+
+    #[test]
+    fn a_long_path_is_cut_in_the_middle() {
+        assert_eq!(short(Path::new("C:/a")), "C:/a");
+        let s = short(Path::new(&format!("C:/{}/end", "ä".repeat(200))));
+        assert!(s.chars().count() == 59 && s.starts_with("C:/") && s.ends_with("/end"));
+    }
+}

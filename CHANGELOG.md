@@ -12,6 +12,9 @@ there instead.
 - **You install YouTube and Liner yourself.** Their tiles open the download page in your browser, also for a newer VacuumTube, and
   RX360 no longer downloads or runs their installers. Microsoft Defender sometimes took RX360 for malware around the time that it
   did. What you have installed already keeps working.
+- **You get Xenia, PCSX2 and RPCS3 yourself too**, and newer versions of RX360. RX360 finds an emulator on your PC or you show it
+  where it is, and if it is missing, it opens its page on GitHub. Afterwards it uses what you unpacked. It no longer downloads,
+  unpacks or updates any program. Those you have keep working, and your saved games and settings stay where they are.
 - **An app that you uninstalled while RX360 was open** no longer ends in "error 2". Liner and YouTube offer their download page
   again, and any other app says that it was not found.
 

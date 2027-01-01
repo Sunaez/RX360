@@ -378,17 +378,14 @@ impl State {
                 let new = self.update.latest.as_deref().unwrap_or_default();
                 let (label, value) = match self.update.stage {
                     Updating::Newer => ("Update RX360", t!("Version {}", new)),
-                    Updating::Ready(_) => ("Install the update", t!("Version {}", new)),
                     Updating::Unknown => ("Check for updates", none()),
                     Updating::Checking => ("Check for updates", tr("Checking")),
                     Updating::UpToDate => ("Check for updates", tr("Up to date")),
-                    Updating::Downloading => ("Update RX360", tr("Downloading")),
-                    Updating::Installing => ("Update RX360", tr("Installing")),
                     Updating::Failed => ("Check for updates", tr("Did not work")),
                 };
-                ("refresh", label, value, "Looks on GitHub for a newer version of RX360, and can install it for you.")
+                ("refresh", label, value, "Looks on GitHub for a newer version of RX360, and opens the page where you get it.")
             }
-            Item::AutoUpdate => ("globe", "Check automatically", on(s.check_updates), "Looks for a newer RX360 when the dashboard is opened. Nothing is installed without asking you."),
+            Item::AutoUpdate => ("globe", "Check automatically", on(s.check_updates), "Looks for a newer RX360 when the dashboard is opened, and tells you of it. Nothing is downloaded."),
             Item::Uninstall => ("close", "Uninstall RX360", none(), "Removes RX360 from this PC. Your settings, pins and pictures are kept."),
             Item::LogFolder => ("folder", "Open the log folder", none(), "RX360 writes down what it does and what goes wrong. The newest file is rx360.log."),
             Item::Report => ("info", "Make a report", none(), "Puts the end of the logs and your settings into one file, to go with a question or a problem on GitHub. Your keys and names are left out."),

@@ -62,7 +62,7 @@
     <CustomAction Id="TickStartMenu" Property="STARTMENU" Value="1" />
     <CustomAction Id="TickDesktop" Property="DESKTOP" Value="1" />
 
-    <!-- When RX360 updates itself it passes RELAUNCH=1, and the new version is opened at the end. -->
+    <!-- RX360 up to 0.9.5 updates itself with RELAUNCH=1, and the new version is opened at the end. -->
     <CustomAction Id="Reopen" FileKey="rx360.exe" ExeCommand="" Return="asyncNoWait" />
     <InstallExecuteSequence>
       <Custom Action="Reopen" After="InstallFinalize">RELAUNCH AND NOT REMOVE</Custom>

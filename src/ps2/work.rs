@@ -1,4 +1,4 @@
-//! The slow parts, each on a thread of its own: getting PCSX2, looking for games and for a BIOS, and playing. How it
+//! The slow parts, each on a thread of its own: looking for games and for a BIOS, and playing. How it
 //! went comes back to the dashboard as an `Event`.
 use super::{
     bios::{self, Region},
@@ -12,7 +12,7 @@ use super::{
 use crate::{
     emu::{
         cover::{self, Say, Veil},
-        get::{self, Sites},
+        own,
     },
     library::Game,
     note,
@@ -59,8 +59,8 @@ pub enum Ask {
     Look,
     /// Look for a BIOS, and the first time for the saved games of another PCSX2, which then belong to this one.
     Find { who: String },
-    /// Get the newest PCSX2, if there is a newer one. By hand, one the user went back from counts too.
-    Update { by_hand: bool },
+    /// Get hold of the one the user has downloaded.
+    Own(own::Ask),
     /// Keep this file as the BIOS.
     Bios(PathBuf),
     /// Use this memory card from now on.
@@ -100,12 +100,7 @@ fn ordered(all: &Mutex<BTreeSet<String>>, target: &str) -> bool {
 #[derive(Debug, PartialEq)]
 pub enum Event {
     Seen(Box<Seen>),
-    /// So many in a hundred of the download.
-    Loading(u8),
-    /// This one was not put in, because it is here, or because the user went back from it.
-    Newest(String),
-    Installed(String),
-    NoPcsx2(String),
+    Own(own::Event),
     /// Everything was looked through: whether there is a BIOS now, and how many memory cards were copied.
     Looked { bios: Vec<Region>, cards: usize },
     /// The file that was chosen is a BIOS from there, or none at all.
@@ -158,7 +153,7 @@ pub fn log_file(dir: &Path) -> PathBuf {
 }
 
 /// Do what was asked. `send` returns false to stop.
-pub fn run(sites: &Sites, dir: &Path, kept: &Kept, ask: Ask, pc: Pc, send: impl Fn(Event) -> bool) {
+pub fn run(dir: &Path, kept: &Kept, ask: Ask, pc: Pc, send: impl Fn(Event) -> bool) {
     match ask {
         // The window code writes that down itself, and the other two are noted already.
         Ask::Save | Ask::Close(_) | Ask::Stop(_) => {}
@@ -174,12 +169,8 @@ pub fn run(sites: &Sites, dir: &Path, kept: &Kept, ask: Ask, pc: Pc, send: impl 
             let cards = if kept.taken { 0 } else { take(dir, &who) };
             send(Event::Looked { bios: pcsx2::regions(dir), cards });
         }
-        Ask::Update { by_hand } => {
-            let e = update(sites, dir, kept, by_hand, |p| _ = send(Event::Loading(p))).unwrap_or_else(|e| {
-                note!(Warn, "pcsx2.update", "PCSX2 was not updated"; by_hand = by_hand, error = e);
-                Event::NoPcsx2(e)
-            });
-            send(e);
+        Ask::Own(a) => {
+            send(Event::Own(own::work(&pcsx2::PCSX2, a, |exe| pcsx2::in_use(dir, kept, exe), pcsx2::has_own, |exe| pcsx2::take(dir, exe))));
         }
         Ask::Bios(file) => _ = send(Event::Bios(bios::keep(&file, &pcsx2::bioses(dir)))),
         Ask::Card { file, who } => {
@@ -221,18 +212,6 @@ fn take(dir: &Path, who: &str) -> usize {
     all.iter().enumerate().filter(|(i, c)| card::put(c, &to, *i).inspect_err(|e| note!(Warn, "ps2.cards", "a memory card was not copied"; error = e)).is_ok()).count()
 }
 
-fn update(sites: &Sites, dir: &Path, kept: &Kept, by_hand: bool, progress: impl Fn(u8)) -> Result<Event, String> {
-    let r = get::latest(&pcsx2::PCSX2, sites)?;
-    let new = if by_hand { kept.build.as_ref() != Some(&r.tag) || pcsx2::find(dir, kept).is_none() } else { kept.wants(&r) };
-    note!(Info, "pcsx2.update", "looked for the newest version"; newest = r.tag, here = kept.build.as_deref().unwrap_or("none"), skipped = kept.skip.as_deref().unwrap_or("none"), by_hand = by_hand, get_it = new);
-    if !new {
-        return Ok(Event::Newest(r.tag));
-    }
-    let archive = get::download(&pcsx2::PCSX2, &r, get::in_hundred(progress))?;
-    pcsx2::back_up(dir, "before-update")?;
-    pcsx2::install(dir, &r.tag, &archive)?;
-    Ok(Event::Installed(r.tag))
-}
 
 /// The options PCSX2 is started with, the file last. What RX360 wants of its own PCSX2 is written down first.
 fn arguments(dir: &Path, kept: &Kept, x: &Here, s: &Start, pc: Pc) -> Result<Vec<String>, String> {
@@ -441,47 +420,42 @@ mod tests {
     use super::*;
     use crate::{
         log::tests::said,
-        ps2::{bios::tests::made_up, disc::tests::iso, pcsx2::tests::github},
+        ps2::{bios::tests::made_up, disc::tests::iso, pcsx2::tests::unpacked},
         xbox::tests::dir,
     };
     use std::cell::RefCell;
 
-    fn ask(sites: &Sites, d: &Path, kept: &Kept, a: Ask) -> Vec<Event> {
+    fn ask(d: &Path, kept: &Kept, a: Ask) -> Vec<Event> {
         let all = RefCell::new(vec![]);
         heed(&a);
-        run(sites, d, kept, a, Pc::default(), |e| {
+        run(d, kept, a, Pc::default(), |e| {
             all.borrow_mut().push(e);
             true
         });
         all.into_inner()
     }
-    fn nowhere() -> Sites {
-        Sites { api: "http://127.0.0.1:9".into(), web: "http://127.0.0.1:9".into() }
-    }
 
     #[test]
     fn from_nothing_to_everything_a_game_needs() {
         let d = dir("ps2-work");
-        let sites = github("v2.6.3", true);
         let mut kept = Kept::default();
-        assert_eq!(ask(&sites, &d, &kept, Ask::Look), [Event::Seen(Box::default())]);
-        let got = ask(&sites, &d, &kept, Ask::Update { by_hand: true });
-        assert_eq!((got.first(), got.last()), (Some(&Event::Loading(100)), Some(&Event::Installed("v2.6.3".into()))));
-        kept.switch("v2.6.3");
-        assert_eq!(ask(&sites, &d, &kept, Ask::Update { by_hand: true }), [Event::Newest("v2.6.3".into())]);
+        assert_eq!(ask(&d, &kept, Ask::Look), [Event::Seen(Box::default())]);
+        let exe = unpacked(&dir("ps2-work-unpacked"), "2.6");
+        let got = ask(&d, &kept, Ask::Own(own::Ask::Take { exe, sure: false }));
+        let [Event::Own(own::Event::Ready(build))] = &got[..] else { panic!("{got:?}") };
+        kept.switch(build);
         // The BIOS is with the games.
         let g = d.join("Games");
         fs::create_dir_all(&g).unwrap();
         kept.folders = vec![g.clone()];
-        assert_eq!(ask(&sites, &d, &kept, Ask::Find { who: "1".into() }), [Event::Looked { bios: vec![], cards: 0 }]);
+        assert_eq!(ask(&d, &kept, Ask::Find { who: "1".into() }), [Event::Looked { bios: vec![], cards: 0 }]);
         fs::write(g.join("mine.bin"), made_up('E')).unwrap();
-        assert_eq!(ask(&sites, &d, &kept, Ask::Find { who: "1".into() }), [Event::Looked { bios: vec!['E'], cards: 0 }]);
-        assert_eq!(ask(&sites, &d, &kept, Ask::Bios(g.join("mine.bin"))), [Event::Bios(Ok(Some('E')))]);
-        assert!(matches!(&ask(&sites, &d, &kept, Ask::Look)[..], [Event::Seen(s)] if s.pcsx2.is_some() && s.bios == ['E']));
-        assert!(matches!(&ask(&sites, &d, &kept, Ask::Card { file: g.join("mine.bin"), who: "1".into() })[..], [Event::Card(Err(_))]));
+        assert_eq!(ask(&d, &kept, Ask::Find { who: "1".into() }), [Event::Looked { bios: vec!['E'], cards: 0 }]);
+        assert_eq!(ask(&d, &kept, Ask::Bios(g.join("mine.bin"))), [Event::Bios(Ok(Some('E')))]);
+        assert!(matches!(&ask(&d, &kept, Ask::Look)[..], [Event::Seen(s)] if s.pcsx2.is_some() && s.bios == ['E']));
+        assert!(matches!(&ask(&d, &kept, Ask::Card { file: g.join("mine.bin"), who: "1".into() })[..], [Event::Card(Err(_))]));
         fs::write(g.join("a.ps2"), card::empty([0; 8])).unwrap();
-        assert_eq!(ask(&sites, &d, &kept, Ask::Card { file: g.join("a.ps2"), who: "1".into() }), [Event::Card(Ok(()))]);
-        assert!(matches!(&ask(&nowhere(), &d, &kept, Ask::Update { by_hand: false })[..], [Event::NoPcsx2(_)]));
+        assert_eq!(ask(&d, &kept, Ask::Card { file: g.join("a.ps2"), who: "1".into() }), [Event::Card(Ok(()))]);
         // Games show up with their names.
         fs::write(g.join("x.iso"), iso("SLUS-20946", b"abcd")).unwrap();
         let all = RefCell::new(vec![]);
@@ -514,7 +488,7 @@ mod tests {
         let d = dir("ps2-work-play");
         let (mut kept, s) = pretend(&d, r#"printf '%s\n' "$@" > "$(dirname "$0")/said.txt""#);
         kept.every.optimised = false;
-        let got = ask(&nowhere(), &d, &kept, Ask::Start(Box::new(s.clone())));
+        let got = ask(&d, &kept, Ask::Start(Box::new(s.clone())));
         assert!(matches!(&got[..], [Event::Ended { code: Some(0), why: None, .. }]), "{got:?}");
         let args = fs::read_to_string(d.join("pcsx2/builds/v1/said.txt")).unwrap();
         let args: Vec<&str> = args.lines().collect();
@@ -523,7 +497,7 @@ mod tests {
         let ini = fs::read_to_string(d.join("pcsx2/data/inis/PCSX2.ini")).unwrap();
         assert!(ini.contains("BIOS = bios-america.bin") && ini.contains("EnableGameFixes = false") && d.join("pcsx2/data/memcards/1/Mcd001.ps2").is_file());
         fs::remove_file(pcsx2::bioses(&d).join("bios-america.bin")).unwrap();
-        assert!(matches!(&ask(&nowhere(), &d, &kept, Ask::Start(Box::new(s)))[..], [Event::NotStarted { .. }]));
+        assert!(matches!(&ask(&d, &kept, Ask::Start(Box::new(s)))[..], [Event::NotStarted { .. }]));
     }
 
     #[cfg(unix)]
@@ -531,13 +505,13 @@ mod tests {
     fn what_it_said_before_it_went_is_passed_on() {
         let d = dir("ps2-work-why");
         let (kept, s) = pretend(&d, &format!("echo '[    0.1] ReportErrorAsync: Error: Failed to create render device.' > '{}'\nexit 3", log_file(&d).display()));
-        let got = ask(&nowhere(), &d, &kept, Ask::Start(Box::new(s)));
+        let got = ask(&d, &kept, Ask::Start(Box::new(s)));
         assert!(matches!(&got[..], [Event::Ended { code: Some(3), why: Some(Why { safer: true, .. }), .. }]), "{got:?}");
         assert!(said().iter().any(|l| l.contains("pcsx2.log") && l.contains("render device")));
     }
 
-    /// Plays for a few seconds with the real PCSX2, and closes it. `RX360_PS2` is a folder with its archive, a BIOS and a
-    /// game, called pcsx2.7z, bios.bin and game.iso.
+    /// Plays for a few seconds with the real PCSX2, and closes it. `RX360_PS2` is a folder with a BIOS and a game, called
+    /// bios.bin and game.iso, and with PCSX2 unpacked in the folder pcsx2.
     #[cfg(windows)]
     #[test]
     #[ignore = "needs PCSX2, a BIOS and a game"]
@@ -545,8 +519,7 @@ mod tests {
         let from = PathBuf::from(std::env::var_os("RX360_PS2").unwrap());
         let d = dir("ps2-real");
         let mut kept = Kept::default();
-        pcsx2::install(&d, "v2", &fs::read(from.join("pcsx2.7z")).unwrap()).unwrap();
-        kept.switch("v2");
+        kept.switch(&pcsx2::take(&d, &from.join("pcsx2/pcsx2-qt.exe")).unwrap());
         println!("bios {:?}", bios::keep(&from.join("bios.bin"), &pcsx2::bioses(&d)));
         let found = library::scan(std::slice::from_ref(&from), &[]);
         let (games, more) = library::games(&d, pcsx2::find(&d, &kept).as_ref(), &found);
@@ -579,7 +552,7 @@ mod tests {
             println!("closing {:?}", since.elapsed());
             heed(&Ask::Close(t));
         });
-        run(&nowhere(), &d, &kept, start, Pc { screen: Screen { rows: 720, ..Default::default() }, pads: Pads::default() }, |e| {
+        run(&d, &kept, start, Pc { screen: Screen { rows: 720, ..Default::default() }, pads: Pads::default() }, |e| {
             println!("{:?} {e:?}", since.elapsed());
             true
         });
@@ -594,7 +567,7 @@ mod tests {
         let (kept, s) = pretend(&d, "exec sleep 60");
         let t = s.target.clone();
         let (k, d2) = (kept.clone(), d.clone());
-        let playing = std::thread::spawn(move || ask(&nowhere(), &d2, &k, Ask::Start(Box::new(s))));
+        let playing = std::thread::spawn(move || ask(&d2, &k, Ask::Start(Box::new(s))));
         let since = Instant::now();
         while !playing.is_finished() && since.elapsed().as_secs() < 20 {
             std::thread::sleep(Duration::from_millis(100));

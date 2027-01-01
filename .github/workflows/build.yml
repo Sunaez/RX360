@@ -80,6 +80,18 @@ jobs:
           name: next
           path: next/
           retention-days: 1
+      - name: Tests to run on Windows
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          mkdir tests
+          cp "$(cargo test --locked --no-run --target x86_64-pc-windows-gnu --message-format json | jq -r 'select(.executable and .profile.test) | .executable')" tests/tests.exe
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: tests
+          path: tests/
+          if-no-files-found: error
+          retention-days: 1
 
   windows:
     needs: build
@@ -219,9 +231,29 @@ jobs:
         run: |
           $raw = 'https://github.com/Sunaez/RX360/raw'; $out = 'https://github.com/Sunaez/RX360/releases/download'
           installer/download.ps1 -From @{
-            test1 = "$raw/4bd6ab1/test-build/rx360.exe"; test2 = "$raw/1786893/test-build/rx360.exe"; test3 = "$raw/bf7d7aa/test-build/rx360.exe"
+            test = "$raw/$env:GITHUB_SHA/test-build/rx360.exe"; before = "$raw/bf7d7aa/test-build/rx360.exe"
             v094 = "$out/v0.9.4/rx360.exe"; v095 = "$out/v0.9.5/rx360.exe"; v095msi = "$out/v0.9.5/RX360.msi"
           }
+
+  # Whether RX360 finds and understands the emulators as their makers publish them, and whether their pages are there.
+  emulators:
+    if: github.event_name == 'workflow_dispatch'
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: tests
+          path: tests
+      - name: Get and unpack them as a user would, and run the test
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: installer/emulators.ps1 -Tests tests/tests.exe
 
   release:
     if: startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && github.event_name == 'push')

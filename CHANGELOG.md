@@ -5,6 +5,8 @@ there instead.
 
 ## 0.9.4
 
+- **Every press of the Guide button counts**, however fast they come. Those within a third of a second of the last one, and
+  those while the Guide closed, did nothing. Now the Guide turns round where it is and opens again.
 - **The first press after a while counts sooner.** RX360 looked at a controller that had been lying still for 20 seconds every
   15 milliseconds. Now it does so every 8, which is as often as the controller says anything. While a game is in front,
   nothing changes.

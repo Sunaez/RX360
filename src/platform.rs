@@ -426,10 +426,18 @@ pub fn hurry(_: bool) {}
 /// program in the background, unless it shares its input state with the one in front.
 #[cfg(windows)]
 pub fn take_front(w: &winit::window::Window) {
-    // A game that was on its way to the front just now is not any more.
-    RESUMED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    stop_resuming();
     to_front(handle(w) as _);
 }
+
+/// A game that was on its way to the front just now is not any more.
+#[cfg(windows)]
+pub fn stop_resuming() {
+    RESUMED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[cfg(not(windows))]
+pub fn stop_resuming() {}
 
 #[cfg(windows)]
 fn to_front(hwnd: windows_sys::Win32::Foundation::HWND) {

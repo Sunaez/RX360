@@ -84,7 +84,7 @@ impl State {
         let front = if going { self.live.front } else { front };
         let Some(window) = front.filter(|w| self.open_as(&target).is_some_and(|o| o.windows.contains(w))) else { return };
         if let Some(g) = self.guide.as_mut().filter(|_| going) {
-            (g.closing, g.opened) = (None, now - crate::guide::OPENING);
+            (g.closing, g.turned, g.opened) = (None, (now, 0.0), now - crate::guide::OPENING);
             // It may have been the Guide of somebody else.
             self.step_back();
         }

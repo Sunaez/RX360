@@ -1515,12 +1515,18 @@ impl App {
                     self.set_clock();
                     self.watch_song();
                     if over_game {
+                        platform::stop_resuming();
                         if let Err(e) = self.open_overlay(el) {
                             note!(Error, "guide", "the Guide has no window over the game"; error = e);
                             self.state.guide = None;
                             self.state.step_back();
                         }
                         self.hold_games(true);
+                    }
+                }
+                Effect::GuideBack => {
+                    if let Some(o) = self.gfx.as_ref().and_then(|g| g.overlay.as_ref()).filter(|_| !self.overlay_focus) {
+                        platform::take_front(&o.window);
                     }
                 }
                 Effect::GuideGone { back_to_game } => {

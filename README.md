@@ -103,8 +103,13 @@ right past the last tile enters the next tab at its left edge, and going left do
 
 In a list, LB, RB and the right stick jump a few along, and LT and RT jump to the previous or next letter.
 
-On the on-screen keyboard X deletes, Y is space, pressing the left stick is capitals, LT or RT is
-symbols, and Start is done. A real keyboard types into the same box.
+The dashboard starts on what you played last, so A plays on. What the buttons do is at the bottom of every screen, in
+the same order everywhere.
+
+The on-screen keyboard is in the style of the Xbox 360, with the letters in the middle and the keys that have a
+button of their own at the sides. The button is on the key: press the left stick for capitals, LT or RT for symbols, X for
+backspace, Y for a space and Start when you are done. They can be chosen and pressed with A like any other key. A real
+keyboard types into the same box.
 
 Up to four Xbox 360 or other XInput controllers work at once, plugged in at any time. Use a PlayStation controller
 with a program that makes it an Xbox one for Windows. Without an Xbox one, up to eight PlayStation, Switch and other
@@ -385,8 +390,8 @@ on purpose, and RX360 cannot change that. Having fewer of them on in Task Manage
 The Guide opens over the dashboard, or over a game or any other program. Its five sections, Games & Apps,
 Profile, Home, Music and Settings, are always all in view. Left and right change section.
 
-- **Return to Game** goes back to the game you were in last, even if you have opened other programs since or
-  minimised it. Its name is on the row.
+- **Return to Game** is the first row while a game is open, so the Guide button and A are enough. It goes back to the
+  game you were in last, even if you have opened other programs since or minimised it. Its name is on the row.
 - **Music** shows what is playing with its cover, how far along it is, previous, play and next, and the
   volume. It works with players that tell Windows what they play, such as Spotify and most browsers.
 - Over a game, use Ctrl+Alt+G, or the Guide button or Back + Start on an Xbox controller. Other

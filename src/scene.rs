@@ -10,11 +10,11 @@ use crate::{
     library::Game,
     looks::{self, Buttons, Corners, GuideColours, Names, Pattern, Selected},
     notice::About,
-    osk::Osk,
+    osk::{self, Key, Osk},
     pad::{Battery, Pads},
     picker::{Kind as Art, LIST, Stage},
     screens,
-    shelf::Which,
+    shelf::{STRIP_X, Which},
     state::*,
     t,
 };
@@ -143,6 +143,8 @@ pub struct Layer {
     pub backdrop: usize,
     /// Pictures about to scroll into view.
     pub soon: Vec<ImageRef>,
+    /// The keyboard is over it, with hints of its own in the same place.
+    typing: bool,
 }
 
 /// Position, zoom, opacity and clipping shared by a group of items.
@@ -410,19 +412,6 @@ pub(crate) fn panel(l: &mut Layer, s: &State, g: &Group, r: [f64; 4], on: bool, 
     }
 }
 
-/// Which part of a neighbouring tab shows at the screen edge.
-fn crop(key: &str, previous: bool) -> f64 {
-    match (previous, key) {
-        (true, "settings") => 954.0,
-        (true, "media" | "music" | "apps") => 938.0,
-        (true, "games") => 913.0,
-        (true, _) => 910.0,
-        (false, "games") => 258.0,
-        (false, "media" | "music" | "apps") => 236.0,
-        (false, _) => 224.0,
-    }
-}
-
 /// Finds a user picture for a tile or background, if there is one.
 pub type Pictures<'a> = &'a dyn Fn(&str) -> Option<String>;
 
@@ -594,55 +583,102 @@ fn wide(c: char) -> f64 {
     }
 }
 
-pub(crate) fn button(l: &mut Layer, g: &Group, x: f64, name: &str, colour: Rgba, label: &str) -> f64 {
-    let spot = [x, 675.0, 18.0, 18.0];
-    let write = |l: &mut Layer, name: &str, c: Rgba| {
-        l.round(g, spot, c, 9.0);
-        // So that a green button is still one on a green background.
-        l.ring(g, spot, grey(1.0, 0.35), 9.0, 1.0);
-        // The size of the circle does not change.
-        let [tx, ty, ..] = g.rect([x, 676.0, 0.0, 0.0]);
-        let size = if name.len() > 1 { 9.0 } else { 12.0 };
-        l.texts.push(Text { s: name.into(), size, weight: 600, colour: g.fade(WHITE), x: tx, y: ty + (12.0 - size) * 0.665 * g.s, align: Align::Centre, width: 18.0, lines: 1, scale: g.s, clip: g.clip });
-    };
-    // What the button in the same place is called on other controllers.
-    match (l.style.buttons, name) {
-        (Buttons::Playstation, "A" | "B" | "X" | "Y") => {
-            let (icon, c) = match name {
-                "A" => ("cross", [0.55, 0.70, 0.95, 1.0]),
-                "B" => ("circle", [0.96, 0.45, 0.45, 1.0]),
-                "X" => ("square", [0.90, 0.58, 0.82, 1.0]),
-                _ => ("triangle", [0.36, 0.83, 0.70, 1.0]),
-            };
-            l.round(g, spot, [0.10, 0.11, 0.13, 1.0], 9.0);
-            l.tinted(g, [x + 2.0, 677.0, 14.0, 14.0], format!("icon:{icon}"), c);
-        }
-        (Buttons::Playstation, "RT") => write(l, "R2", grey(0.35, 1.0)),
-        (Buttons::Nintendo, _) => {
-            let name = match name {
-                "A" => "B",
-                "B" => "A",
-                "X" => "Y",
-                "Y" => "X",
-                "RT" => "ZR",
-                n => n,
-            };
-            write(l, name, grey(0.32, 1.0));
-        }
-        _ => write(l, name, colour),
-    }
-    let label = tr(label);
-    let w = label.chars().map(wide).sum::<f64>() * 15.0 * l.style.larger;
-    l.raw(g, &label, 15.0, 400, WHITE, x + 24.0, 674.0, Align::Left, w + 40.0, 1);
-    x + 24.0 + w + 22.0
+/// The left and right edge of the tiles in every tab, and of a page that fills the screen. Whatever else is on one
+/// keeps to them.
+pub(crate) const HUB: [f64; 2] = [224.0, 1058.0];
+pub(crate) const PAGE: [f64; 2] = [STRIP_X, 1280.0 - STRIP_X];
+/// The top of the hints. Televisions may cut off the 36 at the bottom.
+const HINT_Y: f64 = 660.0;
+const HINT: f64 = 22.0;
+const HINT_TEXT: f64 = 18.0;
+/// The order they are in everywhere, and the colour of each.
+const HINTS: [(&str, Rgba); 7] =
+    [("A", [0.27, 0.51, 0.13, 1.0]), ("B", [0.80, 0.20, 0.18, 1.0]), ("X", [0.20, 0.46, 0.84, 1.0]), ("Y", [0.88, 0.76, 0.24, 1.0]), ("LB RB", DULL), ("RT", DULL), ("Start", DULL)];
+const DULL: Rgba = [0.35, 0.35, 0.35, 1.0];
+
+/// How wide a button is, as it is drawn on the screen. Those on the shoulders are longer than high.
+fn sign_width(name: &str, k: f64) -> f64 {
+    if matches!(name, "LB" | "RB" | "LT" | "RT") { (k * 1.45).round() } else { k }
 }
 
-pub(crate) const A: Rgba = [0.27, 0.51, 0.13, 1.0];
-pub(crate) const B: Rgba = [0.80, 0.20, 0.18, 1.0];
-pub(crate) const X: Rgba = [0.20, 0.46, 0.84, 1.0];
-pub(crate) const Y: Rgba = [0.88, 0.76, 0.24, 1.0];
+/// A button of the controller: its letter or sign, in its colour, by the names of the controller the user chose.
+fn sign(l: &mut Layer, g: &Group, [x, y]: [f64; 2], k: f64, name: &str) {
+    let (w, kind) = (sign_width(name, k), l.style.buttons);
+    let round = if w > k { k * 0.3 } else { k / 2.0 };
+    let colour = HINTS.iter().find(|h| h.0 == name).map_or(DULL, |h| h.1);
+    let plate = |l: &mut Layer, c: Rgba| {
+        l.round(g, [x, y, w, k], c, round);
+        // So that a green button is still one on a green background.
+        l.ring(g, [x, y, w, k], grey(1.0, 0.35), round, 1.0);
+    };
+    // What the button in the same place is called on other controllers.
+    let icon = match (kind, name) {
+        (Buttons::Playstation, "A") => Some(("cross", [0.55, 0.70, 0.95, 1.0], 0.78)),
+        (Buttons::Playstation, "B") => Some(("circle", [0.96, 0.45, 0.45, 1.0], 0.78)),
+        (Buttons::Playstation, "X") => Some(("square", [0.90, 0.58, 0.82, 1.0], 0.78)),
+        (Buttons::Playstation, "Y") => Some(("triangle", [0.36, 0.83, 0.70, 1.0], 0.78)),
+        (Buttons::Playstation, "Start") => Some(("lines", WHITE, 0.66)),
+        (Buttons::Nintendo, "Start") => Some(("plus", WHITE, 0.72)),
+        (_, "Start") => Some(("resume", WHITE, 0.62)),
+        _ => None,
+    };
+    if let Some((icon, c, part)) = icon {
+        plate(l, if name == "Start" { DULL } else { [0.10, 0.11, 0.13, 1.0] });
+        let i = (k * part).round();
+        return l.tinted(g, [x + (w - i) / 2.0, y + (k - i) / 2.0, i, i], format!("icon:{icon}"), c);
+    }
+    let (name, colour) = match (kind, name) {
+        (Buttons::Playstation, "LB") => ("L1", DULL),
+        (Buttons::Playstation, "RB") => ("R1", DULL),
+        (Buttons::Playstation, "LT") => ("L2", DULL),
+        (Buttons::Playstation, "RT") => ("R2", DULL),
+        (Buttons::Playstation, "LS") => ("L3", DULL),
+        (Buttons::Nintendo, "A") => ("B", DULL),
+        (Buttons::Nintendo, "B") => ("A", DULL),
+        (Buttons::Nintendo, "X") => ("Y", DULL),
+        (Buttons::Nintendo, "Y") => ("X", DULL),
+        (Buttons::Nintendo, "LB") => ("L", DULL),
+        (Buttons::Nintendo, "RB") => ("R", DULL),
+        (Buttons::Nintendo, "LT") => ("ZL", DULL),
+        (Buttons::Nintendo, "RT") => ("ZR", DULL),
+        (_, n) => (n, colour),
+    };
+    plate(l, colour);
+    // The button stays as large as it is when the letters are made larger.
+    let size = k * if name.len() > 1 { 0.52 } else { 0.68 };
+    let [tx, ty, ..] = g.rect([x, y + k / 2.0 - size * 0.665, 0.0, 0.0]);
+    l.texts.push(Text { s: name.into(), size, weight: 600, colour: g.fade(WHITE), x: tx, y: ty, align: Align::Centre, width: w, lines: 1, scale: g.s, clip: g.clip });
+}
 
-const PICK_X: f64 = 81.0;
+/// What the buttons do here, always in the same order, from the left edge of what they are about.
+pub(crate) fn hints(l: &mut Layer, g: &Group, [left, right]: [f64; 2], list: &[(&str, &str)]) {
+    if l.typing {
+        return;
+    }
+    debug_assert!(list.iter().all(|x| HINTS.iter().any(|h| h.0 == x.0)), "one of these has no place: {list:?}");
+    let list: Vec<_> = HINTS.iter().filter_map(|h| list.iter().find(|x| x.0 == h.0)).map(|(n, t)| (n.split(' ').collect::<Vec<_>>(), tr(t))).collect();
+    let signs = |n: &[&str]| n.iter().map(|n| sign_width(n, HINT) + 4.0).sum::<f64>() + 4.0;
+    let larger = l.style.larger;
+    let words = |t: &str| t.chars().map(wide).sum::<f64>() * HINT_TEXT * larger + 2.0;
+    const GAP: f64 = 24.0;
+    let all = list.iter().map(|(n, t)| signs(n) + words(t) + GAP).sum::<f64>() - GAP;
+    // Long words in a large size still have to fit.
+    let k = ((right - left) / all).min(1.0);
+    let g = &g.zoomed(k, left, HINT_Y + HINT / 2.0);
+    let mut x = left;
+    for (names, text) in &list {
+        for n in names {
+            sign(l, g, [x, HINT_Y], HINT, n);
+            x += sign_width(n, HINT) + 4.0;
+        }
+        x += 4.0;
+        let w = words(text);
+        l.raw(g, text, HINT_TEXT, 400, WHITE, x, HINT_Y + HINT / 2.0 - HINT_TEXT * 0.665, Align::Left, w + 30.0, 1);
+        x += w + GAP;
+    }
+}
+
+const PICK_X: f64 = PAGE[0];
 const PICK_Y: f64 = 184.0;
 const PICK_H: f64 = 470.0;
 const PICK_GAP: f64 = 16.0;
@@ -659,7 +695,7 @@ fn picker(l: &mut Layer, top: &mut Layer, s: &State, g: &Group, now: f64) {
     };
     l.text(g, heading, 44.0, 300, WHITE, PICK_X, 40.0, Align::Left, 420.0, 1);
     // The search box.
-    l.round(g, [520.0, 48.0, 680.0, 48.0], [0.0, 0.0, 0.0, 0.55], 4.0);
+    l.round(g, [520.0, 48.0, PAGE[1] - 520.0, 48.0], [0.0, 0.0, 0.0, 0.55], 4.0);
     l.image(g, [532.0, 60.0, 24.0, 24.0], "icon:search".into());
     let caret = if s.typing() { "|" } else { "" };
     l.raw(g, &format!("{}{caret}", p.query), 20.0, 400, WHITE, 568.0, 58.0, Align::Left, 620.0, 1);
@@ -672,10 +708,7 @@ fn picker(l: &mut Layer, top: &mut Layer, s: &State, g: &Group, now: f64) {
             line(l, 1, "1.  Press A to open its website, and sign in with Steam.");
             line(l, 2, "2.  Make a key there and copy it.");
             line(l, 3, "3.  Come back here and press X, or Ctrl+V.");
-            let x = button(l, g, 112.0, "A", A, "Open website");
-            let x = button(l, g, x, "X", X, "Paste key");
-            button(l, g, x, "B", B, "Back");
-            return;
+            return hints(l, g, PAGE, &[("A", "Open website"), ("B", "Back"), ("X", "Paste key")]);
         }
         Stage::Busy(m) | Stage::Failed(m) => line(l, 0, m),
         Stage::Matches(m) => {
@@ -686,7 +719,7 @@ fn picker(l: &mut Layer, top: &mut Layer, s: &State, g: &Group, now: f64) {
             for (i, it) in m.iter().enumerate().skip(up as usize).take(LIST + 1) {
                 let y = PICK_Y + (i as f64 - up) * PICK_ROW;
                 if i == p.sel {
-                    l.fill(&clip, [PICK_X, y, 1118.0, PICK_ROW - 4.0], rgb(accent(s), 0));
+                    l.fill(&clip, [PICK_X, y, PAGE[1] - PICK_X, PICK_ROW - 4.0], rgb(accent(s), 0));
                 }
                 l.raw(&clip, &it.name, 21.0, 400, WHITE, PICK_X + 16.0, y + 9.0, Align::Left, 1080.0, 1);
             }
@@ -694,7 +727,7 @@ fn picker(l: &mut Layer, top: &mut Layer, s: &State, g: &Group, now: f64) {
         Stage::Pictures(m, v) => {
             a = Some("Use this");
             l.raw(g, &m.name, 19.0, 300, WHITE, PICK_X, 126.0, Align::Left, 800.0, 1);
-            l.raw(g, &t!("{} of {}", p.sel + 1, v.len()), 19.0, 300, WHITE, 899.0, 126.0, Align::Right, 300.0, 1);
+            l.raw(g, &t!("{} of {}", p.sel + 1, v.len()), 19.0, 300, WHITE, PAGE[1] - 300.0, 126.0, Align::Right, 300.0, 1);
             let (cols, rows, w, h) = p.kind.grid();
             let up = p.scroll.at(now);
             // Room above for the frame around the choice.
@@ -720,15 +753,14 @@ fn picker(l: &mut Layer, top: &mut Layer, s: &State, g: &Group, now: f64) {
     if s.osk.is_some() {
         return;
     }
-    let x = a.map_or(112.0, |t| button(l, g, 112.0, "A", A, t));
-    let x = button(l, g, x, "X", X, match p.kind {
+    let next = match p.kind {
         Art::Cover => "Tile pictures",
         Art::Wide => "Backgrounds",
         Art::Hero => "Covers",
-    });
-    let x = button(l, g, x, "Y", Y, "Search");
-    button(l, g, x, "B", B, "Back");
-    l.text(g, "Pictures from SteamGridDB", 15.0, 400, WHITE, 899.0, 674.0, Align::Right, 300.0, 1);
+    };
+    let list = [a.map(|t| ("A", t)), Some(("B", "Back")), Some(("X", next)), Some(("Y", "Search"))];
+    hints(l, g, [PAGE[0], PAGE[1] - 300.0], &list.into_iter().flatten().collect::<Vec<_>>());
+    l.text(g, "Pictures from SteamGridDB", 15.0, 400, WHITE, PAGE[1] - 300.0, 661.0, Align::Right, 300.0, 1);
 }
 
 /// Everything a tab slide, My Games or the Guide could show next, for preparing ahead of time.
@@ -795,6 +827,7 @@ pub fn build(s: &State, pics: Pictures, now: f64) -> Layers {
     let (me, s) = (s, s.behind.as_deref().unwrap_or(s));
     let mut out = layers(s);
     out[3].style = style(me);
+    out[0].typing = s.osk.is_some();
     let [base, top, over, last, front] = &mut out;
     let full = Group { x: 0.0, y: 0.0, s: 1.0, a: 1.0, clip: HUGE };
     // Behind the launch screen nothing has to be drawn. The game needs the graphics card now.
@@ -876,10 +909,10 @@ pub fn build(s: &State, pics: Pictures, now: f64) -> Layers {
             }
         }
         let name = if s.signed_out { tr("Signed out").into_owned() } else { s.gamertag() };
-        base.raw(g, &name, 19.0, 400, grey(1.0, 0.94), 784.0, 48.0, Align::Right, 360.0, 1);
-        gamer(base, s, g, [1153.0, 46.0, 31.0, 31.0], pics("gamer").filter(|_| !s.signed_out));
+        base.raw(g, &name, 19.0, 400, grey(1.0, 0.94), HUB[1] - 400.0, 48.0, Align::Right, 360.0, 1);
+        gamer(base, s, g, [HUB[1] - 31.0, 46.0, 31.0, 31.0], pics("gamer").filter(|_| !s.signed_out));
         let time = [if s.settings.show_clock { s.clock.as_str() } else { "" }, s.date.as_str()];
-        base.raw(g, time.join("   ").trim(), 19.0, 400, grey(1.0, 0.8), 224.0, 48.0, Align::Left, 540.0, 1);
+        base.raw(g, time.join("   ").trim(), 19.0, 400, grey(1.0, 0.8), HUB[0], 48.0, Align::Left, 430.0, 1);
 
         let content = g.moved(0.0, CONTENT_Y);
         // At most two tabs can be in view, whichever way the slide is going.
@@ -895,7 +928,8 @@ pub fn build(s: &State, pics: Pictures, now: f64) -> Layers {
             let Some(n) = n else { continue };
             let edge = if left { 0.0 } else { 1280.0 - PREVIEW_W };
             let shift = PREVIEW_W * (1.0 - peek) * if left { -1.0 } else { 1.0 };
-            let from = crop(&s.layout.tabs[n].key, left);
+            // On the left that is where the icons of the last column are whole.
+            let from = if left { 910.0 } else { HUB[0] };
             let (from_x, to_x) = if left { (-more, PREVIEW_W) } else { (edge, 1280.0 + more) };
             let clip = content.rect([from_x, 0.0, to_x - from_x, 502.0]);
             let pg = Group { a: content.a * 0.36 * peek.powi(3), clip, ..content.moved(edge - from + shift, 0.0) };
@@ -906,20 +940,20 @@ pub fn build(s: &State, pics: Pictures, now: f64) -> Layers {
                 }
             }
         }
-        if s.osk.is_none() {
+        {
             let t = s.focused_tile();
-            let mut x = button(base, g, 112.0, "A", A, "Select");
+            let mut list = vec![("A", "Select"), ("Y", "My Games"), ("LB RB", "Switch section"), ("Start", "Settings")];
             if s.bar {
                 // Nothing on the tab is selected.
             } else if s.tile_item(t).is_some() {
-                x = button(base, g, x, "X", X, "Details");
+                list.push(("X", "Details"));
             } else if s.can_swap(s.tab, t) {
-                x = button(base, g, x, "X", X, "Change app");
+                list.push(("X", "Change app"));
             }
-            x = button(base, g, x, "Y", Y, "My Games");
             if s.layout.tabs[s.tab].key != "home" {
-                button(base, g, x, "B", B, "Home");
+                list.push(("B", "Home"));
             }
+            hints(base, g, [HUB[0], PAGE[1]], &list);
         }
     }
     if open > 0.0
@@ -981,34 +1015,50 @@ pub fn build_overlay(s: &State, pics: Pictures, now: f64) -> Layers {
     out
 }
 
-const KEY: (f64, f64) = (65.0, 44.0);
-const KEYS_X: f64 = 315.0;
+const KEY: (f64, f64) = (58.0, 54.0);
+/// The keys at the sides are wider, and a little apart from the letters.
+const SIDE_KEY: f64 = 168.0;
+const SIDE_GAP: f64 = 6.0;
+/// The left and right edge of the keyboard, and of the box above it.
+pub(crate) const KEYS: [f64; 2] = [176.0, 1104.0];
 const KEYS_Y: f64 = 400.0;
+
+fn key_rect((_, row, col, high): (Key, usize, usize, usize)) -> [f64; 4] {
+    let (x, w) = match col {
+        0 => (KEYS[0], SIDE_KEY),
+        c if c == osk::COLS - 1 => (KEYS[1] - SIDE_KEY, SIDE_KEY),
+        c => (KEYS[0] + SIDE_KEY + SIDE_GAP + (c - 1) as f64 * KEY.0, KEY.0),
+    };
+    [x, KEYS_Y + row as f64 * KEY.1, w, high as f64 * KEY.1]
+}
 
 fn keyboard(l: &mut Layer, s: &State, o: &Osk, now: f64) {
     let e = Ease::CubicOut.at((now - o.opened) / 0.160);
     let g = &Group { x: 0.0, y: 24.0 * (1.0 - e), s: 1.0, a: e, clip: HUGE };
-    let (w, h) = (KEY.0 * crate::osk::COLS as f64, KEY.1 * 5.0);
-    l.shadow(g, [KEYS_X + 6.0, KEYS_Y + 6.0, w, h], 18.0, 0.42);
-    l.fill(g, [KEYS_X, KEYS_Y, w, h], hex(0xE9EEEE));
-    let on = o.at(o.row, o.col).map(|k| (k.1, k.2));
-    for (k, r, c, wide) in o.keys() {
-        let [x, y, w, h] = [KEYS_X + c as f64 * KEY.0, KEYS_Y + r as f64 * KEY.1, wide as f64 * KEY.0, KEY.1];
-        let lit = on == Some((r, c));
-        let held = matches!(k, crate::osk::Key::Caps if o.caps) || matches!(k, crate::osk::Key::Symbols if o.symbols);
-        if lit || held {
-            l.fill(g, [x, y, w, h], if lit { rgb(accent(s), 0) } else { hex(0xBBC6CC) });
+    l.shadow(g, [KEYS[0] + 6.0, KEYS_Y + 6.0, KEYS[1] - KEYS[0], KEY.1 * osk::ROWS as f64], 18.0, 0.42);
+    let on = o.at(o.row, o.col).map(|k| k.0);
+    for key in o.keys() {
+        let (k, [x, y, w, h]) = (key.0, key_rect(key));
+        let (button, lit, held) = (k.button(), on == Some(k), o.held(k));
+        let back = if lit { rgb(accent(s), 0) } else if held { hex(0x566167) } else if button.is_some() { hex(0xCCD4D7) } else { hex(0xE9EEEE) };
+        l.fill(g, [x, y, w, h], back);
+        l.fill(g, [x + w - 1.0, y, 1.0, h], hex(0xB2BBBF));
+        l.fill(g, [x, y + h - 1.0, w, 1.0], hex(0xB2BBBF));
+        if held {
+            // So that it can be seen while it is selected, too.
+            l.fill(g, [x, y, 5.0, h], WHITE);
         }
-        l.fill(g, [x + w - 1.0, y, 1.0, h], hex(0xBBC3C6));
-        l.fill(g, [x, y + h - 1.0, w, 1.0], hex(0xBBC3C6));
-        let size = if wide == 1 { 21.0 } else { 17.0 };
-        l.text(g, &Osk::label(k), size, 600, if lit { WHITE } else { hex(0x34383A) }, x, y + (h - size * 1.33) / 2.0, Align::Centre, w, 1);
+        let ink = if lit || held { WHITE } else { hex(0x2C3032) };
+        if let Some(name) = button {
+            // They line up, whichever button it is.
+            let d = 26.0;
+            sign(l, g, [x + 14.0 + (sign_width("LT", d) - sign_width(name, d)) / 2.0, y + (h - d) / 2.0], d, name);
+            l.text(g, &k.label(), 17.0, 600, ink, x + 62.0, y + (h - 17.0 * 1.33) / 2.0, Align::Left, w - 66.0, 1);
+        } else {
+            l.raw(g, &k.label(), 23.0, 600, ink, x, y + (h - 23.0 * 1.33) / 2.0, Align::Centre, w, 1);
+        }
     }
-    let mut x = 315.0;
-    for (n, c, t) in [("A", A, "Type"), ("X", X, "Delete"), ("Y", Y, "Space"), ("B", B, "Close")] {
-        x = button(l, g, x, n, c, t);
-    }
-    l.text(g, if s.entry.as_ref().is_some_and(|e| !matches!(e.what, crate::lists::EntryFor::Find(_))) { "Start saves" } else { "Start searches" }, 15.0, 400, WHITE, x, 674.0, Align::Left, 200.0, 1);
+    hints(l, g, KEYS, &[("A", "Type"), ("B", "Close")]);
 }
 
 /// Every section is always in view: the open one is wide, the others are strips on their own side of it.
@@ -1248,11 +1298,11 @@ fn window(l: &mut Layer, s: &State, gd: &Guide, now: f64) {
     if strong {
         l.ring(g, POWER, WHITE, 0.0, 2.0);
     }
-    let foot = &g.moved(0.0, y + h + 6.0 - 675.0);
+    let foot = &g.moved(0.0, y + h + 5.0 - HINT_Y);
     // They are written on whatever is behind, which may be a bright game.
     l.fill(g, [x, y + h, w, 32.0], if strong { hex(0) } else { [0.10, 0.11, 0.12, 0.92] });
-    let next = button(l, foot, x + 26.0, "A", A, "Select");
-    button(l, foot, next, "B", B, if matches!(gd.inner, Some(Inner::Sure(_) | Inner::SignOut | Inner::Close)) { "Back" } else { "Close" });
+    let back = if matches!(gd.inner, Some(Inner::Sure(_) | Inner::SignOut | Inner::Close)) { "Back" } else { "Close" };
+    hints(l, foot, [x + 26.0, x + w - 26.0], &[("A", "Select"), ("B", back)]);
 }
 
 /// A card with someone to sign in as: their picture, and their name below it.
@@ -1364,14 +1414,13 @@ fn join(l: &mut Layer, s: &State, gd: &Guide, pics: Pictures, now: f64) {
         }
     }
 
-    let foot = &g.moved(0.0, y + h + 6.0 - 675.0);
+    let foot = &g.moved(0.0, y + h + 5.0 - HINT_Y);
     // It is written on whatever is behind, which may be a bright game.
     l.fill(g, [x, y + h, w, 32.0], if strong { hex(0) } else { [0.10, 0.11, 0.12, 0.92] });
     if busy {
         return l.text(g, "One moment", 16.0, 400, WHITE, x + JOIN_EDGE, y + h + 5.0, Align::Left, w - 2.0 * JOIN_EDGE, 1);
     }
-    let next = button(l, foot, x + JOIN_EDGE, "A", A, "Select");
-    button(l, foot, next, "B", B, s.join_back());
+    hints(l, foot, [x + JOIN_EDGE, x + w - JOIN_EDGE], &[("A", "Select"), ("B", s.join_back())]);
 }
 
 /// How far through the part from `a` to `b` this is, easing out.
@@ -1493,14 +1542,10 @@ fn guide(l: &mut Layer, s: &State, pics: Pictures, now: f64) {
         l.fill(body, [x + w - 4.0, GUIDE_Y + h * gd.top as f64 / n, 3.0, h * GUIDE_ROWS as f64 / n], hex(0x7B878D));
     }
     let low = stage(u, 0.45, 0.9);
-    let foot = &Group { a: body.a * low, ..body.moved(0.0, 537.0 - 675.0 + 12.0 * (1.0 - low)) };
-    let x = button(l, foot, 305.0, "A", A, "Select");
+    let foot = &Group { a: body.a * low, ..body.moved(0.0, 535.0 - HINT_Y + 12.0 * (1.0 - low)) };
     let back = if gd.inner.is_some() { "Back" } else if gd.over_game && s.in_front().is_some_and(|o| !o.app) { "Back to game" } else { "Close" };
-    let x = button(l, foot, x, "B", B, back);
-    if gd.inner.is_none() {
-        let x = button(l, foot, x, "X", X, if s.signed_out { "Sign In" } else { "Sign Out" });
-        button(l, foot, x, "Y", Y, "Home");
-    }
+    let all = [("A", "Select"), ("B", back), ("X", if s.signed_out { "Sign In" } else { "Sign Out" }), ("Y", "Home")];
+    hints(l, foot, [305.0, 975.0], &all[..if gd.inner.is_none() { 4 } else { 2 }]);
 }
 
 /// The part of the screen that a message can take up, with its shadow.
@@ -1662,15 +1707,18 @@ fn ring_of_light(l: &mut Layer, s: &State, g: &Group, (x, y): (f64, f64), r: f64
 }
 
 /// The key of the on-screen keyboard at this point.
-fn key_hit(x: f64, y: f64) -> Option<Hit> {
-    let (c, r) = ((x - KEYS_X) / KEY.0, (y - KEYS_Y) / KEY.1);
-    (c >= 0.0 && r >= 0.0 && c < crate::osk::COLS as f64 && r < 5.0).then_some(Hit::Key(r as usize, c as usize))
+fn key_hit(o: &Osk, x: f64, y: f64) -> Option<Hit> {
+    let on = |k: &(Key, usize, usize, usize)| {
+        let [l, t, w, h] = key_rect(*k);
+        (l..l + w).contains(&x) && (t..t + h).contains(&y)
+    };
+    o.keys().find(on).map(|(_, r, c, _)| Hit::Key(r, c))
 }
 
 /// What is under a point given in design coordinates.
 pub fn hit(s: &State, x: f64, y: f64, now: f64) -> Option<Hit> {
-    if s.join_typing() {
-        return key_hit(x, y);
+    if let Some(o) = s.osk.as_ref().filter(|_| s.join_typing()) {
+        return key_hit(o, x, y);
     }
     if s.joins() {
         // While Xenia is told, it is decided.
@@ -1712,8 +1760,8 @@ pub fn hit(s: &State, x: f64, y: f64, now: f64) -> Option<Hit> {
     if s.question.is_some() {
         return screens::question_hit(s, x, y);
     }
-    if s.osk.is_some() {
-        return key_hit(x, y);
+    if let Some(o) = &s.osk {
+        return key_hit(o, x, y);
     }
     if let Some(p) = &s.picker {
         let (x, y, up) = (x - PICK_X, y - PICK_Y, p.scroll.at(now));
@@ -1721,7 +1769,7 @@ pub fn hit(s: &State, x: f64, y: f64, now: f64) -> Option<Hit> {
             return None;
         }
         let i = match p.stage {
-            Stage::Matches(_) => (y / PICK_ROW < LIST as f64 && x < 1118.0).then_some((y / PICK_ROW + up) as usize)?,
+            Stage::Matches(_) => (y / PICK_ROW < LIST as f64 && x < PAGE[1] - PICK_X).then_some((y / PICK_ROW + up) as usize)?,
             Stage::Pictures(..) => {
                 let (cols, _, w, h) = p.kind.grid();
                 let (c, r) = (x / (w + PICK_GAP), (y + up) / p.kind.row_height());
@@ -1748,7 +1796,7 @@ pub fn hit(s: &State, x: f64, y: f64, now: f64) -> Option<Hit> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{shelf::STRIP_X, state::tests::games};
+    use crate::state::tests::games;
 
     fn state(n: usize) -> State {
         let mut s = State::new(Layout::built_in(), Settings::default(), 0.0);
@@ -1921,6 +1969,68 @@ mod tests {
     }
 
     /// Goes through the whole launcher in German, looking for English that is left.
+    /// Where each button is among the hints, by what is written on it, and what comes after it.
+    fn hints_of(l: &Layer) -> Vec<(String, f64)> {
+        l.texts.iter().filter(|t| t.y > HINT_Y - 4.0 && t.y < HINT_Y + HINT).map(|t| (t.s.clone(), t.x)).collect()
+    }
+
+    #[test]
+    fn hints_are_in_one_order_and_in_line_with_what_is_above() {
+        let words = |s: &State, now| {
+            let out = build(s, &|_| None, now);
+            let all = hints_of(&out[0]);
+            assert!(all.windows(2).all(|w| w[0].1 <= w[1].1), "{all:?}");
+            (all.iter().map(|x| x.0.clone()).collect::<Vec<_>>().join(" "), all[0].1)
+        };
+        let mut s = state(3);
+        assert_eq!(words(&s, 3.0), ("A Select X Details Y My Games LB RB Switch section Settings".into(), HUB[0]));
+        s.go_tab(2, 4.0);
+        assert_eq!(words(&s, 6.0), ("A Select B Home X Details Y My Games LB RB Switch section Settings".into(), HUB[0]));
+        s.open_shelf(Which::Games, 7.0);
+        assert_eq!(words(&s, 9.0), ("A Play B Back X Details Y Artwork Search".into(), PAGE[0]));
+        // The keyboard has its own, in the same place.
+        s.input(Action::Options, 10.0);
+        let out = build(&s, &|_| None, 12.0);
+        assert!(hints_of(&out[0]).is_empty());
+        assert_eq!(hints_of(&out[2]).iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), ["A", "Type", "B", "Close"]);
+    }
+
+    #[test]
+    fn long_hints_stay_on_the_screen() {
+        for (code, _) in crate::lang::LANGUAGES {
+            crate::lang::choose(code, std::path::Path::new("none"));
+            let mut s = state(3);
+            s.settings.text_size = 130;
+            s.go_tab(2, 1.0);
+            let out = build(&s, &|_| None, 3.0);
+            let last = out[0].texts.iter().filter(|t| t.y > HINT_Y - 8.0 && t.y < HINT_Y + HINT).max_by(|a, b| a.x.total_cmp(&b.x)).unwrap();
+            let end = last.x + last.s.chars().map(wide).sum::<f64>() * last.size * last.scale;
+            assert!(end <= PAGE[1] + 1.0, "{code}: {} ends at {end}", last.s);
+        }
+        crate::lang::choose("en", std::path::Path::new("none"));
+    }
+
+    #[test]
+    fn every_key_with_a_button_shows_it() {
+        let mut s = state(3);
+        s.open_shelf(Which::Games, 1.0);
+        s.input(Action::Options, 2.0);
+        let o = s.osk.clone().unwrap();
+        for buttons in [Buttons::Xbox, Buttons::Playstation, Buttons::Nintendo] {
+            s.settings.buttons = buttons;
+            let out = build(&s, &|_| None, 4.0);
+            for key in o.keys() {
+                let [x, y, w, h] = key_rect(key);
+                let inside = |px: f64, py: f64| px >= x && px < x + w && py >= y && py < y + h;
+                let signs = out[2].quads.iter().filter(|q| q.kind == Kind::Ring && inside(q.rect[0], q.rect[1])).count();
+                assert_eq!(signs, usize::from(key.0.button().is_some()), "{:?} with {buttons:?}", key.0);
+                // The pointer finds it all over.
+                assert_eq!(key_hit(&o, x + 1.0, y + h - 1.0), Some(Hit::Key(key.1, key.2)));
+            }
+        }
+        assert_eq!(key_hit(&o, KEYS[0] - 1.0, KEYS_Y + 5.0), None);
+    }
+
     #[test]
     fn everything_on_the_screen_is_translated() {
         use crate::{lang, settings::Page, state::tests::app};
@@ -2145,7 +2255,7 @@ mod tests {
         lang::choose("en", std::path::Path::new("none"));
         // Names, and what is the same in every language.
         const SAME: &[&str] = &[
-            "", "20:45", "8:45 PM", "8-bit", "&#?", "Aa", "RX360", "PC", "Steam", "Windows", "Android", "Ubuntu", "KDE Ocean", "Steam Deck", "Xbox", "PlayStation", "Nintendo", "Discord", "Twitch", "Plex", "Spotify", "YouTube", "YouTube Music",
+            "", "20:45", "8:45 PM", "8-bit", "RX360", "PC", "Steam", "Windows", "Android", "Ubuntu", "KDE Ocean", "Steam Deck", "Xbox", "PlayStation", "Nintendo", "Discord", "Twitch", "Plex", "Spotify", "YouTube", "YouTube Music",
             "Netflix", "Prime Video", "Disney+", "Crunchyroll", "Apple Music", "Bandcamp", "SoundCloud", "Tidal", "Microsoft Store", "VacuumTube",
             "Xbox 360", "Vulkan", "DirectX 12", "DirectX 11", "PS2", "PCSX2", "BIOS", "PS3", "RPCS3", "OpenGL",
         ];

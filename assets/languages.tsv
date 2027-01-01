@@ -204,7 +204,6 @@ Settings were not saved	Los ajustes no se han guardado	Les réglages n'ont pas �
 That cannot be opened from here	Eso no se puede abrir desde aquí	Impossible de l'ouvrir d'ici	Das lässt sich von hier nicht öffnen	Non si può aprire da qui	Não dá para abrir isso daqui
 Could not use that	No se ha podido usar	Impossible de l'utiliser	Das lässt sich nicht verwenden	Impossibile usarlo	Não foi possível usar isso
 Space	Espacio	Espace	Leertaste	Spazio	Espaço
-Delete	Borrar	Effacer	Löschen	Cancella	Apagar
 Done	Listo	OK	Fertig	Fatto	Pronto
 Their pins, history and theme go to the folder profiles\removed in the data folder. Games are not touched.	Sus favoritos, historial y tema van a la carpeta profiles\removed de la carpeta de datos. Los juegos no se tocan.	Ses favoris, son historique et son thème vont dans le dossier profiles\removed du dossier de données. Les jeux ne changent pas.	Pins, Verlauf und Design kommen in den Ordner profiles\removed im Datenordner. Spiele bleiben unberührt.	Preferiti, cronologia e tema vanno nella cartella profiles\removed della cartella dati. I giochi non vengono toccati.	Favoritos, histórico e tema vão para a pasta profiles\removed na pasta de dados. Os jogos não são alterados.
 The first profile cannot be removed	El primer perfil no se puede quitar	Le premier profil ne peut pas être retiré	Das erste Profil lässt sich nicht entfernen	Il primo profilo non si può rimuovere	O primeiro perfil não pode ser removido
@@ -265,8 +264,10 @@ Details	Detalles	Détails	Details	Dettagli	Detalhes
 Change app	Cambiar app	Changer d'appli	App ändern	Cambia app	Trocar app
 Type	Escribir	Taper	Schreiben	Scrivi	Digitar
 Close	Cerrar	Fermer	Schließen	Chiudi	Fechar
-Start saves	Start guarda	Start enregistre	Start speichert	Start salva	Start salva
-Start searches	Start busca	Start lance la recherche	Start sucht	Start cerca	Start pesquisa
+Caps	Mayús	Maj	Groß	Maiusc	Maiúsc
+Symbols	Símbolos	Symboles	Symbole	Simboli	Símbolos
+Backspace	Borrar	Effacer	Löschen	Cancella	Apagar
+Switch section	Cambiar de sección	Changer de section	Bereich wechseln	Cambia sezione	Mudar de seção
 Nothing is playing	No suena nada	Aucune lecture en cours	Es läuft nichts	Nessuna riproduzione	Nada está tocando
 Start some music, and it shows up here	Pon música y aparecerá aquí	Lancez de la musique, elle s'affichera ici	Starte Musik, dann erscheint sie hier	Avvia della musica e comparirà qui	Coloque uma música e ela aparece aqui
 Muted	Silenciado	Son coupé	Stumm	Muto	Mudo

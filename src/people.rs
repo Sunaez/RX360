@@ -165,11 +165,11 @@ pub fn save_shared(dir: &Path, s: &Settings) -> Result<(), String> {
 
 /// Nothing if this is the first start.
 pub fn settings(dir: &Path, id: &str, problems: &mut Vec<Problem>) -> Option<Settings> {
-    let first = read(&dir.join("settings.json"), problems).map(|s| crate::keys::with(dir, s));
+    let first = read(&dir.join("settings.json"), problems).map(|s: Settings| crate::keys::with(dir, s.with_frame()));
     if id.is_empty() {
         return first;
     }
-    Some(shared(&first.unwrap_or_else(|| crate::keys::with(dir, Settings::default())), read(&home(dir, id).join("settings.json"), problems).unwrap_or_default()))
+    Some(shared(&first.unwrap_or_else(|| crate::keys::with(dir, Settings::default())), read(&home(dir, id).join("settings.json"), problems).map(Settings::with_frame).unwrap_or_default()))
 }
 
 pub fn save_settings(dir: &Path, id: &str, s: &Settings) -> Result<(), String> {
@@ -431,6 +431,7 @@ impl State {
         if let Some(i) = self.layout.tabs.iter().position(|t| t.key == key) {
             self.go_tab(i, now);
         }
+        self.start_over(now);
         self.entrance.start = now;
     }
 }

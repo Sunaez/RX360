@@ -28,6 +28,8 @@ fn icon_paths(name: &str) -> &'static str {
         "circle" => r#"<circle cx="12" cy="12" r="8"/>"#,
         "square" => r#"<path d="M5 5h14v14H5z"/>"#,
         "triangle" => r#"<path d="M12 4l9 15H3z"/>"#,
+        // The button that was called Start
+        "lines" => r#"<path d="M4 6.500h16M4 12h16M4 17.500h16"/>"#,
         "exit" => r#"<path d="M14 4H5v16h9M10 12h11M17 8l4 4-4 4"/>"#,
         "moon" => r#"<path d="M20 14.500A8.500 8.500 0 1 1 9.500 4a7 7 0 0 0 10.500 10.500z"/>"#,
         "close" => r#"<circle cx="12" cy="12" r="9"/><path d="M8.500 8.500l7 7M15.500 8.500l-7 7"/>"#,

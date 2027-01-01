@@ -26,9 +26,9 @@ impl Kind {
     /// Pictures side by side, rows on screen, and the size of one picture.
     pub fn grid(self) -> (usize, usize, f64, f64) {
         match self {
-            Kind::Cover => (7, 2, 146.0, 219.0),
-            Kind::Wide => (4, 3, 268.0, 125.0),
-            Kind::Hero => (3, 3, 362.0, 125.0),
+            Kind::Cover => (7, 2, 147.7, 219.0),
+            Kind::Wide => (4, 3, 270.5, 125.0),
+            Kind::Hero => (3, 3, 366.0, 125.0),
         }
     }
     /// The one that X goes to.
@@ -301,7 +301,7 @@ impl State {
             }
             Action::Search if !need_key => {
                 let q = p.query.clone();
-                self.osk = Some(Osk { row: 1, opened: now, ..Default::default() });
+                self.osk = Some(Osk::new(now));
                 self.picker.as_mut().unwrap().query = q;
                 self.play(Sound::Select);
             }

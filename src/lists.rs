@@ -524,7 +524,7 @@ impl State {
 
     pub(crate) fn open_entry(&mut self, what: EntryFor, text: String, now: f64) {
         self.entry = Some(Entry { what, text });
-        self.osk = Some(Osk { row: 1, opened: now, ..Default::default() });
+        self.osk = Some(Osk::new(now));
     }
 
     pub(crate) fn finish_entry(&mut self, now: f64) {

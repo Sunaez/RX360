@@ -3,6 +3,21 @@
 What is under a version here is what its release says on GitHub. A version without a section here lists its commits
 there instead.
 
+## 0.9.1
+
+- **The on-screen keyboard is in the style of the Xbox 360.** The letters are in the middle, and Caps, Symbols, Backspace,
+  Space and Done are at the sides, each with its button on it: the left stick, LT, X, Y and Start. All of them can be
+  pressed with A as well. The buttons go by the names of the controller you chose in Settings > Display.
+- **Every section has the same size and place**, so nothing moves or shrinks on the way from one to the next. The name, the
+  clock and the buttons at the bottom line up with the tiles, and on full pages with the page.
+- **The dashboard starts on what you played last**, so A plays on. If nothing was played yet, it starts on My Games.
+- **A frame is around what is selected**, as well as it growing. Settings > Personalise > What is selected has the other
+  choices. If that was on Grows, the frame is added once, as that is what everyone had until now.
+- **The buttons at the bottom are larger**, in the same order everywhere, and further from the edge, where a television may
+  cut them off. LB, RB and Start are shown too.
+- **Return to Game is the first row of the Guide** while a game is open, so the Guide button and A go back to it. The game is
+  not in the list again below.
+
 ## 0.9.0
 
 - **PS2 games.** Add a folder with your own games under Add a game > PS2 games, or keep them next to your Xbox 360 games,

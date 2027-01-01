@@ -250,6 +250,9 @@ pub struct Settings {
     /// Extra room around the tiles.
     pub gap: u8,
     pub selected: Selected,
+    /// Settings of versions before 0.9.1 do not have this, and the frame was not on by itself then.
+    #[serde(default)]
+    pub framed: bool,
     pub names: Names,
     /// Brand tiles in their own colour rather than the tile colour.
     pub brand_colours: bool,
@@ -273,6 +276,16 @@ pub struct Settings {
     pub place: Option<Place>,
     /// Which games stand still while the Guide or the dashboard is being used.
     pub pause: Pause,
+}
+
+impl Settings {
+    /// The frame came with 0.9.1. Until then everyone had what the program came with, unless they chose another.
+    pub fn with_frame(mut self) -> Self {
+        if !std::mem::replace(&mut self.framed, true) && self.selected == Selected::Grow {
+            self.selected = Selected::Both;
+        }
+        self
+    }
 }
 
 impl Default for Settings {
@@ -314,7 +327,8 @@ impl Default for Settings {
             corners: Corners::Square,
             opacity: 100,
             gap: 0,
-            selected: Selected::Grow,
+            selected: Selected::Both,
+            framed: true,
             names: Names::Always,
             brand_colours: true,
             guide_colours: GuideColours::System,
@@ -720,7 +734,7 @@ impl State {
         s.set_apps(vec![]);
         s.scanning_apps = true;
         s.play(Sound::Start);
-        s.scale_to((tab, s.focus[tab]), 1.07, now);
+        s.start_over(now);
         s
     }
 
@@ -762,6 +776,7 @@ impl State {
         self.games = games;
         self.scanning = false;
         self.refresh();
+        self.leave_empty_tiles();
     }
 
     /// The apps on this PC, joined by the dashboard's own.
@@ -787,6 +802,7 @@ impl State {
         self.apps = apps;
         self.scanning_apps = false;
         self.refresh();
+        self.leave_empty_tiles();
     }
 
     fn with_opened(&self, v: &mut [Game]) {
@@ -1005,7 +1021,7 @@ impl State {
         self.tab = to;
         let tab = &self.layout.tabs[to];
         self.focus[to] = match how {
-            Enter::Usual => default_focus(tab),
+            Enter::Usual => self.start_focus(to),
             Enter::Left(y) => self.edge(tab, true, y),
             Enter::Right(y) => self.edge(tab, false, y),
         };
@@ -1019,6 +1035,45 @@ impl State {
             self.scale_to((to, self.focus[to]), 1.07, now);
         }
         self.play(Sound::Tab);
+    }
+
+    /// Where the focus starts in a tab: on what was played last if that is there, so that A plays on.
+    fn start_focus(&self, tab: usize) -> usize {
+        let tab = &self.layout.tabs[tab];
+        tab.tiles.iter().position(|t| shows_last(t) && (self.scanning || self.tile_item(t).is_some())).unwrap_or_else(|| default_focus(tab))
+    }
+
+    /// Every tab as it is when it is entered for the first time.
+    pub(crate) fn start_over(&mut self, now: f64) {
+        self.scale_to((self.tab, self.focus[self.tab]), 1.0, now);
+        for i in 0..self.layout.tabs.len() {
+            self.focus[i] = self.start_focus(i);
+        }
+        self.anchor = anchor_of(self.focused_tile());
+        if !self.bar {
+            self.scale_to((self.tab, self.focus[self.tab]), 1.07, now);
+        }
+    }
+
+    /// Nothing was ever played, so nothing can be done on the tile that shows what was played last.
+    fn leave_empty_tiles(&mut self) {
+        if self.scanning || self.scanning_apps {
+            return;
+        }
+        for i in 0..self.layout.tabs.len() {
+            let (was, t) = (self.focus[i], &self.layout.tabs[i].tiles[self.focus[i]]);
+            if !shows_last(t) || self.tile_item(t).is_some() {
+                continue;
+            }
+            self.focus[i] = self.start_focus(i);
+            if i == self.tab {
+                self.scales.insert((i, was), Tween::fixed(1.0));
+                if !self.bar {
+                    self.scales.insert((i, self.focus[i]), Tween::fixed(1.07));
+                }
+                self.anchor = anchor_of(self.focused_tile());
+            }
+        }
     }
 
     /// The tile at one side of a tab that is nearest to a height.
@@ -1501,6 +1556,11 @@ pub fn neighbour(tiles: &[Tile], cur: usize, a: Action, at: (f64, f64), shown: i
         .map(|(_, i)| i)
 }
 
+/// The large tile with what was played last.
+fn shows_last(t: &Tile) -> bool {
+    matches!(t.action, TileAction::Recent(0) | TileAction::RecentGame(0))
+}
+
 /// The tile at the top left.
 fn default_focus(tab: &Tab) -> usize {
     let left = tab.tiles.iter().map(|t| t.rect[0]).fold(f64::MAX, f64::min);
@@ -1548,6 +1608,7 @@ pub(crate) mod tests {
     #[test]
     fn home_navigation_follows_the_grid() {
         let mut s = state();
+        s.set_focus(0, 0.5);
         assert_eq!((tab_key(&s), id(&s)), ("home", "home.games"));
         s.input(Action::Down, 1.0);
         assert_eq!(id(&s), "home.pins");
@@ -1561,6 +1622,51 @@ pub(crate) mod tests {
         s.input(Action::Right, 6.0);
         s.input(Action::Right, 7.0);
         assert_eq!(id(&s), "home.f");
+    }
+
+    #[test]
+    fn the_focus_starts_on_what_was_played_last() {
+        // Before the games are known it is there already, so that it does not jump once they are.
+        let fresh = || State::new(Layout::built_in(), Settings::default(), 0.0);
+        let mut s = fresh();
+        assert_eq!(id(&s), "home.feature");
+        s.set_games(games(3));
+        s.set_apps(vec![]);
+        assert_eq!(id(&s), "home.feature");
+        s.take_effects();
+        s.input(Action::Activate, 1.0);
+        let last = s.item(s.recent[0]).target.clone();
+        assert_eq!(opened(&mut s), [last], "A plays on");
+        let mut s = fresh();
+        s.set_games(games(3));
+        s.set_apps(vec![]);
+        for (tab, tile) in [("games", "games.feature"), ("media", "media.youtube"), ("home", "home.feature")] {
+            s.go_tab(s.layout.tabs.iter().position(|t| t.key == tab).unwrap(), 2.0);
+            assert_eq!(id(&s), tile);
+        }
+        // Where someone went, they stay.
+        s.set_focus(1, 3.0);
+        s.set_games(games(4));
+        assert_eq!(id(&s), "home.pins");
+        // With nothing to play there is nothing to start on.
+        let mut s = fresh();
+        s.set_games(vec![]);
+        assert_eq!(id(&s), "home.feature", "an app may still be there");
+        s.set_apps(vec![]);
+        assert_eq!(id(&s), "home.games");
+        assert!(s.scale(0, 0, 1.0) > 1.05 && s.scale(0, 3, 1.0) < 1.01, "it also looks selected");
+        s.go_tab(3, 4.0);
+        assert_eq!(id(&s), "games.mine");
+    }
+
+    #[test]
+    fn every_section_fills_the_same_box() {
+        for t in Layout::built_in().tabs {
+            let r = || t.tiles.iter().map(|t| t.rect);
+            let (min, max) = (|i: usize| r().map(|r| r[i]).fold(f64::MAX, f64::min), |i: usize| r().map(|r| r[i] + r[i + 2]).fold(0.0, f64::max));
+            assert_eq!([min(0), max(0)], crate::scene::HUB, "{}", t.key);
+            assert_eq!([min(1), max(1)], [31.0, 428.0], "{}", t.key);
+        }
     }
 
     #[test]
@@ -1613,6 +1719,7 @@ pub(crate) mod tests {
     #[test]
     fn going_sideways_keeps_to_the_same_height() {
         let mut s = state();
+        s.set_focus(0, 0.5);
         s.input(Action::Down, 1.0);
         s.input(Action::Down, 1.0);
         assert_eq!(id(&s), "home.steam");
@@ -1750,6 +1857,12 @@ pub(crate) mod tests {
     fn old_settings_are_kept() {
         let s: Settings = serde_json::from_str(r#"{"fullscreen":false,"accent":[1,2,3],"sort_recent":true,"steamgriddb_key":"k"}"#).unwrap();
         assert_eq!((s.fullscreen, s.accent, s.steamgriddb_key.as_str(), s.startup), (false, [1, 2, 3], "k", false));
+        // What used to be the usual way to show what is selected becomes the one with a frame, once.
+        let read = |t: &str| serde_json::from_str::<Settings>(t).unwrap().with_frame();
+        assert_eq!(read(r#"{"selected":"grow"}"#).selected, Selected::Both);
+        assert_eq!(read(r#"{"selected":"frame"}"#).selected, Selected::Frame);
+        let chosen = serde_json::to_string(&Settings { selected: Selected::Grow, ..Default::default() }).unwrap();
+        assert_eq!(read(&chosen).selected, Selected::Grow, "chosen since then");
     }
 
     #[test]

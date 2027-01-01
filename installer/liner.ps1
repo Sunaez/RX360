@@ -12,6 +12,7 @@ public static class Keys {
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr w, out uint pid);
     [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
+    [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
     public static int W { get { return GetSystemMetrics(0); } }
     public static int H { get { return GetSystemMetrics(1); } }
     public static uint Front() { uint pid; GetWindowThreadProcessId(GetForegroundWindow(), out pid); return pid; }
@@ -34,9 +35,6 @@ function Say([string] $text) { Write-Host "::notice title=Liner::$text" }
 
 $home360 = "$env:APPDATA\RX360"
 $log = "$home360\logs\rx360.log"
-$null = New-Item -ItemType Directory -Force $home360
-# The dashboard opens on Music, with Spotify selected. Liner is to the right of it.
-'{"start_section": "music"}' | Set-Content "$home360\settings.json"
 # GitHub turns off most of Defender on these machines. What it makes of this is what matters here. It sends no files.
 Set-MpPreference -DisableRealtimeMonitoring $false -DisableBehaviorMonitoring $false -DisableIOAVProtection $false -MAPSReporting Advanced -SubmitSamplesConsent NeverSend -ErrorAction Continue
 Get-MpPreference | Select-Object -ExpandProperty ExclusionPath -ErrorAction Ignore | ForEach-Object { Remove-MpPreference -ExclusionPath $_ -ErrorAction Continue }
@@ -44,10 +42,14 @@ for ($i = 0; $i -lt 30 -and -not (Get-MpComputerStatus).RealTimeProtectionEnable
 $defender = Get-MpComputerStatus -ErrorAction Ignore
 Say "Defender is on: $($defender.AntivirusEnabled), looks at files: $($defender.RealTimeProtectionEnabled), watches what programs do: $($defender.BehaviorMonitorEnabled), signatures of $($defender.AntivirusSignatureLastUpdated)"
 if (Find-Liner) { throw 'Liner is installed already, so this shows nothing' }
-function Opened { @(if (Test-Path $log) { Get-Content $log | Where-Object { $_ -match '"opening something"' } }).Count }
-# Starts the dashboard and presses the tile. It may take a while to be in front, and keys go elsewhere until then.
+# Starts the dashboard for somebody new and presses the tile. Returns its process.
 function Start-Dashboard([int] $n) {
-    $before = Opened
+    if (Test-Path $home360) { Remove-Item $home360 -Recurse -Force }
+    $null = New-Item -ItemType Directory -Force $home360
+    # It opens on Music, with Spotify selected. Liner is to the right of it.
+    '{"start_section": "music"}' | Set-Content "$home360\settings.json"
+    # The pointer rests where Liner will be. That must not select anything.
+    $null = [Keys]::SetCursorPos([Keys]::W / 2, [Keys]::H / 2)
     $rx = Start-Process (Resolve-Path $New).Path '--debug' -PassThru
     $began = Get-Date
     while ([Keys]::Front() -ne $rx.Id -and ((Get-Date) - $began).TotalSeconds -lt 60 -and -not $rx.HasExited) { Start-Sleep -Milliseconds 200 }
@@ -61,20 +63,24 @@ function Start-Dashboard([int] $n) {
     [Keys]::Press(0x0D)
     Start-Sleep 2
     Save-Screen "$n-question"
-    Say "Start $n`: in front after $took seconds, then $($front -join ' and ') got the keys, and it opened $((Opened) - $before) things"
-    if ((Opened) -ne $before) { $script:wrong += "start $n" }
+    $opened = @(Get-Content $log -ErrorAction Ignore | Where-Object { $_ -match '"opening something"' }).Count
+    $site = Get-CimInstance Win32_Process -Filter "Name = 'msedge.exe'" | ForEach-Object { if ($_.CommandLine -match 'https://[a-z.]+') { $Matches[0] } } | Select-Object -First 1
+    Say "Start $n`: in front after $took seconds, then $($front -join ' and ') got the keys, and it opened $opened things $site"
+    if ($opened) { $script:wrong += "start $n" }
+    # A browser that was opened would be in front at the next one.
+    Get-Process msedge -ErrorAction Ignore | Stop-Process -Force -ErrorAction Ignore
     $rx
 }
 
 $wrong = @()
 $rx = $null
 try {
-    foreach ($n in 1, 2) {
+    foreach ($n in 1, 2, 3) {
         $rx = Start-Dashboard $n
         $rx | Stop-Process -Force
         $rx.WaitForExit()
     }
-    $rx = Start-Dashboard 3
+    $rx = Start-Dashboard 4
     if ($wrong) { throw "Something else was opened at $($wrong -join ' and ')" }
     [Keys]::Press(0x0D)
     $start = Get-Date

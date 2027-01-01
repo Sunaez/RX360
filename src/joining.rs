@@ -103,9 +103,12 @@ impl State {
         let pressed = pressed.filter(|&p| usize::from(p) <= SLOTS);
         let mut pads = vec![pressed];
         if wanted > 1 {
+            // Someone who plays with the keyboard has a place too, and the controller of that place is not asked.
+            let keys = self.xbox.players.iter().any(|id| self.pad_of(id).is_none());
+            let theirs = (1..=SLOTS as u8).find(|&p| self.seat(p).is_none()).filter(|_| keys);
             // Everyone who has a controller and is not signed in yet, whoever asked first.
-            let new: Vec<Option<u8>> = (1..=SLOTS as u8).filter(|&p| self.pads.is_some() && on(p) && self.seat(p).is_none()).map(Some).collect();
-            let here = (1..=SLOTS as u8).filter(|&p| on(p) && self.seat(p).is_some()).count();
+            let new: Vec<Option<u8>> = (1..=SLOTS as u8).filter(|&p| self.pads.is_some() && on(p) && self.seat(p).is_none() && Some(p) != theirs).map(Some).collect();
+            let here = (1..=SLOTS as u8).filter(|&p| on(p) && self.seat(p).is_some()).count() + usize::from(keys);
             pads = pads.into_iter().filter(|p| new.contains(p)).chain(new.iter().copied().filter(|p| *p != pressed)).take(wanted.saturating_sub(here).max(1)).collect();
             if pads.is_empty() {
                 pads = vec![pressed];
@@ -722,6 +725,20 @@ mod tests {
         assert_eq!(who(&a), [(0, "Ann")]);
         done(&mut s, a, 12.0);
         assert_eq!(s.xbox.players, [ANN], "there is one keyboard");
+    }
+
+    #[test]
+    fn whoever_plays_with_the_keyboard_counts_when_a_game_for_more_asks() {
+        // Ann has the first place in the game, so that is not for whoever has controller 1.
+        for (pressed, wanted, asked) in [(Some(1), 2, vec![2]), (Some(3), 2, vec![3]), (None, 2, vec![2]), (Some(1), 4, vec![2, 3])] {
+            let mut s = three();
+            play(&mut s);
+            assert!(s.xbox.players == [ANN] && s.pad_of(ANN).is_none());
+            asks(&mut s, wanted, pressed, 10.0);
+            let j = s.joining.as_ref().unwrap();
+            let all: Vec<u8> = [j.pad].iter().chain(&j.pads).flatten().copied().collect();
+            assert_eq!(all, asked, "{pressed:?} {wanted}");
+        }
     }
 
     #[test]

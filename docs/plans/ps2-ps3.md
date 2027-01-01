@@ -260,3 +260,4 @@ Later, if wanted: achievements for PS2 games with an account at RetroAchievement
 - **Sony's file** comes from Sony's page, in the browser.
 - **PS2 first**, which can be tested.
 - **Frame rate** is a choice, and off at first.
+- **The test program** for step 1 is ready: [tools/ps2-test](../../tools/ps2-test).

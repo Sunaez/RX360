@@ -91,6 +91,17 @@ settings below and one game. To look at:
 | Controllers | `XInput-0/A` and so on | Handler `XInput`, device `XInput Pad #1` |
 | Nothing flashes up between | Look | Look |
 
+**Started with [tools/ps2-test](../../tools/ps2-test)**, which is that script for PCSX2. Run under Wine with the real PCSX2 2.6.3, a made-up BIOS and a made-up
+disc, as real ones are not ours to use here:
+
+- No wizard and no main window. The game's window is full screen after 1.2 s.
+- With another window in front it pauses, and goes on afterwards.
+- It closes without a question, in 4 to 5 s. **Its main window flashes up for a moment while it does.** RX360 has to be in front before it asks to close.
+- Without a sound card it shows a message of its own. Look for one first, and write `SPU2/Output/Backend = Null` if there is none. To test.
+- It warns on the screen about a changed speed. `EmuCore/WarnAboutUnsafeSettings = false` stops that.
+
+Only real games on a real PC can show whether codes load, how fast it is, and whether controllers work.
+
 Both count controllers by XInput's numbers, which are the ones RX360 keeps.
 
 ## 1. PS2, with PCSX2
@@ -114,7 +125,8 @@ The best fit after Xenia. Read in the source of the release, v2.6.3, and looked 
 6. **One person, one set of saves.** `Folders/MemoryCards` and `Folders/Savestates` name that person's folder. The BIOS folder is the same for all.
    No profile has to be made.
 7. **Controllers.** Write up to four into the settings (`[Pad1]` and on), in the order of the Guide's controller numbers. More than two
-   need `MultitapPort1`. Set it only if three or more are on when the game starts. **To test:** that games for two do not mind.
+   need `MultitapPort1`. Then the
+   players are `Pad1`, `Pad3`, `Pad4` and `Pad5`, as `Pad2` is the second place of the console. Set it only if three or more are on when the game starts. **To test:** that games for two do not mind.
 8. **Settings.** All in `EmuCore` and `EmuCore/GS`:
 
    | Row | Written |

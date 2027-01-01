@@ -167,7 +167,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - run: cargo test --locked -- battery:: media:: recall::
+      - name: Ask Windows
+        run: |
+          cargo test --locked -- 'battery::' 'media::' 'recall::'
 
   # Only when started by hand, as it gets what other people published, which may change or be gone any day.
   apps:

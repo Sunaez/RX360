@@ -59,7 +59,7 @@ use lists::{File, Keys};
 use render::{Fit, Renderer};
 use state::{Action, Effect, Hit, Layout, Own, Place, Settings, State, Wake, What};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
     sync::{
@@ -327,6 +327,8 @@ struct App {
     /// What is to happen once no button is down any more.
     later: Vec<Effect>,
     release: input::Release,
+    /// The keys and buttons of the mouse that are down in one of the windows.
+    keys: HashSet<input::Key>,
     /// What was in front when the Guide opened.
     front: Option<platform::Front>,
     /// Nothing of the launcher can be seen, so nothing needs drawing.
@@ -1103,7 +1105,7 @@ impl App {
         while let Some(e) = all.next() {
             let now = self.now();
             if !at_once && e.gives_way() {
-                if self.release.waits(input::down(), now) {
+                if self.release.waits(input::down() || !self.keys.is_empty(), now) {
                     for e in std::iter::once(e).chain(all) {
                         if let Effect::Play(s) = e { drop(self.sounds.send(audio::Order::Play(s))) } else { self.later.push(e) }
                     }
@@ -2384,6 +2386,18 @@ impl ApplicationHandler<Msg> for App {
             return;
         }
         let overlay = pane == Pane::Guide;
+        let key = match &ev {
+            WindowEvent::KeyboardInput { event, .. } => Some((input::Key::Board(event.physical_key), event.state)),
+            WindowEvent::MouseInput { button, state, .. } => Some((input::Key::Mouse(*button), *state)),
+            _ => None,
+        };
+        match key {
+            Some((k, ElementState::Pressed)) => _ = self.keys.insert(k),
+            Some((k, ElementState::Released)) => _ = self.keys.remove(&k),
+            // Nobody tells when they go up in another program.
+            None if matches!(ev, WindowEvent::Focused(false)) => self.keys.clear(),
+            None => {}
+        }
         match ev {
             WindowEvent::CloseRequested if overlay => self.act(Action::Back, el),
             // Settings > Exit still turns it off.
@@ -2776,6 +2790,7 @@ fn main() {
         hold: None,
         later: vec![],
         release: Default::default(),
+        keys: Default::default(),
         front: None,
         hidden: background,
         booting: has("--boot"),

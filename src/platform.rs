@@ -315,19 +315,6 @@ pub fn in_front_now() -> Option<isize> {
     None
 }
 
-/// Whether a key or a button of the mouse is down that chooses something or goes back.
-#[cfg(windows)]
-pub fn key_down() -> bool {
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
-    // SAFETY: no pointers involved. The highest bit is for down.
-    [VK_RETURN, VK_SPACE, VK_ESCAPE, VK_BACK, VK_LBUTTON, VK_RBUTTON].iter().any(|k| unsafe { GetAsyncKeyState((*k).into()) } < 0)
-}
-
-#[cfg(not(windows))]
-pub fn key_down() -> bool {
-    false
-}
-
 /// The one of these windows that lies over all of `ours`, if there is one. A window can be on top and not have the
 /// keyboard. Only those of games and apps are asked about, as many programs lay something see-through over the screen.
 #[cfg(windows)]

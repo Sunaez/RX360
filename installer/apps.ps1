@@ -104,6 +104,7 @@ try {
     if (Test-Path $log) { Get-Content $log | Where-Object { $_ -match ' (liner|youtube|play|focus) ' } | ForEach-Object { Write-Host $_ } }
     $threats = @(Get-MpThreatDetection -ErrorAction Ignore)
     Say "Defender found: $($threats.Count)"
+    $threats | ForEach-Object { Say "$((Get-MpThreat -ThreatID $_.ThreatID -ErrorAction Ignore).ThreatName) ($($_.ThreatID)) in $($_.Resources)" }
     $threats | Format-List | Out-String | Write-Host
     if ($rx -and -not $rx.HasExited) { $rx | Stop-Process -Force }
     Get-Process $what.Name -ErrorAction Ignore | Stop-Process -Force

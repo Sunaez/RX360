@@ -56,9 +56,17 @@ pub fn last() -> Option<u8> {
 pub fn touched() -> bool {
     TOUCHED.load(Ordering::Relaxed)
 }
-/// Whether a button is down on any controller, or a key or a button of the mouse that chooses something.
+/// Whether a button is down on any controller.
 pub fn down() -> bool {
-    DOWN.iter().any(|d| d.load(Ordering::Relaxed)) || crate::platform::key_down()
+    DOWN.iter().any(|d| d.load(Ordering::Relaxed))
+}
+
+/// A key or a button of the mouse, as the windows of RX360 are told of them. Windows is never asked about the keyboard:
+/// what is typed in other programs is nobody's business, and only programs that spy on that do so.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum Key {
+    Board(winit::keyboard::PhysicalKey),
+    Mouse(winit::event::MouseButton),
 }
 
 /// Holds something back until nothing is down any more. A game that comes to the front takes the button that led to it

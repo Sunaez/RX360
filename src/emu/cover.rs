@@ -9,12 +9,16 @@
 pub enum Say {
     /// Nobody has to know. It is closed, and the game goes on.
     Nothing,
+    /// Whether to really close the game. Whoever closed it said so already.
+    Sure,
     /// The game is saving. Closing it now could destroy all saved games, so it has to run on for a moment.
     Saving,
     /// The game can go on, but something is not as it should be.
     Tell { title: &'static str, text: String },
     /// There is nothing to go on with. `safer` if other settings may help.
     Stop { title: &'static str, text: String, safer: bool },
+    /// Not one that RX360 knows.
+    Else(String),
 }
 
 /// Put a message of PCSX2 2.6 into plain words. The text is what it wrote into its log, if it did.
@@ -25,8 +29,11 @@ pub fn explain(title: &str, text: &str) -> Say {
     if t.contains("memory card busy") {
         return Say::Saving;
     }
+    if t == "confirm shutdown" {
+        return Say::Sure;
+    }
     if t.contains("confirm") {
-        // Only ever asked if its settings were changed by hand. Closing it means no, which is always safe.
+        // Closing it means no, which is always safe.
         return Say::Nothing;
     }
     if has(&["audio stream", "ffmpeg", "achievements", "sdl3 migration", "automatic updater", "update error"]) {
@@ -60,7 +67,7 @@ pub fn explain(title: &str, text: &str) -> Say {
     let said = text.trim();
     let said = if said.is_empty() { title.trim() } else { said };
     let short: String = said.lines().map(str::trim).filter(|l| !l.is_empty()).take(3).collect::<Vec<_>>().join(" ").chars().take(200).collect();
-    Say::Tell { title: "A message from PCSX2", text: short }
+    Say::Else(short)
 }
 
 /// The messages in PCSX2's log, as their title and text, the oldest first.
@@ -108,9 +115,9 @@ pub fn asks(w: &Win) -> bool {
 }
 
 #[cfg(windows)]
-pub use windows::{Veil, dismiss, quiet_start, sound};
+pub use windows::{Veil, agree, dismiss, quiet_start, sound};
 #[cfg(not(windows))]
-pub use others::{Veil, dismiss, quiet_start, sound};
+pub use others::{Veil, agree, dismiss, quiet_start, sound};
 
 /// Without windows there is nothing to hide.
 #[cfg(not(windows))]
@@ -128,8 +135,13 @@ mod others {
         pub fn game(&self) -> Option<isize> {
             None
         }
+        pub fn reveal(&self, _: isize) {}
+        pub fn revealed(&self) -> bool {
+            false
+        }
     }
     pub fn dismiss(_: isize) {}
+    pub fn agree(_: isize) {}
     pub fn sound() -> bool {
         true
     }
@@ -159,6 +171,7 @@ mod windows {
         },
         UI::{
             Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent},
+            Input::KeyboardAndMouse::VK_RETURN,
             WindowsAndMessaging::*,
         },
     };
@@ -187,14 +200,25 @@ mod windows {
         unsafe { PostMessageW(window as HWND, WM_CLOSE, 0, 0) };
     }
 
+    /// Choose what a message suggests, as the Enter key does.
+    pub fn agree(window: isize) {
+        // SAFETY: Windows checks the handle.
+        unsafe {
+            PostMessageW(window as HWND, WM_KEYDOWN, VK_RETURN as usize, 0x001C_0001);
+            PostMessageW(window as HWND, WM_KEYUP, VK_RETURN as usize, 0xC01C_0001u32 as i32 as isize);
+        }
+    }
+
     #[derive(Default)]
     struct Now {
         game: Option<isize>,
         /// There was one before.
         was: bool,
-        /// Hidden windows, and whether they were reported.
         hidden: Vec<isize>,
-        told: Vec<isize>,
+        /// Those that were reported, and when. Windows uses the number of one that is gone again for the next.
+        told: Vec<(isize, String, Instant)>,
+        /// Those the user has to answer.
+        open: Vec<isize>,
     }
 
     struct Hook {
@@ -213,6 +237,9 @@ mod windows {
         thread: u32,
         joined: Option<std::thread::JoinHandle<()>>,
     }
+
+    /// A message that is still there after this long is reported again.
+    const STILL: Duration = Duration::from_secs(2);
 
     /// If no game has shown up after this long, hiding things would only leave people in the dark.
     const PATIENCE: Duration = Duration::from_secs(90);
@@ -254,6 +281,22 @@ mod windows {
         }
     }
 
+    impl Veil {
+        /// Let the user see this one.
+        pub fn reveal(&self, window: isize) {
+            let Ok(mut now) = self.now.lock() else { return };
+            now.hidden.retain(|w| *w != window);
+            now.open.push(window);
+            show(window as HWND);
+        }
+
+        /// Whether one of those is still there.
+        pub fn revealed(&self) -> bool {
+            // SAFETY: Windows checks the handle.
+            self.now.lock().is_ok_and(|n| n.open.iter().any(|w| unsafe { IsWindowVisible(*w as HWND) } != 0))
+        }
+    }
+
     impl Drop for Veil {
         fn drop(&mut self) {
             // SAFETY: a message to a thread that has ended is refused.
@@ -292,6 +335,11 @@ mod windows {
                 let Ok(mut now) = h.now.lock() else { return };
                 let id = w as isize;
                 now.hidden.retain(|x| IsWindow(*x as HWND) != 0);
+                now.told.retain(|x| IsWindow(x.0 as HWND) != 0 && !(new && x.0 == id));
+                now.open.retain(|x| IsWindow(*x as HWND) != 0 && !(new && *x == id));
+                if now.open.contains(&id) {
+                    return;
+                }
                 if now.game.is_some_and(|g| IsWindow(g as HWND) == 0) {
                     now.game = None;
                 }
@@ -322,8 +370,9 @@ mod windows {
                 if !now.hidden.contains(&id) {
                     now.hidden.push(id);
                 }
-                if seen && asks(&win) && !now.told.contains(&id) {
-                    now.told.push(id);
+                if seen && asks(&win) && !now.told.iter().any(|t| t.0 == id && t.1 == win.title && t.2.elapsed() < STILL) {
+                    now.told.retain(|t| t.0 != id);
+                    now.told.push((id, win.title.clone(), Instant::now()));
                     let _ = h.tell.send(win);
                 }
             }
@@ -391,8 +440,9 @@ mod tests {
         assert_eq!(stop("R5900 Exception", "TLB Miss, pc=0x1"), ("The game stopped", true));
         assert_eq!(stop("Hardware Check Failed", ""), ("This PC cannot play PS2 games", false));
         assert!(matches!(explain("Memory Card Creation Failed", "x"), Say::Tell { title: "Saved games are not available", .. }));
-        assert_eq!(explain("Odd", "One\n\nTwo"), Say::Tell { title: "A message from PCSX2", text: "One Two".into() });
-        assert_eq!(explain("Odd", ""), Say::Tell { title: "A message from PCSX2", text: "Odd".into() });
+        assert_eq!(explain("Odd", "One\n\nTwo"), Say::Else("One Two".into()));
+        assert_eq!(explain("Odd", ""), Say::Else("Odd".into()));
+        assert_eq!((explain("Confirm Shutdown", ""), explain("Confirm Reset", "")), (Say::Sure, Say::Nothing));
     }
 
     #[test]

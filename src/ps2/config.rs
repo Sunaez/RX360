@@ -196,6 +196,8 @@ pub fn ini(p: &Plan) -> String {
     part("UI", &[
         ("SettingsVersion", "1".into()),
         ("SetupWizardIncomplete", is(false)),
+        // Nobody sees its words but RX360, which knows its messages by these.
+        ("Language", "en-US".into()),
         ("ConfirmShutdown", is(false)),
         // The game waits while the Guide is open.
         ("PauseOnFocusLoss", is(true)),

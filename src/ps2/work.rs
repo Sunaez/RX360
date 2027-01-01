@@ -262,6 +262,8 @@ const STUCK: Duration = Duration::from_secs(15);
 /// What is happening while a game runs.
 struct Watch<'a> {
     target: &'a str,
+    /// It is the PCSX2 that RX360 looks after.
+    ours: bool,
     log: &'a Path,
     /// It is to be closed since then, and when it was last asked to.
     closing: Option<(Instant, Option<Instant>)>,
@@ -269,6 +271,8 @@ struct Watch<'a> {
     force: bool,
     busy: bool,
     why: Option<Why>,
+    /// What the user has been told of already.
+    told: Vec<&'static str>,
     /// Since when there is no window, though there was one.
     gone: Option<Instant>,
     had: bool,
@@ -287,9 +291,9 @@ impl Watch<'_> {
             self.closing = Some((now, None));
         }
         while let Ok(w) = veil.asked.try_recv() {
-            self.message(&w, window, send);
+            self.message(veil, &w, window, send);
         }
-        if let (Some((since, asked)), Some(w)) = (self.closing, window) {
+        if let (Some((since, asked)), Some(w), false) = (self.closing, window, veil.revealed()) {
             if self.busy && since.elapsed() > SAVING && !self.force {
                 (self.closing, self.busy) = (None, false);
                 send(Event::StillSaving { target: self.target.into() });
@@ -304,15 +308,24 @@ impl Watch<'_> {
         (self.why.is_some() && window.is_none()) || long(self.gone) || (window.is_none() && self.force) || (window.is_none() && long(closing)) || (self.force && !self.busy && long(closing))
     }
 
-    fn message(&mut self, w: &cover::Win, window: Option<isize>, send: &impl Fn(Event) -> bool) {
+    fn message(&mut self, veil: &Veil, w: &cover::Win, window: Option<isize>, send: &impl Fn(Event) -> bool) {
         // The text of a message cannot be read from outside, but it is in the log as well.
         let log = cover::messages(&tail(self.log));
         let text = log.iter().rev().find(|m| m.0 == w.title).map_or("", |m| &m.1);
         let say = cover::explain(&w.title, text);
         note!(Info, "ps2.play", "hid a message of PCSX2"; game = self.target, title = w.title, text = text, means = format_args!("{say:?}"));
-        cover::dismiss(w.id);
         match say {
-            Say::Nothing => {}
+            // In a PCSX2 of the user's own it may be a question in another language. Only they can answer that.
+            Say::Else(_) if !self.ours => return veil.reveal(w.id),
+            Say::Sure => {
+                self.closing.get_or_insert((Instant::now(), Some(Instant::now())));
+                return cover::agree(w.id);
+            }
+            _ => cover::dismiss(w.id),
+        }
+        match say {
+            Say::Nothing | Say::Sure => {}
+            Say::Else(text) => _ = send(Event::Tells { title: "A message from PCSX2", text }),
             Say::Saving => {
                 let now = Instant::now();
                 // Whoever closed the window meant to close the game, so it is asked again soon.
@@ -322,7 +335,11 @@ impl Watch<'_> {
                     send(Event::Saving { target: self.target.into(), window });
                 }
             }
-            Say::Tell { title, text } => _ = send(Event::Tells { title, text }),
+            Say::Tell { title, .. } if self.told.contains(&title) => {}
+            Say::Tell { title, text } => {
+                self.told.push(title);
+                send(Event::Tells { title, text });
+            }
             stop => self.why = why(stop),
         }
     }
@@ -363,7 +380,7 @@ fn play(dir: &Path, kept: &Kept, s: Start, mut pc: Pc, send: &impl Fn(Event) -> 
     let since = Instant::now();
     let mut child = cover::quiet_start(|| crate::platform::run(&x.exe, &args, false)).map_err(|e| e.to_string())?;
     let veil = Veil::over(child.id());
-    let mut w = Watch { target: &s.target, log: &log, closing: None, force: false, busy: false, why: None, gone: None, had: false };
+    let mut w = Watch { target: &s.target, ours: x.ours, log: &log, closing: None, force: false, busy: false, why: None, told: vec![], gone: None, had: false };
     let (code, ended) = loop {
         if let Some(c) = child.try_wait().map_err(|e| e.to_string())? {
             break (c.code(), false);
@@ -535,12 +552,20 @@ mod tests {
         let (games, more) = library::games(&d, pcsx2::find(&d, &kept).as_ref(), &found);
         let g = &games[0];
         println!("{g:?} {more:?}");
-        if std::env::var_os("RX360_OWN").is_some() {
+        if let Some(own) = std::env::var_os("RX360_OWN") {
             // As a PCSX2 the user has set up, which asks before it closes.
             kept.own = Some(pcsx2::find(&d, &kept).unwrap().exe);
-            fs::create_dir_all(pcsx2::data(&d).join("inis")).unwrap();
-            let ini = config::ini(&config::Plan { bios: bios::best(&pcsx2::bioses(&d), None).unwrap(), detail: 1, mute: !cover::sound(), ..Default::default() });
-            fs::write(pcsx2::data(&d).join("inis/PCSX2.ini"), ini.replace("ConfirmShutdown = false", "ConfirmShutdown = true")).unwrap();
+            pcsx2::write(&d, &config::Plan { bios: bios::best(&pcsx2::bioses(&d), None).unwrap(), detail: 1, mute: !cover::sound(), ..Default::default() }, None).unwrap();
+            let ini = pcsx2::data(&d).join("inis/PCSX2.ini");
+            fs::write(&ini, fs::read_to_string(&ini).unwrap().replace("ConfirmShutdown = false", "ConfirmShutdown = true")).unwrap();
+            if own == "german" {
+                fs::write(&ini, fs::read_to_string(&ini).unwrap().replace("en-US", "de-DE")).unwrap();
+            }
+            if own == "broken" {
+                // It cannot make its memory cards either, and says so a few times.
+                fs::remove_dir_all(pcsx2::cards(&d, "")).unwrap();
+                fs::write(pcsx2::cards(&d, ""), "").unwrap();
+            }
         }
         let start = Ask::Start(Box::new(Start { title: g.title.clone(), target: g.target.clone(), file: g.place.clone().unwrap(), who: String::new(), disc: more.get(&g.target).map(|m| m.disc.clone()) }));
         let (t, since) = (g.target.clone(), Instant::now());

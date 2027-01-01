@@ -1,7 +1,7 @@
 # Plan: PS2 and PS3 games
 
 PS2 and PS3 games in My Games, started with one press of A, as Xbox 360 games are now. Written 1 January 2027. How it is built is in
-[ps2-ps3-build.md](ps2-ps3-build.md). **None of this is built yet.** The pictures are mock-ups with made-up games.
+[ps2-ps3-build.md](ps2-ps3-build.md). **Both are built**, except for what is marked *Later*. The pictures are mock-ups with made-up games.
 
 ## In short
 
@@ -122,7 +122,7 @@ that, and must never point to a download.
 
    ![First start](img/ps3-first.jpg)
 
-**Get it over with.** When PS3 games were added, RX360 offers once to do the slow part for all of them, in the evening for example. It is
+**Get it over with** (*Later*). When PS3 games were added, RX360 offers once to do the slow part for all of them, in the evening for example. It is
 also under Settings.
 
 ![Get PS3 games ready](img/ps3-ready.jpg)

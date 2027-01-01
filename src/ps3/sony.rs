@@ -40,8 +40,9 @@ pub fn version(file: &Path) -> io::Result<Option<String>> {
 pub fn installed(data: &Path) -> Option<String> {
     let text = fs::read_to_string(data.join("dev_flash/vsh/etc/version.txt")).ok()?;
     let v = text.lines().find_map(|l| l.strip_prefix("release:"))?.split(':').next()?;
-    let v = v.trim_start_matches('0').trim_end_matches('0');
-    (v.len() > 2 && v.contains('.')).then(|| if v.starts_with('.') { format!("0{v}") } else { v.to_string() })
+    // "04.9000" is 4.90.
+    let (a, b) = v.split_once('.')?;
+    Some(format!("{}.{}", a.parse::<u32>().ok()?, b.get(..2)?))
 }
 
 /// Where browsers put what they download.

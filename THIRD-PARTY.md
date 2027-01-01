@@ -49,7 +49,20 @@ Nothing of these is in RX360 either. Your PC gets them from their own pages when
 The BIOS of a PS2 belongs to Sony. RX360 does not have it, get it or say where to. The code that makes memory cards was
 written for RX360, from descriptions of the format.
 
-These are in `rx360.exe`, and read game discs and archives:
+## PS3 games
+
+Nothing of these is in RX360. Your PC gets them from their own pages when they are needed:
+
+- **RPCS3** (https://github.com/RPCS3/rpcs3), copyright (c) the RPCS3 team, under the GNU General Public Licence 2.0. RX360
+  starts it as a program of its own, unchanged. The settings, codes and test results for each game come from its page too.
+- **GameTDB** (https://www.gametdb.com) and its contributors: pictures of games. They belong to the makers of the games.
+
+The software of a PS3 belongs to Sony, which gives it away on its page. RX360 opens that page and does not have the file, and
+it has no keys of discs, and does not say where to get any.
+
+## In `rx360.exe`, for games of both
+
+These read game discs and archives:
 
 - **chd** (https://github.com/SnowflakePowered/chd-rs), under the 3-clause BSD licence:
 

@@ -218,6 +218,12 @@ pub struct Pc {
 pub fn log_file(dir: &Path) -> PathBuf {
     rpcs3::data(dir).join("log/RPCS3.log")
 }
+/// Nothing in the log is from before. Its folder has to be there, as RPCS3 writes none the first time otherwise.
+fn fresh_log(dir: &Path) {
+    let log = log_file(dir);
+    let _ = fs::create_dir_all(log.parent().unwrap_or(dir));
+    let _ = fs::remove_file(log);
+}
 /// What it says when it gives up.
 fn mistakes(dir: &Path) -> PathBuf {
     rpcs3::root(dir).join("rpcs3.err")
@@ -374,6 +380,8 @@ const HURRY: Duration = Duration::from_secs(6);
 const STUCK: Duration = Duration::from_secs(15);
 /// If RPCS3 does nothing that it writes down for this long, the game is shown, whatever it is doing.
 const QUIET: Duration = Duration::from_secs(40);
+/// Between these times after it has begun, a game is shown as soon as it draws.
+const FIRST: (Duration, Duration) = (Duration::from_millis(600), Duration::from_secs(6));
 
 /// RPCS3's log, as it grows.
 #[derive(Default)]
@@ -405,7 +413,7 @@ impl Log {
 struct Progress {
     parts: usize,
     /// The game itself has begun.
-    begun: bool,
+    begun: Option<Instant>,
     /// RPCS3 is busy.
     busy: bool,
 }
@@ -414,7 +422,9 @@ impl Progress {
     fn read(&mut self, lines: &[String]) {
         self.busy = false;
         for l in lines {
-            self.begun |= l.contains("cellGcmSys: _cellGcmInitBody(") || l.contains("cellSysutil: cellVideoOutConfigure(");
+            if l.contains("cellGcmSys: _cellGcmInitBody(") || l.contains("cellSysutil: cellVideoOutConfigure(") {
+                self.begun.get_or_insert_with(Instant::now);
+            }
             self.parts += l.contains("LLVM: Compiled module") as usize;
             self.busy |= l.contains("LLVM: ") || l.contains("SPU: ") || l.contains("PPU: ");
         }
@@ -500,8 +510,10 @@ impl Watch<'_> {
             send(Event::Preparing { target: self.target.into(), parts: self.progress.parts });
         }
         let Some(window) = window else { return };
-        if self.progress.begun || self.heard.elapsed() > QUIET {
-            note!(Info, "ps3.play", "the game is shown"; game = self.target, begun = self.progress.begun, parts = self.progress.parts);
+        // Until it has drawn something, RPCS3's own last picture is still there. Its title says how fast it draws.
+        let drawn = |b: Instant| b.elapsed() > FIRST.1 || b.elapsed() > FIRST.0 && !cover::title(window).starts_with("FPS: 0.00");
+        if self.progress.begun.is_some_and(drawn) || self.heard.elapsed() > QUIET {
+            note!(Info, "ps3.play", "the game is shown"; game = self.target, begun = self.progress.begun.is_some(), parts = self.progress.parts);
             self.holding = false;
             veil.release();
             send(Event::Ready { target: self.target.into(), window });
@@ -532,7 +544,7 @@ fn play(dir: &Path, kept: &Kept, s: Start, mut pc: Pc, send: &impl Fn(Event) -> 
     let args = arguments(dir, kept, &x, &s, pc)?;
     fs::create_dir_all(rpcs3::root(dir)).map_err(|e| e.to_string())?;
     // What it wrote last time says nothing about this time.
-    let _ = fs::remove_file(log_file(dir));
+    fresh_log(dir);
     let said = fs::File::create(mistakes(dir)).map_err(|e| e.to_string())?;
     // Someone may have signed out in the meantime.
     if ordered(&STOP, &s.target) || ordered(&CLOSE, &s.target) {
@@ -680,10 +692,10 @@ mod tests {
         let first = "·W 0:00:00.75 {PPUW.1.1} PPU: LLVM: Compiling module x\n·S 0:00:07.49 {PPUW.1.1} PPU: LLVM: Compiled module x\n·W 0:00:08 cellGcmSys: _cellGcm";
         fs::write(&f, first).unwrap();
         p.read(&log.more(&f));
-        assert_eq!(p, Progress { parts: 1, begun: false, busy: true });
+        assert!(p == Progress { parts: 1, begun: None, busy: true });
         fs::write(&f, format!("{first}InitBody(context=*0x1)\n")).unwrap();
         p.read(&log.more(&f));
-        assert!(p.begun && !p.busy);
+        assert!(p.begun.is_some() && !p.busy);
         assert_eq!(errors_in("·E 0:00:01 RSX: One\n·! 0:00:02 two\n·E 0:00:03 RSX: One\n·F 0:00:04 {main} SYS: Three\n"), ["RSX: One", "{main} SYS: Three"]);
     }
 

@@ -116,9 +116,9 @@ pub fn asks(w: &Win) -> bool {
 }
 
 #[cfg(windows)]
-pub use windows::{Alone, Veil, agree, dismiss, quiet_start, sound};
+pub use windows::{Alone, Veil, agree, dismiss, quiet_start, sound, title};
 #[cfg(not(windows))]
-pub use others::{Alone, Veil, agree, dismiss, quiet_start, sound};
+pub use others::{Alone, Veil, agree, dismiss, quiet_start, sound, title};
 
 /// Without windows there is nothing to hide.
 #[cfg(not(windows))]
@@ -153,6 +153,9 @@ mod others {
         }
     }
     pub fn dismiss(_: isize) {}
+    pub fn title(_: isize) -> String {
+        String::new()
+    }
     pub fn agree(_: isize) {}
     pub fn sound() -> bool {
         true
@@ -193,6 +196,14 @@ mod windows {
     pub fn sound() -> bool {
         // SAFETY: takes nothing.
         unsafe { waveOutGetNumDevs() > 0 }
+    }
+
+    /// What is written on a window.
+    pub fn title(window: isize) -> String {
+        let mut b = [0u16; 256];
+        // SAFETY: the buffer is as long as is said. Windows checks the handle.
+        let n = unsafe { GetWindowTextW(window as HWND, b.as_mut_ptr(), b.len() as i32) };
+        String::from_utf16_lossy(&b[..n.max(0) as usize])
     }
 
     /// Start a program so that Windows shows no window of its own if it crashes. What it starts inherits this.
@@ -416,9 +427,7 @@ mod windows {
                 if !seen && !(new && now.was) {
                     return;
                 }
-                let mut b = [0u16; 256];
-                let n = GetWindowTextW(w, b.as_mut_ptr(), 256);
-                let win = Win { id, title: String::from_utf16_lossy(&b[..n.max(0) as usize]), fills: fills(w) };
+                let win = Win { id, title: title(id), fills: fills(w) };
                 if game(now.game, now.was, &win) {
                     // It may have been small when it opened.
                     if let Some(i) = now.hidden.iter().position(|x| *x == id) {

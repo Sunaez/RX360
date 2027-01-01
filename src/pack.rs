@@ -683,10 +683,10 @@ mod tests {
         put("", "exdata/licence", "Sony's");
         let p = Pack::open(&export(&d, &Person::default(), "Ann", &d.join("none")).unwrap()).unwrap();
         assert_eq!((p.note.format, p.parts.iter().filter(|p| p.name.starts_with(HOME)).count()), (3, 2), "nothing of Sony's");
-        put("b", "savedata/BLUS30443-9/DATA", "theirs");
-        put("b", "exdata/licence", "stays");
-        assert_eq!(p.put_home(&d, "b"), Ok(2));
-        let b = rpcs3::home(&d, "b");
+        put("2", "savedata/BLUS30443-9/DATA", "theirs");
+        put("2", "exdata/licence", "stays");
+        assert_eq!(p.put_home(&d, "2"), Ok(2));
+        let b = rpcs3::home(&d, "2");
         assert_eq!(fs::read_to_string(b.join("savedata/BLUS30443-1/DATA")).unwrap(), "mine");
         assert!(!b.join("savedata/BLUS30443-9").exists() && b.join("trophy/NPWR00001_00/TROPUSR.DAT").is_file() && b.join("exdata/licence").is_file());
         assert!(!b.with_extension("new").exists() && fs::read_dir(d.join("rpcs3/backups")).unwrap().count() == 1);

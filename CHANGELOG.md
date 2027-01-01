@@ -15,6 +15,13 @@ there instead.
 - **PCSX2 stays out of sight.** Its windows and messages are hidden, and RX360 says what they mean in its own words.
 - Everyone who has a profile has PS2 memory cards of their own, ready to use. They go along when you save your profile to
   a file. Closing a game waits until it has finished saving.
+- **PS3 games**, in the same way: Add a game > PS3 games, press A, and RX360 gets RPCS3, a free program by other people. The
+  one file it needs is free on Sony's page. RX360 opens that page, finds the file in your downloads and does the rest.
+- The first start of a PS3 game takes a few minutes, and RX360 shows how far it is. You can stop, and go on later.
+- Settings > PS3 and X > PS3 Settings have the same choices, with **60 fps** and other codes from RPCS3's list, updates for a
+  game, and how well it runs. RX360 says so before it starts one that does not work yet, or a copy without its key.
+- Saved PS3 games are those of whoever plays, and go along with their profile.
+- Settings has three rows of tiles now, to make room for both.
 
 ## 0.8.8
 

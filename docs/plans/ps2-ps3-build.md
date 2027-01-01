@@ -5,7 +5,8 @@ projects were read from their source code and live services on 31 December 2026 
 test**.
 
 PS2 is built, in `src/ps2` and `src/emu`, and runs with PCSX2 2.6.3 under Wine with a made-up BIOS and disc. A real game on
-Windows is still to be tried. PS3 is not begun.
+Windows is still to be tried. PS3 is built, in `src/ps3`. What was tried
+of it, and what was not, is under *PS3, with RPCS3*.
 
 | | Difficulty | What decides it |
 |---|---|---|

@@ -3,7 +3,7 @@
 What is under a version here is what its release says on GitHub. A version without a section here lists its commits
 there instead.
 
-## Next
+## 0.8.9
 
 - **PS2 games.** Add a folder with your own games under Add a game > PS2 games, or keep them next to your Xbox 360 games,
   and they are in My Games with their names and covers. Press A to play. The first time, RX360 gets PCSX2, a free program

@@ -671,6 +671,7 @@ impl State {
             v.push(row("PS2 Settings", "gear", Do::Ps2Settings));
         }
         if g.source == Source::Ps3 {
+            v.push(row("Achievements", "trophy", Do::Achievements));
             v.push(row("PS3 Settings", "gear", Do::Ps3Settings));
         }
         if g.source == Source::Own {

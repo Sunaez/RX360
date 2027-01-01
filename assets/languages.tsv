@@ -512,7 +512,7 @@ Still looking for games	Todavía se están buscando juegos	Recherche de jeux en 
 Nothing here yet	Aquí no hay nada todavía	Rien ici pour l'instant	Hier ist noch nichts	Qui non c'è ancora nulla	Ainda não há nada aqui
 Achievement unlocked	Logro desbloqueado	Succès déverrouillé	Erfolg freigeschaltet	Obiettivo sbloccato	Conquista desbloqueada
 Notifications	Notificaciones	Notifications	Benachrichtigungen	Notifiche	Notificações
-Tells you about controllers and Xbox 360 achievements, also over games.	Te avisa de los mandos y de los logros de Xbox 360, también durante los juegos.	Vous informe des manettes et des succès Xbox 360, même pendant les jeux.	Meldet Controller und Xbox-360-Erfolge, auch während des Spielens.	Ti avvisa dei controller e degli obiettivi Xbox 360, anche durante i giochi.	Avisa sobre controles e conquistas do Xbox 360, também durante os jogos.
+Tells you about controllers, and achievements in Xbox 360 and PS3 games, also over games.	Te avisa de los mandos y de los logros en juegos de Xbox 360 y PS3, también durante los juegos.	Vous informe des manettes et des succès des jeux Xbox 360 et PS3, même pendant les jeux.	Meldet Controller und Erfolge in Xbox-360- und PS3-Spielen, auch während des Spielens.	Ti avvisa dei controller e degli obiettivi nei giochi Xbox 360 e PS3, anche durante i giochi.	Avisa sobre controles e conquistas em jogos de Xbox 360 e PS3, também durante os jogos.
 Controller {} connected	Mando {} conectado	Manette {} connectée	Controller {} verbunden	Controller {} connesso	Controle {} conectado
 Controller {} disconnected	Mando {} desconectado	Manette {} déconnectée	Controller {} getrennt	Controller {} disconnesso	Controle {} desconectado
 Controller {} battery is low	Mando {}: batería baja	Manette {} : batterie faible	Controller {}: Akku fast leer	Controller {}: batteria scarica	Controle {}: bateria fraca
@@ -1124,3 +1124,5 @@ Choose the file from Sony	Elige el archivo de Sony	Choisissez le fichier de Sony
 Choose an update	Elige una actualización	Choisissez une mise à jour	Wähle ein Update	Scegli un aggiornamento	Escolha uma atualização
 ps3 games	juegos de ps3	jeux ps3	ps3-spiele	giochi ps3	jogos de ps3
 RPCS3 needs a newer Microsoft Visual C++ Redistributable. It is free, and from Microsoft.	RPCS3 necesita un Visual C++ Redistributable de Microsoft más nuevo. Es gratuito, y de Microsoft.	RPCS3 a besoin d'un Visual C++ Redistributable de Microsoft plus récent. Il est gratuit, et de Microsoft.	RPCS3 braucht ein neueres Visual C++ Redistributable von Microsoft. Es ist kostenlos, und von Microsoft.	RPCS3 ha bisogno di un Visual C++ Redistributable di Microsoft più nuovo. È gratuito, e di Microsoft.	O RPCS3 precisa de um Visual C++ Redistributable da Microsoft mais novo. É gratuito, e da Microsoft.
+Bronze	Bronce	Bronze	Bronze	Bronzo	Bronze
+Platinum	Platino	Platine	Platin	Platino	Platina

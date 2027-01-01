@@ -1246,10 +1246,18 @@ impl App {
                         let _ = proxy.send_event(Msg::Achievements(turn, xbox::gpd::achievements(&folder, id, &dir.join("art/achievements"))));
                     });
                 }
-                Effect::XboxProgress(folder, ids) => {
-                    let turn = self.state.turn;
-                    self.away(move |_, proxy| {
-                        let _ = proxy.send_event(Msg::Achievements(turn, achievements::Reply::Xbox(xbox::gpd::progress(&folder, &ids))));
+                Effect::Ps3Trophies(w) => {
+                    let (turn, kept) = (self.state.turn, self.state.ps3.kept.clone());
+                    self.away(move |dir, proxy| {
+                        let _ = proxy.send_event(Msg::Achievements(turn, ps3::trophies::achievements(&dir, &kept, &w, &dir.join("art/achievements"))));
+                    });
+                }
+                Effect::LocalProgress(of) => {
+                    let (turn, kept) = (self.state.turn, self.state.ps3.kept.clone());
+                    self.away(move |dir, proxy| {
+                        let xbox = of.xbox.iter().flat_map(|(folder, ids)| xbox::gpd::progress(folder, ids)).map(|(id, p)| (achievements::Of::Xbox(id), p));
+                        let ps3 = of.ps3.iter().flat_map(|(who, games)| ps3::trophies::progress(&dir, &kept, who, games));
+                        let _ = proxy.send_event(Msg::Achievements(turn, achievements::Reply::Local(xbox.chain(ps3).collect())));
                     });
                 }
                 Effect::ShowFile(p) => {

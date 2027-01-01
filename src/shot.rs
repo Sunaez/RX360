@@ -227,6 +227,32 @@ pub fn run(args: &[String]) -> Res<()> {
                 names.iter().zip(files).for_each(|(n, p)| s.achievements_reply(Reply::Icon(Of::Steam(620), n.to_string(), p), t));
                 continue;
             }
+            // The trophies of a PS3 game, with pictures from the picture folder.
+            "trophies" => {
+                use crate::achievements::{Achievement, Grade::*, Of, Reply};
+                let all = [
+                    ("Master of the Harbour", "Unlock all other trophies.", Platinum), ("Storm Chaser", "Cross the strait in the great storm.", Gold), ("Nothing Broken", "Finish a voyage without a scratch.", Silver),
+                    ("First Light", "Leave the harbour for the first time.", Bronze), ("Cartographer", "Draw every island on the map.", Silver), ("Night Shift", "Sail from dusk until dawn.", Bronze),
+                    ("Old Friends", "Meet the lighthouse keeper again.", Bronze), ("The Long Way", "Sail around the cape.", Gold), ("Collector", "Find 50 glass floats.", Bronze), ("Whisper", "Listen.", Silver),
+                ];
+                let of = Of::Ps3(*b"BLUS30001");
+                let made = |(i, (n, about, g)): (usize, &(&str, &str, _))| Achievement { id: n.to_string(), picture: (i % 8).to_string(), name: n.to_string(), about: about.to_string(), secret: i == 9, grade: Some(*g), unlocked: (i < 7).then(|| unix_now() - 90_000 * i as u64 - 60), ..Default::default() };
+                s.open_achievements(of, "Glass Harbour".into(), t);
+                s.achievements_reply(Reply::List { of, list: all.iter().enumerate().map(made).collect() }, t);
+                let files = arg(6).and_then(|d| std::fs::read_dir(d).ok()).into_iter().flatten().flatten().map(|f| f.path()).filter(|p| p.is_file());
+                let mut files: Vec<_> = files.collect();
+                files.sort();
+                files.into_iter().enumerate().for_each(|(i, p)| s.achievements_reply(Reply::Icon(of, i.to_string(), p), t));
+                continue;
+            }
+            // One of them was unlocked just now: trophy:gold
+            w if w.starts_with("trophy:") => {
+                use crate::achievements::Grade;
+                let g = Grade::ALL.into_iter().find(|g| g.name().eq_ignore_ascii_case(&w[7..])).ok_or("trophy:gold")?;
+                let name = ["Master of the Harbour", "Storm Chaser", "Nothing Broken", "First Light"][Grade::ALL.iter().position(|a| *a == g).unwrap_or(0)];
+                s.announce(crate::notice::Notice::trophy(Some(g), name), t);
+                continue;
+            }
             // How far along the achievements of each game are.
             "progress" => {
                 use crate::achievements::{Of, Reply};

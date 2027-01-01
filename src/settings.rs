@@ -309,7 +309,7 @@ impl State {
             Item::OwnSounds => ("folder", "Add my own sounds", none(), "Opens a folder for WAV, MP3 or OGG files. The note inside says what to call them. Each folder you make in it becomes a style."),
             Item::Fullscreen => ("screen", "Full screen", on(s.fullscreen), "Fill the whole screen, or show the dashboard in a window."),
             Item::Hide => ("down", "Hide when a game starts", on(s.minimise_on_launch), "Gets out of the way of the game. The Guide button still works."),
-            Item::Notices => ("chat", "Notifications", on(s.notices), "Tells you about controllers and Xbox 360 achievements, also over games."),
+            Item::Notices => ("chat", "Notifications", on(s.notices), "Tells you about controllers, and achievements in Xbox 360 and PS3 games, also over games."),
             Item::Pause => (
                 "pause",
                 "Pause behind the Guide",

@@ -42,6 +42,9 @@ pub struct Entry {
     version: String,
     #[serde(default)]
     locked: bool,
+    /// Its sets of trophies. Nothing if an older version has found it, which did not look for them.
+    #[serde(default)]
+    sets: Option<Vec<String>>,
 }
 
 /// More about a game than every game has.
@@ -58,6 +61,8 @@ pub struct More {
     pub config: String,
     /// There is no key for this copy.
     pub locked: bool,
+    /// Its sets of trophies, by their names.
+    pub sets: Vec<String>,
 }
 
 /// Without the signs that no one looks for.
@@ -108,7 +113,12 @@ pub fn games(dir: &Path, found: &[Entry]) -> (Vec<Game>, HashMap<String, More>) 
         }
         let k = known.remove(&e.serial).unwrap_or_default();
         let codes = Codes::of(&entries, &version);
-        let m = More { disc: Disc { serial: e.serial.clone(), version }, codes, runs: k.runs, newest: k.newest, config: k.config, locked: shut(e) };
+        let mut sets = e.sets.clone().unwrap_or_default();
+        sets.extend(disc::sets_in(&rpcs3::updates(dir, &e.serial)));
+        sets.retain(|s| super::trophies::is_set(s));
+        sets.sort();
+        sets.dedup();
+        let m = More { disc: Disc { serial: e.serial.clone(), version }, codes, runs: k.runs, newest: k.newest, config: k.config, locked: shut(e), sets };
         let title = if e.title.is_empty() { plain(&e.path.file_stem().unwrap_or_default().to_string_lossy()) } else { plain(&e.title) };
         let cache = rpcs3::cache(dir);
         let (hero, icon) = (picture(&cache, e, "PIC1.PNG"), picture(&cache, e, "ICON0.PNG"));
@@ -126,7 +136,7 @@ pub fn scan(folders: &[PathBuf], before: &[Entry]) -> Vec<Entry> {
     let mut look = |path: PathBuf, sign: &Path, read: &dyn Fn(&Path) -> std::io::Result<Option<Found>>| {
         let Ok(m) = fs::metadata(sign) else { return };
         let time = m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
-        if let Some(e) = known.get(path.as_path()).filter(|e| (e.size, e.time) == (m.len(), time)) {
+        if let Some(e) = known.get(path.as_path()).filter(|e| (e.size, e.time) == (m.len(), time) && (e.serial.is_empty() || e.sets.is_some())) {
             return all.push((*e).clone());
         }
         fresh += 1;
@@ -134,6 +144,7 @@ pub fn scan(folders: &[PathBuf], before: &[Entry]) -> Vec<Entry> {
         match read(&e.path) {
             Ok(Some(f)) => {
                 note!(Debug, "ps3.scan", "a game"; game = f.disc.serial, version = f.disc.version, locked = f.locked, place = e.path.display());
+                e.sets = Some(disc::sets(&e.path));
                 (e.serial, e.version, e.title, e.locked) = (f.disc.serial, f.disc.version, f.title, f.locked);
             }
             Ok(None) => {}

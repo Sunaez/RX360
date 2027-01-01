@@ -8,8 +8,10 @@ use super::{
     lists::{self, Sites},
     rpcs3::{self, Here, Kept},
     sony,
+    trophies,
 };
 use crate::{
+    achievements::Grade,
     emu::{
         cover::{self, Alone, Veil},
         get,
@@ -139,6 +141,8 @@ pub enum Event {
     Preparing { target: String, parts: usize },
     /// That is done, and this is its window.
     Ready { target: String, window: isize },
+    /// Someone unlocked these in the running game, and is that far along now.
+    Trophies { target: String, who: String, new: Vec<(String, Option<Grade>)>, progress: (u32, u32) },
     /// The game could not even be started.
     NotStarted { target: String, why: String },
     Ended { target: String, code: Option<i32>, seconds: u64, why: Option<Why> },
@@ -383,6 +387,8 @@ const STUCK: Duration = Duration::from_secs(15);
 const QUIET: Duration = Duration::from_secs(40);
 /// Between these times after it has begun, a game is shown as soon as it draws.
 const FIRST: (Duration, Duration) = (Duration::from_millis(600), Duration::from_secs(6));
+/// How often to look for new trophies.
+const LOOK: Duration = Duration::from_secs(3);
 
 /// RPCS3's log, as it grows.
 #[derive(Default)]
@@ -573,7 +579,19 @@ fn play(dir: &Path, kept: &Kept, s: Start, mut pc: Pc, send: &impl Fn(Event) -> 
         had: false,
         why: None,
     };
+    // In an RPCS3 of the user's own it is not known who is playing, and it tells of trophies itself.
+    let mut won = x.ours.then(|| trophies::Watch::new(&rpcs3::trophies(dir, kept, &s.who), &s.more.sets));
+    let mut look = || {
+        let Some((new, progress)) = won.as_mut().and_then(|w| w.look()) else { return };
+        note!(Info, "ps3.trophies", "unlocked"; game = s.target, new = new.len(), unlocked = progress.0, all = progress.1);
+        send(Event::Trophies { target: s.target.clone(), who: s.who.clone(), new: new.into_iter().map(|a| (a.name, a.grade)).collect(), progress });
+    };
+    let mut looked = Instant::now();
     let (code, ended) = loop {
+        if looked.elapsed() > LOOK {
+            looked = Instant::now();
+            look();
+        }
         if let Some(c) = child.try_wait().map_err(|e| e.to_string())? {
             break (c.code(), false);
         }
@@ -584,6 +602,8 @@ fn play(dir: &Path, kept: &Kept, s: Start, mut pc: Pc, send: &impl Fn(Event) -> 
         }
         std::thread::sleep(Duration::from_millis(100));
     };
+    // What was unlocked in the last seconds.
+    look();
     let (had, asked, parts) = (w.had, w.closing.is_some(), w.progress.parts);
     // It may have gone right after it had said why.
     let said = fs::read_to_string(mistakes(dir)).unwrap_or_default();

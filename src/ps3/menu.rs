@@ -7,13 +7,16 @@ use super::{
     lists,
     rpcs3::{Kept, WEEK},
     sony,
+    trophies::Wanted,
     work::{Ask, Event, Help, Seen, Start, Why},
 };
 use crate::{
+    achievements::{Local, Of, Reply},
     audio::Sound,
     library::unix_now,
     lists::{Answer, Choice as Line, File, Pick, Purpose, Question},
     note,
+    notice::Notice,
     settings::{Item, Page, Shown},
     state::{Effect, Ref, State, What},
     t,
@@ -159,6 +162,24 @@ impl State {
         self.fx.push(Effect::Ps3(Ask::Close(t.clone())));
         self.ps3.stopped = true;
         true
+    }
+
+    fn sets_of(&self, target: &str) -> Vec<String> {
+        self.ps3.more.get(target).map(|m| m.sets.clone()).unwrap_or_default()
+    }
+
+    /// Who is playing, and the sets of trophies of each game.
+    pub(crate) fn ps3_records(&self) -> Option<(String, Vec<(Of, Vec<String>)>)> {
+        let who = self.here()?.to_string();
+        let all: Vec<_> = self.games_with_records().into_iter().filter(|g| matches!(g.0, Of::Ps3(_))).map(|(of, g)| (of, self.sets_of(&g.target))).collect();
+        (!all.is_empty()).then_some((who, all))
+    }
+
+    /// What has to be done to show the trophies of this game.
+    pub(crate) fn ps3_trophies(&self, of: Of) -> Option<Effect> {
+        let g = self.games.iter().find(|g| Of::target(&g.target) == Some(of))?;
+        let language = crate::lang::code(&self.settings.language);
+        Some(Effect::Ps3Trophies(Wanted { of, who: self.people.current.clone(), sets: self.sets_of(&g.target), place: g.place.clone(), language }))
     }
 
     /// Whether this is being made ready, which takes as long as it takes.
@@ -576,7 +597,27 @@ impl State {
                     }
                 }
             }
-            Event::More(m) => self.ps3.more = m,
+            Event::More(m) => {
+                self.ps3.more = m;
+                // Now it is known which trophies belong to which game.
+                if let Some(p) = self.ps3_records().filter(|p| !p.1.is_empty()) {
+                    self.fx.push(Effect::LocalProgress(Local { ps3: Some(p), xbox: None }));
+                }
+            }
+            Event::Trophies { target, who, new, progress } => {
+                // How far along a game is belongs to whoever plays it, also while somebody else has their Guide open.
+                if let Some(of) = Of::target(&target) {
+                    if self.here() == Some(&*who) {
+                        self.achievements_reply(Reply::Progress(of, Some(progress)), now);
+                    }
+                    if let Some(b) = self.behind.as_deref_mut().filter(|b| b.here() == Some(&*who)) {
+                        b.achievements_reply(Reply::Progress(of, Some(progress)), now);
+                    }
+                }
+                for (name, grade) in new {
+                    self.announce(Notice::trophy(grade, &name), now);
+                }
+            }
             Event::Preparing { target, parts } => {
                 if self.ps3.running.as_ref().is_some_and(|r| r.0 == target) {
                     self.ps3.preparing = Some(parts);
@@ -970,7 +1011,7 @@ pub(crate) mod tests {
     fn more() -> HashMap<String, More> {
         let of = |serial: &str, version: &str, runs| {
             let disc = Disc { serial: serial.into(), version: version.into() };
-            (format!("rpcs3:{serial}"), More { disc, codes: sample(serial, version), runs, newest: "01.05".into(), config: "Video:\n  Frame limit: 30\n".into(), locked: false })
+            (format!("rpcs3:{serial}"), More { disc, codes: sample(serial, version), runs, newest: "01.05".into(), config: "Video:\n  Frame limit: 30\n".into(), locked: false, sets: vec![format!("NPWR0{}_00", &serial[5..])] })
         };
         [of("BLUS30443", "01.02", 4), of("BCES00569", "01.00", 3)].into()
     }
@@ -1260,6 +1301,38 @@ pub(crate) mod tests {
         s.take_effects();
         s.ps3_event(there(true), 6.0);
         assert!(s.question.is_none() && asked(&mut s).is_empty());
+    }
+
+    #[test]
+    fn trophies_are_told_of_and_listed() {
+        let mut s = ready();
+        let of = Of::target(TIDE).unwrap();
+        let r = s.find(TIDE).unwrap();
+        s.open_details(r, None, 1.0);
+        let Some(crate::shelf::Screen::Details(d)) = s.screens.last() else { panic!() };
+        let i = s.details_rows(d).iter().position(|r| matches!(r.2, crate::shelf::Do::Achievements)).unwrap();
+        (0..i).for_each(|_| s.input(Action::Down, 1.5));
+        s.take_effects();
+        s.input(Action::Activate, 2.0);
+        let fx = s.take_effects();
+        let Some(Effect::Ps3Trophies(w)) = fx.iter().find(|e| matches!(e, Effect::Ps3Trophies(_))) else { panic!("{fx:?}") };
+        assert_eq!((w.of, &*w.who, w.sets.len(), w.place.is_some()), (of, &*s.people.current, 1, true));
+        // Without a key for Steam, they are in the list of all games.
+        s.open_all_achievements(3.0);
+        let fx = s.take_effects();
+        assert!(fx.iter().any(|e| matches!(e, Effect::LocalProgress(l) if l.ps3.as_ref().is_some_and(|p| p.1.iter().any(|g| g.0 == of && g.1.len() == 1)))), "{fx:?}");
+        s.achievements_reply(Reply::Local(vec![(of, Some((1, 4)))]), 3.1);
+        assert!(s.achievements.all_stage() == crate::achievements::Stage::Ready && s.achievement_games().iter().any(|g| g.0 == of));
+        // While playing, the ones who unlock something are told, and it counts for them.
+        plays(&mut s);
+        let won = |who: &str, n| Event::Trophies { target: TIDE.into(), who: who.into(), new: vec![("Salt".into(), Some(crate::achievements::Grade::Gold))], progress: (n, 4) };
+        s.toast = None;
+        let me = s.people.current.clone();
+        s.ps3_event(won(&me, 2), 20.0);
+        assert_eq!(s.toast.as_ref().map(|t| (&*t.title, &*t.text)), Some(("Achievement unlocked", "Gold - Salt")));
+        assert_eq!(s.achievements.games[&of], Some((2, 4)));
+        s.ps3_event(won("somebody else", 3), 30.0);
+        assert_eq!(s.achievements.games[&of], Some((2, 4)));
     }
 
     #[test]

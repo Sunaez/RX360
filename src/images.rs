@@ -59,6 +59,7 @@ fn icon_paths(name: &str) -> &'static str {
         "pencil" => r#"<path d="M4 20l1-5L16 4l4 4L9 19zM13.500 6.500l4 4"/>"#,
         "lock" => r#"<rect x="5" y="11" width="14" height="9.500" rx="1.500"/><path d="M8 11V7.500a4 4 0 0 1 8 0V11M12 14.700v2.300"/>"#,
         "trophy" => r#"<path d="M7 4h10v6a5 5 0 0 1-10 0zM7 6H3.500c0 3 1.500 5 3.800 5M17 6h3.500c0 3-1.500 5-3.800 5M12 15v4M8 20h8"/>"#,
+        "cup" => r##"<path fill="#fff" stroke="none" d="M7.300 2.600h9.400v7.400a4.700 4.700 0 0 1-9.400 0z"/><path d="M7.300 5H4c0 3.200 1.400 5 3.700 5.300M16.700 5H20c0 3.200-1.400 5-3.700 5.300"/><path fill="#fff" stroke="none" d="M11 14h2v3.400h-2zM7.300 21.400c0-2.600 2-4.200 4.700-4.200s4.700 1.600 4.700 4.200z"/>"##,
         "bin" => r#"<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/>"#,
         "swap" => r#"<path d="M4 8h15M15 4l4 4-4 4M20 16H5M9 12l-4 4 4 4"/>"#,
         "chat" => r#"<path d="M4 5h16v11H10l-5 4v-4H4z"/>"#,

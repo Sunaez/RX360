@@ -145,6 +145,35 @@ pub fn picture(game: &Path, name: &str) -> Option<Vec<u8>> {
     b.starts_with(b"\x89PNG").then_some(b)
 }
 
+/// The sets of trophies a game has, by their names.
+pub fn sets(game: &Path) -> Vec<String> {
+    let mut all: Vec<String> = if game.is_dir() {
+        sets_in(&game.join("PS3_GAME"))
+    } else {
+        Sectors::open(game).ok().flatten().and_then(|mut d| d.names("PS3_GAME/TROPDIR").ok()).unwrap_or_default()
+    };
+    all.retain(|s| super::trophies::is_set(s));
+    all.sort();
+    all
+}
+
+/// The same in a folder of the console's disk, where updates go.
+pub fn sets_in(dir: &Path) -> Vec<String> {
+    fs::read_dir(dir.join("TROPDIR")).into_iter().flatten().flatten().filter_map(|e| e.file_name().into_string().ok()).filter(|s| super::trophies::is_set(s)).collect()
+}
+
+/// Read such a set out of a game.
+pub fn trophies(game: &Path, set: &str) -> Option<Vec<u8>> {
+    const MOST: u32 = 64 << 20;
+    let name = format!("PS3_GAME/TROPDIR/{set}/TROPHY.TRP");
+    if game.is_dir() {
+        return some_of(&game.join(name), MOST as u64).ok();
+    }
+    let mut d = Sectors::open(game).ok()??;
+    let (at, len) = d.find(&name).ok()??;
+    d.read(at, Some(len).filter(|l| *l <= MOST)? as usize).ok()
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;

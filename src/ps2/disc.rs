@@ -253,28 +253,36 @@ impl Sectors {
                 return Ok(None);
             }
             let list = self.read(now.0, now.1 as usize)?;
-            let (mut i, mut hit) = (0, None);
-            while i < list.len() {
-                let len = list[i] as usize;
-                if len == 0 {
-                    // An entry never goes over the end of a sector.
-                    i = (i / SECTOR + 1) * SECTOR;
-                    continue;
-                }
-                if let Some(e) = list.get(i..i + len).filter(|e| e.len() > 33) {
-                    let name = String::from_utf8_lossy(e.get(33..33 + e[32] as usize).unwrap_or_default());
-                    if name.split(';').next().is_some_and(|n| n.eq_ignore_ascii_case(part)) {
-                        hit = Some((u32_at(e, 2), u32_at(e, 10)));
-                        break;
-                    }
-                }
-                i += len;
-            }
-            let Some(h) = hit else { return Ok(None) };
-            now = h;
+            let Some(hit) = entries(&list).into_iter().find(|e| e.0.eq_ignore_ascii_case(part)) else { return Ok(None) };
+            now = hit.1;
         }
         Ok(Some(now))
     }
+
+    /// The names of what is in a folder.
+    pub(crate) fn names(&mut self, folder: &str) -> io::Result<Vec<String>> {
+        let Some((at, len)) = self.find(folder)?.filter(|f| f.1 <= 4 << 20) else { return Ok(vec![]) };
+        Ok(entries(&self.read(at, len as usize)?).into_iter().map(|e| e.0).collect())
+    }
+}
+
+/// What is in a folder of a disc: each name, where it is, and how long.
+fn entries(list: &[u8]) -> Vec<(String, (u32, u32))> {
+    let (mut i, mut all) = (0, vec![]);
+    while i < list.len() {
+        let len = list[i] as usize;
+        if len == 0 {
+            // An entry never goes over the end of a sector.
+            i = (i / SECTOR + 1) * SECTOR;
+            continue;
+        }
+        if let Some(e) = list.get(i..i + len).filter(|e| e.len() > 33) {
+            let name = String::from_utf8_lossy(e.get(33..33 + e[32] as usize).unwrap_or_default());
+            all.push((name.split(';').next().unwrap_or_default().to_string(), (u32_at(e, 2), u32_at(e, 10))));
+        }
+        i += len;
+    }
+    all
 }
 
 /// What PS2 game a file is. None for anything else, such as a game for another console.

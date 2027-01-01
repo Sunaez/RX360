@@ -295,7 +295,7 @@ pub fn yaml(p: &Plan) -> String {
         ("Pause emulation on RPCS3 focus loss", true),
         ("Start games in fullscreen mode", true),
         ("Prevent display sleep while running games", true),
-        ("Show trophy popups", true),
+        ("Show trophy popups", false),
         ("Show RPCN popups", false),
         ("Show shader compilation hint", false),
         ("Show PPU compilation hint", false),

@@ -7,4 +7,5 @@ pub mod lists;
 pub mod menu;
 pub mod rpcs3;
 pub mod sony;
+pub mod trophies;
 pub mod work;

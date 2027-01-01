@@ -1,6 +1,6 @@
 //! A game's achievements in the style of the Xbox 360. What is unlocked comes from Steam, with the user's
-//! own key, and so do the names, descriptions and pictures. Those of Xbox 360 games are in the files that
-//! the games write, and need no key.
+//! own key, and so do the names, descriptions and pictures. Those of Xbox 360 games, and the trophies of PS3
+//! games, are in files that the games write, and need no key.
 use crate::{
     anim::Tween,
     audio::Sound,
@@ -30,6 +30,8 @@ pub enum Of {
     Steam(u32),
     /// By its title ID. All discs of a game have the same.
     Xbox(u32),
+    /// By its serial number, such as BLUS30443.
+    Ps3([u8; 9]),
 }
 
 impl Default for Of {
@@ -43,7 +45,31 @@ impl Of {
     pub fn target(t: &str) -> Option<Self> {
         match t.strip_prefix("steam://rungameid/") {
             Some(n) => n.parse().ok().map(Self::Steam),
-            None => crate::xbox::library::id_of(t).map(Self::Xbox),
+            None => crate::xbox::library::id_of(t).map(Self::Xbox).or_else(|| crate::ps3::library::serial_of(t)?.as_bytes().try_into().ok().map(Self::Ps3)),
+        }
+    }
+}
+
+/// What kind of trophy it is on the PS3.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Grade {
+    Bronze,
+    Silver,
+    Gold,
+    /// For having all the others.
+    Platinum,
+}
+
+impl Grade {
+    /// As the PS3 lists them.
+    pub const ALL: [Self; 4] = [Self::Platinum, Self::Gold, Self::Silver, Self::Bronze];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Bronze => "Bronze",
+            Self::Silver => "Silver",
+            Self::Gold => "Gold",
+            Self::Platinum => "Platinum",
         }
     }
 }
@@ -68,6 +94,8 @@ pub struct Achievement {
     pub players: Option<u16>,
     /// What it is worth on the Xbox 360.
     pub score: Option<u32>,
+    /// What kind of trophy it is on the PS3.
+    pub grade: Option<Grade>,
 }
 
 impl Achievement {
@@ -96,16 +124,16 @@ pub struct Achievements {
     pub games: HashMap<Of, Progress>,
     pub games_stage: Stage,
     asked: Option<f64>,
-    /// The user wants to know how to add Steam's games to those of the Xbox 360.
+    /// The user wants to know how to add Steam's games to those of the consoles.
     about_steam: bool,
 }
 
 impl Achievements {
-    /// What to show for all games: those of the Xbox 360 are there without Steam.
+    /// What to show for all games: those of the consoles are there without Steam.
     pub fn all_stage(&self) -> Stage {
-        let xbox = self.games.iter().any(|(of, p)| matches!(of, Of::Xbox(_)) && p.is_some());
+        let local = self.games.iter().any(|(of, p)| !matches!(of, Of::Steam(_)) && p.is_some());
         match self.games_stage {
-            Stage::NoKey | Stage::Failed(_) if xbox && !self.about_steam => Stage::Ready,
+            Stage::NoKey | Stage::Failed(_) if local && !self.about_steam => Stage::Ready,
             s => s,
         }
     }
@@ -122,6 +150,15 @@ impl Achievements {
     }
 }
 
+/// The games of consoles whose files are to be read, to see how far along each is.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Local {
+    /// The folder of the profile, and the title IDs.
+    pub xbox: Option<(PathBuf, Vec<u32>)>,
+    /// Who is playing, and each game with its sets of trophies.
+    pub ps3: Option<(String, Vec<(Of, Vec<String>)>)>,
+}
+
 #[derive(Debug)]
 pub enum Reply {
     List { of: Of, list: Vec<Achievement> },
@@ -129,8 +166,8 @@ pub enum Reply {
     Icon(Of, String, PathBuf),
     Failed(Of, &'static str),
     Progress(Of, Progress),
-    /// How far along each Xbox 360 game is.
-    Xbox(Vec<(u32, Progress)>),
+    /// How far along each game of a console is.
+    Local(Vec<(Of, Progress)>),
     /// Every Steam game has been asked about, and what went wrong if none could be.
     AllGames(Option<&'static str>),
 }
@@ -157,6 +194,10 @@ impl State {
             self.achievements.stage = if records.is_some() { Stage::Busy } else { Stage::Failed(crate::xbox::gpd::NOT_YET) };
             return self.fx.extend(records.map(|r| Effect::XboxAchievements(r, id)));
         }
+        if let Of::Ps3(_) = self.achievements.of {
+            self.achievements.stage = Stage::Busy;
+            return self.fx.extend(self.ps3_trophies(self.achievements.of));
+        }
         let Of::Steam(app) = self.achievements.of else { return };
         if self.steam_id().is_none() {
             self.achievements.stage = Stage::Failed(NOT_LINKED);
@@ -170,7 +211,7 @@ impl State {
         self.fx.push(Effect::Achievements(app));
     }
 
-    /// All games of Steam and the Xbox 360, with how far along each is.
+    /// All games of Steam, the Xbox 360 and the PS3, with how far along each is.
     pub(crate) fn open_all_achievements(&mut self, now: f64) {
         self.push_screen(Screen::AllAchievements(List { sel: 0, scroll: Tween::fixed(0.0), opened: now }), now);
         self.look_for_all_achievements(now);
@@ -189,14 +230,20 @@ impl State {
         let apps: Vec<u32> = all.iter().filter_map(|of| if let Of::Steam(n) = of { Some(*n) } else { None }).collect();
         let ids: Vec<u32> = all.iter().filter_map(|of| if let Of::Xbox(n) = of { Some(*n) } else { None }).collect();
         // Quick, so it is done every time. It also differs from one profile to the next.
-        let records = self.xbox_records().filter(|_| !ids.is_empty());
+        let xbox = self.xbox_records().filter(|_| !ids.is_empty()).map(|r| (r, ids));
+        let local = Local { xbox, ps3: self.ps3_records() };
         let linked = self.steam_id().is_some();
         let a = &mut self.achievements;
         a.about_steam = false;
-        let looking = records.is_some();
-        match records {
-            Some(r) => self.fx.push(Effect::XboxProgress(r, ids)),
-            None => a.games.retain(|of, _| matches!(of, Of::Steam(_))),
+        // What is left of somebody else goes away.
+        a.games.retain(|of, _| match of {
+            Of::Steam(_) => true,
+            Of::Xbox(_) => local.xbox.is_some(),
+            Of::Ps3(_) => local.ps3.is_some(),
+        });
+        let looking = local != Local::default();
+        if looking {
+            self.fx.push(Effect::LocalProgress(local));
         }
         if !linked {
             a.games_stage = if looking { Stage::Busy } else { Stage::Failed(NOT_LINKED) };
@@ -214,12 +261,12 @@ impl State {
     pub fn achievement_games(&self) -> Vec<(Of, &Game)> {
         let mut v = self.games_with_records();
         // Nothing can be known of those on Steam without a key.
-        v.retain(|(of, _)| matches!(of, Of::Xbox(_)) || !self.settings.steam_key.is_empty() && self.steam_id().is_some());
+        v.retain(|(of, _)| !matches!(of, Of::Steam(_)) || !self.settings.steam_key.is_empty() && self.steam_id().is_some());
         v.retain(|(app, _)| self.achievements.games.get(app) != Some(&None));
         v
     }
 
-    fn games_with_records(&self) -> Vec<(Of, &Game)> {
+    pub(crate) fn games_with_records(&self) -> Vec<(Of, &Game)> {
         let mut v: Vec<(Of, &Game)> = self.games.iter().filter(|g| !self.is_hidden(g)).filter_map(|g| Some((Of::target(&g.target)?, g))).collect();
         v.sort_by_key(|(_, g)| std::cmp::Reverse(g.last_played));
         // The discs of a game share theirs.
@@ -249,8 +296,8 @@ impl State {
     pub fn achievements_reply(&mut self, r: Reply, now: f64) {
         let r = match r {
             Reply::Progress(app, p) => return self.know_progress(app, p),
-            Reply::Xbox(all) => {
-                all.into_iter().for_each(|(id, p)| self.know_progress(Of::Xbox(id), p));
+            Reply::Local(all) => {
+                all.into_iter().for_each(|(of, p)| self.know_progress(of, p));
                 if self.steam_id().is_none() {
                     self.achievements.games_stage = Stage::Failed(NOT_LINKED);
                 } else if self.settings.steam_key.is_empty() && self.achievements.games_stage == Stage::Busy {
@@ -327,7 +374,7 @@ impl State {
             }
             Action::Search => match self.achievements.of {
                 Of::Steam(app) => format!("steam://url/SteamIDAchievementsPage/{app}"),
-                Of::Xbox(_) => return,
+                Of::Xbox(_) | Of::Ps3(_) => return,
             },
             _ => return,
         };
@@ -455,11 +502,11 @@ mod tests {
         let mut s = both("");
         s.open_all_achievements(1.0);
         let fx = s.take_effects();
-        let Some(Effect::XboxProgress(folder, ids)) = fx.iter().find(|e| matches!(e, Effect::XboxProgress(..))) else { panic!("{fx:?}") };
+        let Some((folder, ids)) = fx.iter().find_map(|e| if let Effect::LocalProgress(l) = e { l.xbox.as_ref() } else { None }) else { panic!("{fx:?}") };
         assert!(folder.ends_with("E030000000000001/FFFE07D1/00010000/E030000000000001"), "{folder:?}");
         assert_eq!(ids, &[FABLE, HALO], "each once, the last played first");
         assert_eq!(s.achievements.all_stage(), Stage::Busy, "not asking for a key while this is not known");
-        s.achievements_reply(Reply::Xbox(vec![(FABLE, None), (HALO, Some((3, 79)))]), 1.1);
+        s.achievements_reply(Reply::Local(vec![(Of::Xbox(FABLE), None), (Of::Xbox(HALO), Some((3, 79)))]), 1.1);
         assert_eq!((s.achievements.all_stage(), s.achievements.without_steam()), (Stage::Ready, true));
         assert_eq!(s.achievement_games().iter().map(|g| g.0).collect::<Vec<_>>(), [Of::Xbox(HALO)], "only what was played, and none of Steam");
         // How to get Steam's is one press away, and so is the way back.
@@ -475,14 +522,14 @@ mod tests {
     fn without_any_the_key_is_asked_for_as_before() {
         let mut s = both("");
         s.open_all_achievements(1.0);
-        s.achievements_reply(Reply::Xbox(vec![(FABLE, None), (HALO, None)]), 1.1);
+        s.achievements_reply(Reply::Local(vec![(Of::Xbox(FABLE), None), (Of::Xbox(HALO), None)]), 1.1);
         assert_eq!((s.achievements.all_stage(), s.achievements.without_steam()), (Stage::NoKey, false));
         // Someone else, who has no profile in Xbox 360 games, sees nothing of the first.
-        s.achievements_reply(Reply::Xbox(vec![(HALO, Some((3, 79)))]), 1.2);
+        s.achievements_reply(Reply::Local(vec![(Of::Xbox(HALO), Some((3, 79)))]), 1.2);
         s.people.list.iter_mut().for_each(|p| p.xbox = None);
         s.take_effects();
         s.look_for_all_achievements(2.0);
-        assert!(!s.take_effects().iter().any(|e| matches!(e, Effect::XboxProgress(..))));
+        assert!(!s.take_effects().iter().any(|e| matches!(e, Effect::LocalProgress(..))));
         assert_eq!(s.achievements.all_stage(), Stage::NoKey);
     }
 
@@ -490,11 +537,11 @@ mod tests {
     fn trouble_with_steam_does_not_hide_them() {
         let mut s = both("k");
         s.open_all_achievements(1.0);
-        s.achievements_reply(Reply::Xbox(vec![(HALO, None)]), 1.1);
+        s.achievements_reply(Reply::Local(vec![(Of::Xbox(HALO), None)]), 1.1);
         s.achievements_reply(Reply::AllGames(Some("down")), 1.2);
         assert_eq!(s.achievements.all_stage(), Stage::Failed("down"), "there is nothing else to show");
         s.look_for_all_achievements(2.0);
-        s.achievements_reply(Reply::Xbox(vec![(HALO, Some((3, 79)))]), 2.1);
+        s.achievements_reply(Reply::Local(vec![(Of::Xbox(HALO), Some((3, 79)))]), 2.1);
         s.achievements_reply(Reply::AllGames(Some("down")), 2.2);
         assert_eq!(s.achievements.all_stage(), Stage::Ready);
     }

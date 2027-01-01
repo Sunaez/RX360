@@ -101,6 +101,18 @@ pub fn home(dir: &Path, who: &str) -> PathBuf {
 pub fn saves(dir: &Path, who: &str) -> PathBuf {
     home(dir, who).join("savedata")
 }
+/// Where RPCS3 writes down the trophies of someone. In one of the user's own, the first profile is its first person.
+pub fn trophies(dir: &Path, kept: &Kept, who: &str) -> PathBuf {
+    match find(dir, kept) {
+        Some(Here { exe, ours: false }) => {
+            let at = exe.parent().unwrap_or(Path::new("")).to_path_buf();
+            let apart = at.join("portable");
+            (if apart.is_dir() { apart } else { at }).join("dev_hdd0/home").join(format!("{:08}", number(who)))
+        }
+        _ => home(dir, who),
+    }
+    .join("trophy")
+}
 /// Where the updates of a game are.
 pub fn updates(dir: &Path, serial: &str) -> PathBuf {
     data(dir).join("dev_hdd0/game").join(serial)

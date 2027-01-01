@@ -2237,6 +2237,16 @@ pub(crate) mod tests {
         s.arrange();
         let now: Vec<(&str, &str)> = s.book.tiles.iter().map(|(id, w)| (id.as_str(), w.label.as_str())).collect();
         assert_eq!(now, [("apps.b", "0"), ("apps.c", "1"), ("apps.d", "2"), ("apps.discord", "3")]);
+        // The same for Music, where the service used last may be gone as well.
+        let mut s = state();
+        for id in ["music.tidal", "music.bandcamp", "music.apple"] {
+            s.book.tiles.insert(id.into(), Swap { label: id.into(), ..Default::default() });
+        }
+        s.book.large.insert("music".into(), "music.tidal".into());
+        s.arrange();
+        let now: Vec<(&str, &str)> = s.book.tiles.iter().map(|(id, w)| (id.as_str(), w.label.as_str())).collect();
+        assert_eq!(now, [("apps.b", "music.tidal"), ("apps.c", "music.bandcamp"), ("music.apple", "music.apple")]);
+        assert_eq!(at(&s, "music.liner").rect, [385.0, 31.0, 308.0, 397.0], "Liner has the large tile");
         // Recent ones are not there twice, and can be replaced and put back.
         let mut s = state();
         s.set_apps(vec![app("Discord", 9), app("Paint", 5), app("Notes", 2)]);

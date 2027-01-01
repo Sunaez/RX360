@@ -44,23 +44,46 @@ for ($i = 0; $i -lt 30 -and -not (Get-MpComputerStatus).RealTimeProtectionEnable
 $defender = Get-MpComputerStatus -ErrorAction Ignore
 Say "Defender is on: $($defender.AntivirusEnabled), looks at files: $($defender.RealTimeProtectionEnabled), watches what programs do: $($defender.BehaviorMonitorEnabled), signatures of $($defender.AntivirusSignatureLastUpdated)"
 if (Find-Liner) { throw 'Liner is installed already, so this shows nothing' }
-$rx = Start-Process (Resolve-Path $New).Path '--debug' -PassThru
-try {
-    Start-Sleep 12
+function Opened { @(if (Test-Path $log) { Get-Content $log | Where-Object { $_ -match '"opening something"' } }).Count }
+# Starts the dashboard and presses the tile. It may take a while to be in front, and keys go elsewhere until then.
+function Start-Dashboard([int] $n) {
+    $before = Opened
+    $rx = Start-Process (Resolve-Path $New).Path '--debug' -PassThru
+    $began = Get-Date
+    while ([Keys]::Front() -ne $rx.Id -and ((Get-Date) - $began).TotalSeconds -lt 60 -and -not $rx.HasExited) { Start-Sleep -Milliseconds 200 }
+    $took = [Math]::Round(((Get-Date) - $began).TotalSeconds, 1)
+    Start-Sleep 5
+    $front = @(Front-Name)
     [Keys]::Press(0x27) # Right
     Start-Sleep 1
-    Save-Screen '1-music'
+    Save-Screen "$n-music"
+    $front += Front-Name
     [Keys]::Press(0x0D)
     Start-Sleep 2
-    Save-Screen '2-question'
+    Save-Screen "$n-question"
+    Say "Start $n`: in front after $took seconds, then $($front -join ' and ') got the keys, and it opened $((Opened) - $before) things"
+    if ((Opened) -ne $before) { $script:wrong += "start $n" }
+    $rx
+}
+
+$wrong = @()
+$rx = $null
+try {
+    foreach ($n in 1, 2) {
+        $rx = Start-Dashboard $n
+        $rx | Stop-Process -Force
+        $rx.WaitForExit()
+    }
+    $rx = Start-Dashboard 3
+    if ($wrong) { throw "Something else was opened at $($wrong -join ' and ')" }
     [Keys]::Press(0x0D)
     $start = Get-Date
     Start-Sleep 2
-    Save-Screen '3-getting'
+    Save-Screen 'getting'
     while (-not (Get-Process liner -ErrorAction Ignore) -and ((Get-Date) - $start).TotalSeconds -lt 240 -and -not $rx.HasExited) { Start-Sleep 1 }
     Say "It took $([int]((Get-Date) - $start).TotalSeconds) seconds"
     Start-Sleep 12
-    Save-Screen '4-liner'
+    Save-Screen 'installed'
     $found = Find-Liner
     Say "Installed: $($found.DisplayName), for this user only: $($found.PSPath -match 'HKEY_CURRENT_USER'), icon $($found.DisplayIcon)"
     Say "Listed in the Start menu as: $((Get-StartApps | Where-Object Name -eq 'Liner').AppID)"
@@ -74,7 +97,7 @@ try {
     $threats = @(Get-MpThreatDetection -ErrorAction Ignore)
     Say "Defender found: $($threats.Count)"
     $threats | Format-List | Out-String | Write-Host
-    $rx | Where-Object { -not $_.HasExited } | Stop-Process -Force
+    if ($rx -and -not $rx.HasExited) { $rx | Stop-Process -Force }
     Get-Process liner -ErrorAction Ignore | Stop-Process -Force
 }
 if ($threats) { throw 'Microsoft Defender found something' }

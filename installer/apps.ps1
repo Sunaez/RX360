@@ -59,7 +59,8 @@ if ($what.Old) {
     if ((Find-It).DisplayVersion -ne $what.Old) { throw 'The old version was not installed' }
 }
 $null = New-Item -ItemType Directory -Force $home360
-@{ start_section = $what.Section } | ConvertTo-Json | Set-Content "$home360\settings.json"
+# A build says that it is 0.9.0, and the notice that there is a newer one would take the first key.
+@{ start_section = $what.Section; check_updates = $false } | ConvertTo-Json | Set-Content "$home360\settings.json"
 $rx = Start-Process (Resolve-Path $New).Path '--debug' -PassThru
 try {
     $began = Get-Date

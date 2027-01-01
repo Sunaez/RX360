@@ -68,7 +68,7 @@ function Wait-For([string] $what, [string] $facts, [int] $seconds) {
 }
 Remove-Item $log -ErrorAction Ignore
 $null = New-Item -ItemType Directory -Force "$env:APPDATA\RX360"
-@{ start_section = 'music' } | ConvertTo-Json | Set-Content "$env:APPDATA\RX360\settings.json"
+@{ start_section = 'music'; check_updates = $false } | ConvertTo-Json | Set-Content "$env:APPDATA\RX360\settings.json"
 $chrome = "$env:ProgramFiles\Google\Chrome\Application\chrome.exe"
 $began = Get-Date
 $browser = Start-Process $chrome "--user-data-dir=`"$dir\profile`"", '--no-first-run', '--no-default-browser-check', '--autoplay-policy=no-user-gesture-required', '--allow-file-access-from-files', '--window-size=700,500', "`"file:///$("$dir\song.html".Replace('\', '/'))`"" -PassThru

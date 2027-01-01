@@ -7,7 +7,7 @@ description = "RX360, a game launcher"
 repository = "https://github.com/Sunaez/RX360"
 
 [dependencies]
-wgpu = "30"
+wgpu = "31"
 winit = "0.30"
 glyphon = "0.12"
 bytemuck = { version = "1", features = ["derive"] }

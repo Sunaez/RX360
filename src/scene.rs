@@ -10,11 +10,11 @@ use crate::{
     library::Game,
     looks::{self, Buttons, Corners, GuideColours, Names, Pattern, Selected},
     notice::About,
-    osk::Osk,
+    osk::{self, Key, Osk},
     pad::{Battery, Pads},
     picker::{Kind as Art, LIST, Stage},
     screens,
-    shelf::Which,
+    shelf::{STRIP_X, Which},
     state::*,
     t,
 };
@@ -143,6 +143,8 @@ pub struct Layer {
     pub backdrop: usize,
     /// Pictures about to scroll into view.
     pub soon: Vec<ImageRef>,
+    /// The keyboard is over it, with hints of its own in the same place.
+    typing: bool,
 }
 
 /// Position, zoom, opacity and clipping shared by a group of items.
@@ -329,8 +331,23 @@ pub(crate) fn grown(s: &State, focus: f64) -> f64 {
 }
 
 fn brand_colours(s: &State, c: [u8; 3]) -> (Rgba, Rgba) {
-    let c = if s.settings.brand_colours { c } else { accent(s) };
+    let c = if s.settings.brand_colours { under_white(c) } else { accent(s) };
     (rgb(c, 22), rgb(c, -26))
+}
+
+/// How well white letters show on a colour. 4.5 is enough for small ones.
+fn contrast_with_white(c: [u8; 3]) -> f64 {
+    let f = |v: u8| {
+        let v = v as f64 / 255.0;
+        if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    };
+    1.05 / (0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]) + 0.05)
+}
+
+/// The same colour, only as much darker as white letters on it need.
+fn under_white(c: [u8; 3]) -> [u8; 3] {
+    let darker = |k: u32| c.map(|v| (v as u32 * k / 100) as u8);
+    (1..=100).rev().map(darker).find(|c| contrast_with_white(*c) >= 4.5).unwrap_or(c)
 }
 
 /// The tile style the user chose, applied to a pair of colours.
@@ -410,19 +427,6 @@ pub(crate) fn panel(l: &mut Layer, s: &State, g: &Group, r: [f64; 4], on: bool, 
     }
 }
 
-/// Which part of a neighbouring tab shows at the screen edge.
-fn crop(key: &str, previous: bool) -> f64 {
-    match (previous, key) {
-        (true, "settings") => 954.0,
-        (true, "media" | "music" | "apps") => 938.0,
-        (true, "games") => 913.0,
-        (true, _) => 910.0,
-        (false, "games") => 258.0,
-        (false, "media" | "music" | "apps") => 236.0,
-        (false, _) => 224.0,
-    }
-}
-
 /// Finds a user picture for a tile or background, if there is one.
 pub type Pictures<'a> = &'a dyn Fn(&str) -> Option<String>;
 
@@ -439,29 +443,63 @@ pub(crate) fn tile(l: &mut Layer, s: &State, pics: Pictures, t: &Tile, g: &Group
     let r = [x + apart, y + apart, w - 2.0 * apart, h - 2.0 * apart];
     let [x, y, w, h] = r;
     let g = &g.zoomed(grown(s, focus), x + w / 2.0, y + h / 2.0);
-    tile_face(l, s, pics, t, g, r, focus);
     let target = match (s.swapped(t), s.tile_item(t), &t.action) {
         (Some(w), ..) => Some(w.target.as_str()),
         (_, Some(r), _) => Some(s.item(r).target.as_str()),
         (_, _, TileAction::Youtube) => Some(YOUTUBE),
         _ => None,
     };
-    if target.is_some_and(|t| s.open_as(t).is_some()) {
-        running(l, g, x + 9.0, y + 9.0);
+    let open = target.is_some_and(|t| s.open_as(t).is_some());
+    tile_face(l, s, pics, t, g, r, focus, open);
+    if open {
+        running(l, g, x + 9.0, y + 9.0, w - 18.0);
     }
     frame(l, s, g, r, roundness(s), focus);
 }
 
-/// Says that something is open.
-pub(crate) fn running(l: &mut Layer, g: &Group, x: f64, y: f64) {
+/// How high the sign that says something is open is.
+pub(crate) const RUNNING: f64 = 26.0;
+
+/// Says that something is open. Where the word has no room, the light says it.
+pub(crate) fn running(l: &mut Layer, g: &Group, x: f64, y: f64, room: f64) {
     let word = tr("Running");
-    let w = 30.0 + word.chars().count() as f64 * 7.4 * l.style.larger;
-    l.round(g, [x, y, w, 22.0], [0.0, 0.0, 0.0, 0.72], 11.0);
-    l.round(g, [x + 8.0, y + 7.0, 8.0, 8.0], [0.45, 0.86, 0.32, 1.0], 4.0);
-    l.raw(g, &word, 13.0, 600, WHITE, x + 21.0, y + 2.0, Align::Left, w - 20.0, 1);
+    let w = 32.0 + word.chars().count() as f64 * 9.0 * l.style.larger;
+    let w = if w > room { RUNNING } else { w };
+    l.round(g, [x, y, w, RUNNING], [0.0, 0.0, 0.0, 0.72], RUNNING / 2.0);
+    l.round(g, [x + 8.0, y + 8.0, 10.0, 10.0], [0.45, 0.86, 0.32, 1.0], 5.0);
+    if w > RUNNING {
+        l.raw(g, &word, 16.0, 600, WHITE, x + 23.0, y + 2.0, Align::Left, w - 24.0, 1);
+    }
 }
 
-fn tile_face(l: &mut Layer, s: &State, pics: Pictures, t: &Tile, g: &Group, r: [f64; 4], focus: f64) {
+/// What is playing now, over the lower part of the tile of whoever plays it.
+fn playing(l: &mut Layer, s: &State, g: &Group, r: [f64; 4], radius: f64, song: &crate::guide::Song, icon: String, badge: Option<Rgba>) {
+    let [x, y, w, h] = r;
+    let large = h > 300.0;
+    let band = if large { 118.0 } else { 62.0 };
+    let (tx, tw) = (x + 13.0 + radius / 3.0, w - 26.0 - radius / 1.5);
+    l.round(&g.within([x, y + h - band, w, band]), [x, y + h - band - radius, w, band + radius], [0.0, 0.0, 0.0, if s.settings.high_contrast { 1.0 } else { 0.79 }], radius);
+    let top = y + h - band;
+    if large {
+        let app = if song.app.is_empty() { tr("Playing now").into_owned() } else { t!("Playing in {}", song.app) };
+        l.raw(g, &app, 16.0, 600, grey(1.0, 0.85), tx, top + 9.0, Align::Left, tw, 1);
+        l.raw(g, &song.title, 26.0, 300, WHITE, tx, top + 32.0, Align::Left, tw, 1);
+        l.raw(g, &song.artist, 18.0, 400, grey(1.0, 0.9), tx, top + 74.0, Align::Left, tw, 1);
+    } else {
+        l.raw(g, &song.title, 20.0, 400, WHITE, tx, top + 5.0, Align::Left, tw, 1);
+        l.raw(g, &song.artist, 16.0, 400, grey(1.0, 0.9), tx, top + 33.0, Align::Left, tw, 1);
+    }
+    // Whose tile it is, as the cover takes the place of its logo.
+    if let Some(c) = badge {
+        let k = if large { 44.0 } else { 32.0 };
+        let (bx, by) = (x + w - k - 9.0, y + 9.0);
+        l.round(g, [bx, by, k, k], c, k / 2.0);
+        l.tinted(g, [bx + k * 0.22, by + k * 0.22, k * 0.56, k * 0.56], icon, WHITE);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn tile_face(l: &mut Layer, s: &State, pics: Pictures, t: &Tile, g: &Group, r: [f64; 4], focus: f64, open: bool) {
     let [x, y, w, h] = r;
     let glass = glassy(s);
     let radius = roundness(s);
@@ -488,29 +526,61 @@ fn tile_face(l: &mut Layer, s: &State, pics: Pictures, t: &Tile, g: &Group, r: [
     let item = s.tile_item(t).map(|r| (r, s.item(r)));
     // Tiles that show whatever was opened lately, rather than something of their own.
     let recent = matches!(t.action, TileAction::Recent(_) | TileAction::RecentGame(_) | TileAction::RecentApp(_));
-    let picture = pics(&t.id).or_else(|| {
+    let (offer, song) = (s.offer(t), s.song_on(t));
+    let picture = pics(&t.id).or_else(|| song.and_then(|s| s.cover.as_ref()).map(|p| file(p))).or_else(|| {
         let (r, game) = item?;
         let art = if w > h * 1.2 { game.wide.as_ref().or(game.cover.as_ref()) } else { game.cover.as_ref().or(game.wide.as_ref()) };
         // Only pictures the user picked replace the logo of a website.
         art.filter(|_| recent || r.app).map(|p| file(p))
     });
+    let others = s.song_of_others(t).is_some();
     let icon = match (swap, item) {
+        _ if others => "icon:note".into(),
         (Some(w), i) => i.and_then(|i| i.1.icon.as_ref()).or(w.icon.as_ref()).map_or("icon:grid".into(), |p| file(p)),
+        // Before it is here it has a note, as its own sign comes with it.
+        (None, Some((_, i))) if t.action == TileAction::Liner && i.icon.is_some() => i.icon.as_ref().map_or("".into(), |p| file(p)),
         (None, Some((r, i))) if recent => i.icon.as_ref().map_or(if r.app { "icon:grid" } else { "" }.into(), |p| file(p)),
+        (None, None) if offer.is_some() => offer.as_ref().map(|o| format!("icon:{}", o.1)).unwrap_or_default(),
         (None, None) if recent => if matches!(t.action, TileAction::RecentApp(_)) { "icon:grid" } else { "icon:pad" }.into(),
         _ => t.logo.as_ref().map(|n| format!("logo:{n}")).or(t.icon.as_ref().map(|n| format!("icon:{n}"))).unwrap_or_default(),
     };
     let colours = match (item, swap) {
+        _ if others => own(),
+        (Some((r, i)), None) if t.action == TileAction::Liner => item_colours(s, i, r.app),
         (Some((r, i)), _) if recent || swap.is_some() => item_colours(s, i, r.app),
         (None, Some(_)) => (rgb([66, 74, 82], 0), rgb([38, 43, 48], 0)),
         (None, None) if recent => (grey(0.36, 1.0), grey(0.24, 1.0)),
         _ => t.logo.as_deref().and_then(brand).map_or_else(own, |b| brand_colours(s, b.colour)),
     };
     slab(l, s, g, r, colours, focus);
+    if let Some(song) = song {
+        let badge = picture.is_some().then_some(colours.1);
+        match picture {
+            Some(p) => l.photo(g, r, p, radius),
+            None => {
+                let k = (w.min(h) * 0.42).round().min(112.0);
+                let middle = (h - if h > 300.0 { 118.0 } else { 62.0 }) / 2.0;
+                l.tinted(g, [x + (w - k) / 2.0, y + middle - k / 2.0, k, k], icon.clone(), WHITE);
+            }
+        }
+        playing(l, s, g, r, radius, song, icon, badge);
+        if glass {
+            l.rim(g, r, ROUND, focus);
+        } else if s.settings.high_contrast {
+            l.ring(g, r, WHITE, 0.0, 2.0);
+        }
+        return;
+    }
+    let coming = match t.action {
+        TileAction::Liner if swap.is_none() => s.liner.stage.says(crate::liner::NAME).zip(s.liner.stage.part()),
+        TileAction::Youtube if swap.is_none() => s.tube.stage.says("YouTube").zip(s.tube.stage.part()),
+        _ => None,
+    };
     let label = match (swap, item) {
+        _ if let Some((says, _)) = &coming => says.clone().into(),
         (Some(w), i) => i.map_or(w.label.as_str(), |i| i.1.title.as_str()).into(),
         (None, Some((_, i))) if recent && t.label.is_empty() => i.title.as_str().into(),
-        _ if t.label.is_empty() => "".into(),
+        _ if t.label.is_empty() => offer.as_ref().map_or("".into(), |o| tr(o.0)),
         _ => tr(&t.label),
     };
     let label: &str = &label;
@@ -525,9 +595,9 @@ fn tile_face(l: &mut Layer, s: &State, pics: Pictures, t: &Tile, g: &Group, r: [
         if glass {
             l.photo(g, r, p, ROUND);
             if !label.is_empty() && named > 0.0 {
-                l.round(n, [x + 7.0, y + h - 37.0, w - 14.0, 30.0], [0.0, 0.0, 0.0, 0.58], 15.0);
-                l.rim(n, [x + 7.0, y + h - 37.0, w - 14.0, 30.0], 15.0, 0.0);
-                l.raw(n, label, 17.0, 400, WHITE, x + 21.0, y + h - 34.0, Align::Left, w - 42.0, 1);
+                l.round(n, [x + 7.0, y + h - 41.0, w - 14.0, 34.0], [0.0, 0.0, 0.0, 0.58], 17.0);
+                l.rim(n, [x + 7.0, y + h - 41.0, w - 14.0, 34.0], 17.0, 0.0);
+                l.raw(n, label, 20.0, 400, WHITE, x + 21.0, y + h - 38.0, Align::Left, w - 42.0, 1);
             }
             return l.rim(g, r, ROUND, focus);
         }
@@ -536,28 +606,47 @@ fn tile_face(l: &mut Layer, s: &State, pics: Pictures, t: &Tile, g: &Group, r: [
             l.gloss(g, r, radius, 0.45);
         }
         if !label.is_empty() && named > 0.0 {
-            let strip = [x, y + h - 30.0, w, 30.0];
+            let strip = [x, y + h - 34.0, w, 34.0];
             // The same round corners as the tile, but only at the bottom.
-            l.round(&n.within(strip), [x, y + h - 30.0 - radius, w, 30.0 + radius], [0.0, 0.0, 0.0, if s.settings.high_contrast { 1.0 } else { 0.79 }], radius);
-            l.raw(n, label, 17.0, 400, WHITE, x + 8.0 + radius / 3.0, y + h - 27.0, Align::Left, w - 16.0 - radius / 1.5, 1);
+            l.round(&n.within(strip), [x, y + h - 34.0 - radius, w, 34.0 + radius], [0.0, 0.0, 0.0, if s.settings.high_contrast { 1.0 } else { 0.79 }], radius);
+            l.raw(n, label, 20.0, 400, WHITE, x + 8.0 + radius / 3.0, y + h - 31.0, Align::Left, w - 16.0 - radius / 1.5, 1);
         }
         if s.settings.high_contrast {
             l.ring(g, r, WHITE, 0.0, 2.0);
         }
         return;
     }
+    // A longer name goes on over two lines, and the icon makes room for it, and for what is above it.
+    // Where larger letters have no room, they are as large as they can be.
+    let (k, needs) = (l.style.larger, label.chars().map(wide).sum::<f64>() * 20.0);
+    let long = label.contains(' ') && needs > w - 24.0;
+    let size = if long { 20.0 / k } else { 20.0 * ((w - 24.0) / (needs * k)).clamp(1.0 / k, 1.0) };
+    let name_top = y + h - if long { 62.0 } else { 37.0 };
     if !icon.is_empty() {
         let k = (w.min(h) * if icon.starts_with("icon:") { 0.38 } else { 0.42 }).round().min(112.0);
-        l.tinted(g, [x + (w - k) / 2.0, y + (h - k) / 2.0 - 10.0, k, k], icon, WHITE);
+        let least = if open { y + 9.0 + RUNNING + 3.0 } else { y + 6.0 };
+        let k = k.min(name_top - 1.0 - least);
+        let iy = (y + (h - k) / 2.0 - 10.0).min(name_top - 1.0 - k).max(least);
+        l.tinted(g, [x + (w - k) / 2.0, iy, k, k], icon, WHITE);
     }
-    if t.action == TileAction::Youtube && swap.is_none() && s.tube.update().is_some_and(|v| v != s.settings.tube_skip) {
-        l.round(g, [x + w - 70.0, y + 8.0, 62.0, 20.0], [0.0, 0.0, 0.0, 0.55], 10.0);
-        l.text(g, "Update", 13.0, 600, WHITE, x + w - 70.0, y + 9.0, Align::Centre, 62.0, 1);
+    let sign = match t.action {
+        TileAction::Youtube if swap.is_none() && coming.is_none() && s.tube.update().is_some_and(|v| v != s.settings.tube_skip) => Some("Update"),
+        TileAction::Liner if swap.is_none() && item.is_none() && !s.scanning_apps && coming.is_none() => Some("Get"),
+        _ => None,
+    };
+    if let Some(sign) = sign {
+        l.round(g, [x + w - 87.0, y + 9.0, 78.0, 26.0], [0.0, 0.0, 0.0, 0.55], 13.0);
+        l.text(g, sign, 16.0, 600, WHITE, x + w - 87.0, y + 11.0, Align::Centre, 78.0, 1);
+    }
+    if let Some((_, part)) = coming {
+        let bar = [x + 13.0, y + h - 8.0, w - 26.0, 4.0];
+        l.round(g, bar, [1.0, 1.0, 1.0, 0.3], 2.0);
+        l.round(g, [bar[0], bar[1], (bar[2] * part).max(4.0), 4.0], WHITE, 2.0);
     }
     if let Some(v) = s.tile_value(&t.action) {
-        l.text(g, v, 14.0, 600, grey(1.0, 0.85), x + 13.0, y + 9.0, Align::Right, w - 26.0, 1);
+        l.text(g, v, 16.0, 600, grey(1.0, 0.85), x + 13.0, y + 8.0, Align::Right, w - 26.0, 1);
     }
-    l.raw(n, label, 18.0, 400, WHITE, x + 13.0, y + h - 35.0, Align::Left, w - 22.0, 1);
+    l.raw(n, label, size, 400, WHITE, x + 13.0, name_top + (20.0 - size) * 0.665, Align::Left, w - 22.0, if long { (2.0 * k).ceil() as usize } else { 1 });
 }
 
 fn tab(l: &mut Layer, top: &mut Layer, s: &State, pics: Pictures, i: usize, g: &Group, now: f64) {
@@ -594,55 +683,109 @@ fn wide(c: char) -> f64 {
     }
 }
 
-pub(crate) fn button(l: &mut Layer, g: &Group, x: f64, name: &str, colour: Rgba, label: &str) -> f64 {
-    let spot = [x, 675.0, 18.0, 18.0];
-    let write = |l: &mut Layer, name: &str, c: Rgba| {
-        l.round(g, spot, c, 9.0);
-        // So that a green button is still one on a green background.
-        l.ring(g, spot, grey(1.0, 0.35), 9.0, 1.0);
-        // The size of the circle does not change.
-        let [tx, ty, ..] = g.rect([x, 676.0, 0.0, 0.0]);
-        let size = if name.len() > 1 { 9.0 } else { 12.0 };
-        l.texts.push(Text { s: name.into(), size, weight: 600, colour: g.fade(WHITE), x: tx, y: ty + (12.0 - size) * 0.665 * g.s, align: Align::Centre, width: 18.0, lines: 1, scale: g.s, clip: g.clip });
-    };
-    // What the button in the same place is called on other controllers.
-    match (l.style.buttons, name) {
-        (Buttons::Playstation, "A" | "B" | "X" | "Y") => {
-            let (icon, c) = match name {
-                "A" => ("cross", [0.55, 0.70, 0.95, 1.0]),
-                "B" => ("circle", [0.96, 0.45, 0.45, 1.0]),
-                "X" => ("square", [0.90, 0.58, 0.82, 1.0]),
-                _ => ("triangle", [0.36, 0.83, 0.70, 1.0]),
-            };
-            l.round(g, spot, [0.10, 0.11, 0.13, 1.0], 9.0);
-            l.tinted(g, [x + 2.0, 677.0, 14.0, 14.0], format!("icon:{icon}"), c);
-        }
-        (Buttons::Playstation, "RT") => write(l, "R2", grey(0.35, 1.0)),
-        (Buttons::Nintendo, _) => {
-            let name = match name {
-                "A" => "B",
-                "B" => "A",
-                "X" => "Y",
-                "Y" => "X",
-                "RT" => "ZR",
-                n => n,
-            };
-            write(l, name, grey(0.32, 1.0));
-        }
-        _ => write(l, name, colour),
-    }
-    let label = tr(label);
-    let w = label.chars().map(wide).sum::<f64>() * 15.0 * l.style.larger;
-    l.raw(g, &label, 15.0, 400, WHITE, x + 24.0, 674.0, Align::Left, w + 40.0, 1);
-    x + 24.0 + w + 22.0
+/// How much smaller the names of the sections have to be, so that none touches the next one.
+fn names_fit(s: &State, larger: f64) -> f64 {
+    let names = TAB_X.iter().zip(&s.layout.tabs).map(|(&(x, w), t)| (x + w / 2.0, tr(&t.title).chars().map(wide).sum::<f64>() * 27.0 * larger));
+    let names: Vec<(f64, f64)> = names.collect();
+    names.windows(2).map(|n| (n[1].0 - n[0].0 - 14.0) / ((n[0].1 + n[1].1) / 2.0)).fold(1.0, f64::min)
 }
 
-pub(crate) const A: Rgba = [0.27, 0.51, 0.13, 1.0];
-pub(crate) const B: Rgba = [0.80, 0.20, 0.18, 1.0];
-pub(crate) const X: Rgba = [0.20, 0.46, 0.84, 1.0];
-pub(crate) const Y: Rgba = [0.88, 0.76, 0.24, 1.0];
+/// The left and right edge of the tiles in every tab, and of a page that fills the screen. Whatever else is on one
+/// keeps to them.
+pub(crate) const HUB: [f64; 2] = [224.0, 1058.0];
+pub(crate) const PAGE: [f64; 2] = [STRIP_X, 1280.0 - STRIP_X];
+/// The top of the hints. Televisions may cut off the 36 at the bottom.
+const HINT_Y: f64 = 660.0;
+const HINT: f64 = 22.0;
+const HINT_TEXT: f64 = 18.0;
+/// The order they are in everywhere, and the colour of each.
+const HINTS: [(&str, Rgba); 7] =
+    [("A", [0.27, 0.51, 0.13, 1.0]), ("B", [0.80, 0.20, 0.18, 1.0]), ("X", [0.20, 0.46, 0.84, 1.0]), ("Y", [0.88, 0.76, 0.24, 1.0]), ("LB RB", DULL), ("RT", DULL), ("Start", DULL)];
+const DULL: Rgba = [0.35, 0.35, 0.35, 1.0];
 
-const PICK_X: f64 = 81.0;
+/// How wide a button is, as it is drawn on the screen. Those on the shoulders are longer than high.
+fn sign_width(name: &str, k: f64) -> f64 {
+    if matches!(name, "LB" | "RB" | "LT" | "RT") { (k * 1.45).round() } else { k }
+}
+
+/// A button of the controller: its letter or sign, in its colour, by the names of the controller the user chose.
+fn sign(l: &mut Layer, g: &Group, [x, y]: [f64; 2], k: f64, name: &str) {
+    let (w, kind) = (sign_width(name, k), l.style.buttons);
+    let round = if w > k { k * 0.3 } else { k / 2.0 };
+    let colour = HINTS.iter().find(|h| h.0 == name).map_or(DULL, |h| h.1);
+    let plate = |l: &mut Layer, c: Rgba| {
+        l.round(g, [x, y, w, k], c, round);
+        // So that a green button is still one on a green background.
+        l.ring(g, [x, y, w, k], grey(1.0, 0.35), round, 1.0);
+    };
+    // What the button in the same place is called on other controllers.
+    let icon = match (kind, name) {
+        (Buttons::Playstation, "A") => Some(("cross", [0.55, 0.70, 0.95, 1.0], 0.78)),
+        (Buttons::Playstation, "B") => Some(("circle", [0.96, 0.45, 0.45, 1.0], 0.78)),
+        (Buttons::Playstation, "X") => Some(("square", [0.90, 0.58, 0.82, 1.0], 0.78)),
+        (Buttons::Playstation, "Y") => Some(("triangle", [0.36, 0.83, 0.70, 1.0], 0.78)),
+        (Buttons::Playstation, "Start") => Some(("lines", WHITE, 0.66)),
+        (Buttons::Nintendo, "Start") => Some(("plus", WHITE, 0.72)),
+        (_, "Start") => Some(("resume", WHITE, 0.62)),
+        _ => None,
+    };
+    if let Some((icon, c, part)) = icon {
+        plate(l, if name == "Start" { DULL } else { [0.10, 0.11, 0.13, 1.0] });
+        let i = (k * part).round();
+        return l.tinted(g, [x + (w - i) / 2.0, y + (k - i) / 2.0, i, i], format!("icon:{icon}"), c);
+    }
+    let (name, colour) = match (kind, name) {
+        (Buttons::Playstation, "LB") => ("L1", DULL),
+        (Buttons::Playstation, "RB") => ("R1", DULL),
+        (Buttons::Playstation, "LT") => ("L2", DULL),
+        (Buttons::Playstation, "RT") => ("R2", DULL),
+        (Buttons::Playstation, "LS") => ("L3", DULL),
+        (Buttons::Nintendo, "A") => ("B", DULL),
+        (Buttons::Nintendo, "B") => ("A", DULL),
+        (Buttons::Nintendo, "X") => ("Y", DULL),
+        (Buttons::Nintendo, "Y") => ("X", DULL),
+        (Buttons::Nintendo, "LB") => ("L", DULL),
+        (Buttons::Nintendo, "RB") => ("R", DULL),
+        (Buttons::Nintendo, "LT") => ("ZL", DULL),
+        (Buttons::Nintendo, "RT") => ("ZR", DULL),
+        (_, n) => (n, colour),
+    };
+    plate(l, colour);
+    // The button stays as large as it is when the letters are made larger.
+    let size = k * if name.len() > 1 { 0.52 } else { 0.68 };
+    let [tx, ty, ..] = g.rect([x, y + k / 2.0 - size * 0.665, 0.0, 0.0]);
+    l.texts.push(Text { s: name.into(), size, weight: 600, colour: g.fade(WHITE), x: tx, y: ty, align: Align::Centre, width: w, lines: 1, scale: g.s, clip: g.clip });
+}
+
+/// What the buttons do here, always in the same order, from the left edge of what they are about.
+pub(crate) fn hints(l: &mut Layer, g: &Group, [left, right]: [f64; 2], list: &[(&str, &str)]) {
+    if l.typing {
+        return;
+    }
+    debug_assert!(list.iter().all(|x| HINTS.iter().any(|h| h.0 == x.0)), "one of these has no place: {list:?}");
+    let list: Vec<_> = HINTS.iter().filter_map(|h| list.iter().find(|x| x.0 == h.0)).map(|(n, t)| (n.split(' ').collect::<Vec<_>>(), tr(t))).collect();
+    let signs = |n: &[&str]| n.iter().map(|n| sign_width(n, HINT) + 4.0).sum::<f64>() + 4.0;
+    let larger = l.style.larger;
+    let words = |t: &str| t.chars().map(wide).sum::<f64>() * HINT_TEXT * larger + 2.0;
+    const GAP: f64 = 24.0;
+    let all = list.iter().map(|(n, t)| signs(n) + words(t) + GAP).sum::<f64>() - GAP;
+    // Long words in a large size still have to fit.
+    let k = ((right - left) / all).min(1.0);
+    let g = &g.zoomed(k, left, HINT_Y + HINT / 2.0);
+    let mut x = left;
+    for (names, text) in &list {
+        for n in names {
+            sign(l, g, [x, HINT_Y], HINT, n);
+            x += sign_width(n, HINT) + 4.0;
+        }
+        x += 4.0;
+        let w = words(text);
+        l.raw(g, text, HINT_TEXT, 400, WHITE, x, HINT_Y + HINT / 2.0 - HINT_TEXT * 0.665, Align::Left, w + 30.0, 1);
+        x += w + GAP;
+    }
+}
+
+const PICK_X: f64 = PAGE[0];
 const PICK_Y: f64 = 184.0;
 const PICK_H: f64 = 470.0;
 const PICK_GAP: f64 = 16.0;
@@ -659,7 +802,7 @@ fn picker(l: &mut Layer, top: &mut Layer, s: &State, g: &Group, now: f64) {
     };
     l.text(g, heading, 44.0, 300, WHITE, PICK_X, 40.0, Align::Left, 420.0, 1);
     // The search box.
-    l.round(g, [520.0, 48.0, 680.0, 48.0], [0.0, 0.0, 0.0, 0.55], 4.0);
+    l.round(g, [520.0, 48.0, PAGE[1] - 520.0, 48.0], [0.0, 0.0, 0.0, 0.55], 4.0);
     l.image(g, [532.0, 60.0, 24.0, 24.0], "icon:search".into());
     let caret = if s.typing() { "|" } else { "" };
     l.raw(g, &format!("{}{caret}", p.query), 20.0, 400, WHITE, 568.0, 58.0, Align::Left, 620.0, 1);
@@ -672,29 +815,26 @@ fn picker(l: &mut Layer, top: &mut Layer, s: &State, g: &Group, now: f64) {
             line(l, 1, "1.  Press A to open its website, and sign in with Steam.");
             line(l, 2, "2.  Make a key there and copy it.");
             line(l, 3, "3.  Come back here and press X, or Ctrl+V.");
-            let x = button(l, g, 112.0, "A", A, "Open website");
-            let x = button(l, g, x, "X", X, "Paste key");
-            button(l, g, x, "B", B, "Back");
-            return;
+            return hints(l, g, PAGE, &[("A", "Open website"), ("B", "Back"), ("X", "Paste key")]);
         }
         Stage::Busy(m) | Stage::Failed(m) => line(l, 0, m),
         Stage::Matches(m) => {
             a = Some("Pictures");
-            l.text(g, "Which game is it?", 19.0, 300, WHITE, PICK_X, 126.0, Align::Left, 1110.0, 1);
+            l.text(g, "Which game is it?", 20.0, 300, WHITE, PICK_X, 126.0, Align::Left, 1110.0, 1);
             let clip = Group { clip: g.rect([0.0, PICK_Y - 2.0, 1280.0, PICK_ROW * LIST as f64 + 4.0]), ..*g };
             let up = p.scroll.at(now);
             for (i, it) in m.iter().enumerate().skip(up as usize).take(LIST + 1) {
                 let y = PICK_Y + (i as f64 - up) * PICK_ROW;
                 if i == p.sel {
-                    l.fill(&clip, [PICK_X, y, 1118.0, PICK_ROW - 4.0], rgb(accent(s), 0));
+                    l.fill(&clip, [PICK_X, y, PAGE[1] - PICK_X, PICK_ROW - 4.0], rgb(accent(s), 0));
                 }
                 l.raw(&clip, &it.name, 21.0, 400, WHITE, PICK_X + 16.0, y + 9.0, Align::Left, 1080.0, 1);
             }
         }
         Stage::Pictures(m, v) => {
             a = Some("Use this");
-            l.raw(g, &m.name, 19.0, 300, WHITE, PICK_X, 126.0, Align::Left, 800.0, 1);
-            l.raw(g, &t!("{} of {}", p.sel + 1, v.len()), 19.0, 300, WHITE, 899.0, 126.0, Align::Right, 300.0, 1);
+            l.raw(g, &m.name, 20.0, 300, WHITE, PICK_X, 126.0, Align::Left, 800.0, 1);
+            l.raw(g, &t!("{} of {}", p.sel + 1, v.len()), 20.0, 300, WHITE, PAGE[1] - 300.0, 126.0, Align::Right, 300.0, 1);
             let (cols, rows, w, h) = p.kind.grid();
             let up = p.scroll.at(now);
             // Room above for the frame around the choice.
@@ -720,15 +860,14 @@ fn picker(l: &mut Layer, top: &mut Layer, s: &State, g: &Group, now: f64) {
     if s.osk.is_some() {
         return;
     }
-    let x = a.map_or(112.0, |t| button(l, g, 112.0, "A", A, t));
-    let x = button(l, g, x, "X", X, match p.kind {
+    let next = match p.kind {
         Art::Cover => "Tile pictures",
         Art::Wide => "Backgrounds",
         Art::Hero => "Covers",
-    });
-    let x = button(l, g, x, "Y", Y, "Search");
-    button(l, g, x, "B", B, "Back");
-    l.text(g, "Pictures from SteamGridDB", 15.0, 400, WHITE, 899.0, 674.0, Align::Right, 300.0, 1);
+    };
+    let list = [a.map(|t| ("A", t)), Some(("B", "Back")), Some(("X", next)), Some(("Y", "Search"))];
+    hints(l, g, [PAGE[0], PAGE[1] - 300.0], &list.into_iter().flatten().collect::<Vec<_>>());
+    l.text(g, "Pictures from SteamGridDB", 16.0, 400, WHITE, PAGE[1] - 300.0, 660.0, Align::Right, 300.0, 1);
 }
 
 /// Everything a tab slide, My Games or the Guide could show next, for preparing ahead of time.
@@ -795,6 +934,7 @@ pub fn build(s: &State, pics: Pictures, now: f64) -> Layers {
     let (me, s) = (s, s.behind.as_deref().unwrap_or(s));
     let mut out = layers(s);
     out[3].style = style(me);
+    out[0].typing = s.osk.is_some();
     let [base, top, over, last, front] = &mut out;
     let full = Group { x: 0.0, y: 0.0, s: 1.0, a: 1.0, clip: HUGE };
     // Behind the launch screen nothing has to be drawn. The game needs the graphics card now.
@@ -861,6 +1001,7 @@ pub fn build(s: &State, pics: Pictures, now: f64) -> Layers {
         let g = Group { a: root.a * (1.0 - open), ..root };
         let g = &g;
         let (at, glow) = (s.view.at(now), s.bar_glow.at(now));
+        let size = 27.0 * names_fit(s, base.style.larger);
         for (i, t) in s.layout.tabs.iter().enumerate() {
             let (x, w) = TAB_X.get(i).copied().unwrap_or((1130.0, 100.0));
             let near = (1.0 - (i as f64 - at).abs()).max(0.0) as f32;
@@ -870,16 +1011,16 @@ pub fn build(s: &State, pics: Pictures, now: f64) -> Layers {
                 base.round(&hold, [x - 14.0, 109.0, w + 28.0, 40.0], [1.0, 1.0, 1.0, 0.16], 3.0);
                 base.fill(&hold, [x - 14.0, 146.0, w + 28.0, 3.0], WHITE);
             }
-            base.text(g, &t.title, 27.0, 300, grey(1.0, alpha), x - 40.0, 110.0, Align::Centre, w + 80.0, 1);
+            base.text(g, &t.title, size, 300, grey(1.0, alpha), x - 40.0, 110.0, Align::Centre, w + 80.0, 1);
             if s.settings.high_contrast && i == s.tab {
                 base.fill(g, [x - 14.0, 146.0, w + 28.0, 4.0], YELLOW);
             }
         }
         let name = if s.signed_out { tr("Signed out").into_owned() } else { s.gamertag() };
-        base.raw(g, &name, 19.0, 400, grey(1.0, 0.94), 784.0, 48.0, Align::Right, 360.0, 1);
-        gamer(base, s, g, [1153.0, 46.0, 31.0, 31.0], pics("gamer").filter(|_| !s.signed_out));
+        base.raw(g, &name, 20.0, 400, grey(1.0, 0.94), HUB[1] - 400.0, 48.0, Align::Right, 360.0, 1);
+        gamer(base, s, g, [HUB[1] - 31.0, 46.0, 31.0, 31.0], pics("gamer").filter(|_| !s.signed_out));
         let time = [if s.settings.show_clock { s.clock.as_str() } else { "" }, s.date.as_str()];
-        base.raw(g, time.join("   ").trim(), 19.0, 400, grey(1.0, 0.8), 224.0, 48.0, Align::Left, 540.0, 1);
+        base.raw(g, time.join("   ").trim(), 20.0, 400, grey(1.0, 0.8), HUB[0], 48.0, Align::Left, 430.0, 1);
 
         let content = g.moved(0.0, CONTENT_Y);
         // At most two tabs can be in view, whichever way the slide is going.
@@ -895,7 +1036,8 @@ pub fn build(s: &State, pics: Pictures, now: f64) -> Layers {
             let Some(n) = n else { continue };
             let edge = if left { 0.0 } else { 1280.0 - PREVIEW_W };
             let shift = PREVIEW_W * (1.0 - peek) * if left { -1.0 } else { 1.0 };
-            let from = crop(&s.layout.tabs[n].key, left);
+            // On the left that is where the icons of the last column are whole.
+            let from = if left { 910.0 } else { HUB[0] };
             let (from_x, to_x) = if left { (-more, PREVIEW_W) } else { (edge, 1280.0 + more) };
             let clip = content.rect([from_x, 0.0, to_x - from_x, 502.0]);
             let pg = Group { a: content.a * 0.36 * peek.powi(3), clip, ..content.moved(edge - from + shift, 0.0) };
@@ -906,20 +1048,20 @@ pub fn build(s: &State, pics: Pictures, now: f64) -> Layers {
                 }
             }
         }
-        if s.osk.is_none() {
+        {
             let t = s.focused_tile();
-            let mut x = button(base, g, 112.0, "A", A, "Select");
+            let mut list = vec![("A", "Select"), ("Y", "My Games"), ("LB RB", "Switch section"), ("Start", "Settings")];
             if s.bar {
                 // Nothing on the tab is selected.
             } else if s.tile_item(t).is_some() {
-                x = button(base, g, x, "X", X, "Details");
+                list.push(("X", "Details"));
             } else if s.can_swap(s.tab, t) {
-                x = button(base, g, x, "X", X, "Change app");
+                list.push(("X", "Change app"));
             }
-            x = button(base, g, x, "Y", Y, "My Games");
             if s.layout.tabs[s.tab].key != "home" {
-                button(base, g, x, "B", B, "Home");
+                list.push(("B", "Home"));
             }
+            hints(base, g, [HUB[0], PAGE[1]], &list);
         }
     }
     if open > 0.0
@@ -945,7 +1087,7 @@ pub fn build(s: &State, pics: Pictures, now: f64) -> Layers {
     crate::interlude::draw(front, me, pics("gamer"), now);
     if let Some(m) = &me.meter {
         last.fill(&full, [8.0, 8.0, 620.0, 26.0], [0.0, 0.0, 0.0, 0.75]);
-        last.raw(&full, m, 14.0, 400, WHITE, 16.0, 11.0, Align::Left, 604.0, 1);
+        last.raw(&full, m, 16.0, 400, WHITE, 16.0, 10.0, Align::Left, 604.0, 1);
     }
     out
 }
@@ -981,34 +1123,50 @@ pub fn build_overlay(s: &State, pics: Pictures, now: f64) -> Layers {
     out
 }
 
-const KEY: (f64, f64) = (65.0, 44.0);
-const KEYS_X: f64 = 315.0;
+const KEY: (f64, f64) = (58.0, 54.0);
+/// The keys at the sides are wider, and a little apart from the letters.
+const SIDE_KEY: f64 = 168.0;
+const SIDE_GAP: f64 = 6.0;
+/// The left and right edge of the keyboard, and of the box above it.
+pub(crate) const KEYS: [f64; 2] = [176.0, 1104.0];
 const KEYS_Y: f64 = 400.0;
+
+fn key_rect((_, row, col, high): (Key, usize, usize, usize)) -> [f64; 4] {
+    let (x, w) = match col {
+        0 => (KEYS[0], SIDE_KEY),
+        c if c == osk::COLS - 1 => (KEYS[1] - SIDE_KEY, SIDE_KEY),
+        c => (KEYS[0] + SIDE_KEY + SIDE_GAP + (c - 1) as f64 * KEY.0, KEY.0),
+    };
+    [x, KEYS_Y + row as f64 * KEY.1, w, high as f64 * KEY.1]
+}
 
 fn keyboard(l: &mut Layer, s: &State, o: &Osk, now: f64) {
     let e = Ease::CubicOut.at((now - o.opened) / 0.160);
     let g = &Group { x: 0.0, y: 24.0 * (1.0 - e), s: 1.0, a: e, clip: HUGE };
-    let (w, h) = (KEY.0 * crate::osk::COLS as f64, KEY.1 * 5.0);
-    l.shadow(g, [KEYS_X + 6.0, KEYS_Y + 6.0, w, h], 18.0, 0.42);
-    l.fill(g, [KEYS_X, KEYS_Y, w, h], hex(0xE9EEEE));
-    let on = o.at(o.row, o.col).map(|k| (k.1, k.2));
-    for (k, r, c, wide) in o.keys() {
-        let [x, y, w, h] = [KEYS_X + c as f64 * KEY.0, KEYS_Y + r as f64 * KEY.1, wide as f64 * KEY.0, KEY.1];
-        let lit = on == Some((r, c));
-        let held = matches!(k, crate::osk::Key::Caps if o.caps) || matches!(k, crate::osk::Key::Symbols if o.symbols);
-        if lit || held {
-            l.fill(g, [x, y, w, h], if lit { rgb(accent(s), 0) } else { hex(0xBBC6CC) });
+    l.shadow(g, [KEYS[0] + 6.0, KEYS_Y + 6.0, KEYS[1] - KEYS[0], KEY.1 * osk::ROWS as f64], 18.0, 0.42);
+    let on = o.at(o.row, o.col).map(|k| k.0);
+    for key in o.keys() {
+        let (k, [x, y, w, h]) = (key.0, key_rect(key));
+        let (button, lit, held) = (k.button(), on == Some(k), o.held(k));
+        let back = if lit { rgb(accent(s), 0) } else if held { hex(0x566167) } else if button.is_some() { hex(0xCCD4D7) } else { hex(0xE9EEEE) };
+        l.fill(g, [x, y, w, h], back);
+        l.fill(g, [x + w - 1.0, y, 1.0, h], hex(0xB2BBBF));
+        l.fill(g, [x, y + h - 1.0, w, 1.0], hex(0xB2BBBF));
+        if held {
+            // So that it can be seen while it is selected, too.
+            l.fill(g, [x, y, 5.0, h], WHITE);
         }
-        l.fill(g, [x + w - 1.0, y, 1.0, h], hex(0xBBC3C6));
-        l.fill(g, [x, y + h - 1.0, w, 1.0], hex(0xBBC3C6));
-        let size = if wide == 1 { 21.0 } else { 17.0 };
-        l.text(g, &Osk::label(k), size, 600, if lit { WHITE } else { hex(0x34383A) }, x, y + (h - size * 1.33) / 2.0, Align::Centre, w, 1);
+        let ink = if lit || held { WHITE } else { hex(0x2C3032) };
+        if let Some(name) = button {
+            // They line up, whichever button it is.
+            let d = 26.0;
+            sign(l, g, [x + 14.0 + (sign_width("LT", d) - sign_width(name, d)) / 2.0, y + (h - d) / 2.0], d, name);
+            l.text(g, &k.label(), 17.0, 600, ink, x + 62.0, y + (h - 17.0 * 1.33) / 2.0, Align::Left, w - 66.0, 1);
+        } else {
+            l.raw(g, &k.label(), 23.0, 600, ink, x, y + (h - 23.0 * 1.33) / 2.0, Align::Centre, w, 1);
+        }
     }
-    let mut x = 315.0;
-    for (n, c, t) in [("A", A, "Type"), ("X", X, "Delete"), ("Y", Y, "Space"), ("B", B, "Close")] {
-        x = button(l, g, x, n, c, t);
-    }
-    l.text(g, if s.entry.as_ref().is_some_and(|e| !matches!(e.what, crate::lists::EntryFor::Find(_))) { "Start saves" } else { "Start searches" }, 15.0, 400, WHITE, x, 674.0, Align::Left, 200.0, 1);
+    hints(l, g, KEYS, &[("A", "Type"), ("B", "Close")]);
 }
 
 /// Every section is always in view: the open one is wide, the others are strips on their own side of it.
@@ -1131,7 +1289,7 @@ fn player(l: &mut Layer, s: &State, g: &Group, at: Control, now: f64) {
         None => (&*nothing, tr("Start some music, and it shows up here").into_owned()),
     };
     l.raw(g, title, 20.0, 600, ink, x + 20.0, GUIDE_Y + 118.0, Align::Centre, w - 40.0, 1);
-    l.raw(g, &by, 15.0, 400, soft, x + 20.0, GUIDE_Y + 143.0, Align::Centre, w - 40.0, 1);
+    l.raw(g, &by, 16.0, 400, soft, x + 20.0, GUIDE_Y + 142.0, Align::Centre, w - 40.0, 1);
 
     // How far the song is.
     let (t, len) = (p.position(now), p.song.as_ref().map_or(0.0, |s| s.length));
@@ -1141,8 +1299,8 @@ fn player(l: &mut Layer, s: &State, g: &Group, at: Control, now: f64) {
         l.round(g, [bar[0], bar[1], (bar[2] * t / len).max(7.0), bar[3]], rgb(accent(s), 0), 3.5);
     }
     if p.song.is_some() {
-        l.raw(g, &minutes(t), 14.0, 600, soft, x + 58.0, 374.0, Align::Right, 46.0, 1);
-        l.raw(g, &if len > 0.0 { minutes(len) } else { "--:--".into() }, 14.0, 600, soft, x + 386.0, 374.0, Align::Left, 46.0, 1);
+        l.raw(g, &minutes(t), 16.0, 600, soft, x + 42.0, 373.0, Align::Right, 62.0, 1);
+        l.raw(g, &if len > 0.0 { minutes(len) } else { "--:--".into() }, 16.0, 600, soft, x + 386.0, 373.0, Align::Left, 62.0, 1);
     }
 
     l.fill(g, [x + 16.0, 453.0, w - 32.0, 1.0], c.line);
@@ -1154,7 +1312,7 @@ fn player(l: &mut Layer, s: &State, g: &Group, at: Control, now: f64) {
     }
     if p.volume.is_some() {
         let text = if muted { t!("Muted") } else { t!("Volume {}%", (level * 100.0).round()) };
-        l.raw(g, &text, 14.0, 600, soft, bar[0], 458.0, Align::Centre, bar[2], 1);
+        l.raw(g, &text, 16.0, 600, soft, bar[0], 456.0, Align::Centre, bar[2], 1);
     }
 
     let playing = p.song.as_ref().is_some_and(|s| s.playing);
@@ -1248,11 +1406,11 @@ fn window(l: &mut Layer, s: &State, gd: &Guide, now: f64) {
     if strong {
         l.ring(g, POWER, WHITE, 0.0, 2.0);
     }
-    let foot = &g.moved(0.0, y + h + 6.0 - 675.0);
+    let foot = &g.moved(0.0, y + h + 5.0 - HINT_Y);
     // They are written on whatever is behind, which may be a bright game.
     l.fill(g, [x, y + h, w, 32.0], if strong { hex(0) } else { [0.10, 0.11, 0.12, 0.92] });
-    let next = button(l, foot, x + 26.0, "A", A, "Select");
-    button(l, foot, next, "B", B, if matches!(gd.inner, Some(Inner::Sure(_) | Inner::SignOut | Inner::Close)) { "Back" } else { "Close" });
+    let back = if matches!(gd.inner, Some(Inner::Sure(_) | Inner::SignOut | Inner::Close)) { "Back" } else { "Close" };
+    hints(l, foot, [x + 26.0, x + w - 26.0], &[("A", "Select"), ("B", back)]);
 }
 
 /// A card with someone to sign in as: their picture, and their name below it.
@@ -1352,9 +1510,9 @@ fn join(l: &mut Layer, s: &State, gd: &Guide, pics: Pictures, now: f64) {
         let name = person.map_or_else(|| t!("Create Profile"), |(i, _)| s.person_name(i));
         let quiet = c.held.is_some() || busy;
         let colour = if on { WHITE } else if quiet { soft } else { ink };
-        l.raw(g, &name, 17.0, 600, colour, x + 6.0, y + w + if c.here { 6.0 } else { 13.0 }, Align::Centre, w - 12.0, 1);
+        l.raw(g, &name, 17.0, 600, colour, x + 6.0, y + w + if c.here { 4.0 } else { 13.0 }, Align::Centre, w - 12.0, 1);
         if c.here {
-            l.text(g, "Signed in", 13.0, 400, if on { WHITE } else { soft }, x + 6.0, y + w + 27.0, Align::Centre, w - 12.0, 1);
+            l.text(g, "Signed in", 16.0, 400, if on { WHITE } else { soft }, x + 6.0, y + w + 25.0, Align::Centre, w - 12.0, 1);
         }
         if on {
             let c = if strong { YELLOW } else { rgb(accent(s), 0) };
@@ -1364,14 +1522,13 @@ fn join(l: &mut Layer, s: &State, gd: &Guide, pics: Pictures, now: f64) {
         }
     }
 
-    let foot = &g.moved(0.0, y + h + 6.0 - 675.0);
+    let foot = &g.moved(0.0, y + h + 5.0 - HINT_Y);
     // It is written on whatever is behind, which may be a bright game.
     l.fill(g, [x, y + h, w, 32.0], if strong { hex(0) } else { [0.10, 0.11, 0.12, 0.92] });
     if busy {
         return l.text(g, "One moment", 16.0, 400, WHITE, x + JOIN_EDGE, y + h + 5.0, Align::Left, w - 2.0 * JOIN_EDGE, 1);
     }
-    let next = button(l, foot, x + JOIN_EDGE, "A", A, "Select");
-    button(l, foot, next, "B", B, s.join_back());
+    hints(l, foot, [x + JOIN_EDGE, x + w - JOIN_EDGE], &[("A", "Select"), ("B", s.join_back())]);
 }
 
 /// How far through the part from `a` to `b` this is, easing out.
@@ -1493,14 +1650,10 @@ fn guide(l: &mut Layer, s: &State, pics: Pictures, now: f64) {
         l.fill(body, [x + w - 4.0, GUIDE_Y + h * gd.top as f64 / n, 3.0, h * GUIDE_ROWS as f64 / n], hex(0x7B878D));
     }
     let low = stage(u, 0.45, 0.9);
-    let foot = &Group { a: body.a * low, ..body.moved(0.0, 537.0 - 675.0 + 12.0 * (1.0 - low)) };
-    let x = button(l, foot, 305.0, "A", A, "Select");
+    let foot = &Group { a: body.a * low, ..body.moved(0.0, 535.0 - HINT_Y + 12.0 * (1.0 - low)) };
     let back = if gd.inner.is_some() { "Back" } else if gd.over_game && s.in_front().is_some_and(|o| !o.app) { "Back to game" } else { "Close" };
-    let x = button(l, foot, x, "B", B, back);
-    if gd.inner.is_none() {
-        let x = button(l, foot, x, "X", X, if s.signed_out { "Sign In" } else { "Sign Out" });
-        button(l, foot, x, "Y", Y, "Home");
-    }
+    let all = [("A", "Select"), ("B", back), ("X", if s.signed_out { "Sign In" } else { "Sign Out" }), ("Y", "Home")];
+    hints(l, foot, [305.0, 975.0], &all[..if gd.inner.is_none() { 4 } else { 2 }]);
 }
 
 /// The part of the screen that a message can take up, with its shadow.
@@ -1662,15 +1815,18 @@ fn ring_of_light(l: &mut Layer, s: &State, g: &Group, (x, y): (f64, f64), r: f64
 }
 
 /// The key of the on-screen keyboard at this point.
-fn key_hit(x: f64, y: f64) -> Option<Hit> {
-    let (c, r) = ((x - KEYS_X) / KEY.0, (y - KEYS_Y) / KEY.1);
-    (c >= 0.0 && r >= 0.0 && c < crate::osk::COLS as f64 && r < 5.0).then_some(Hit::Key(r as usize, c as usize))
+fn key_hit(o: &Osk, x: f64, y: f64) -> Option<Hit> {
+    let on = |k: &(Key, usize, usize, usize)| {
+        let [l, t, w, h] = key_rect(*k);
+        (l..l + w).contains(&x) && (t..t + h).contains(&y)
+    };
+    o.keys().find(on).map(|(_, r, c, _)| Hit::Key(r, c))
 }
 
 /// What is under a point given in design coordinates.
 pub fn hit(s: &State, x: f64, y: f64, now: f64) -> Option<Hit> {
-    if s.join_typing() {
-        return key_hit(x, y);
+    if let Some(o) = s.osk.as_ref().filter(|_| s.join_typing()) {
+        return key_hit(o, x, y);
     }
     if s.joins() {
         // While Xenia is told, it is decided.
@@ -1712,8 +1868,8 @@ pub fn hit(s: &State, x: f64, y: f64, now: f64) -> Option<Hit> {
     if s.question.is_some() {
         return screens::question_hit(s, x, y);
     }
-    if s.osk.is_some() {
-        return key_hit(x, y);
+    if let Some(o) = &s.osk {
+        return key_hit(o, x, y);
     }
     if let Some(p) = &s.picker {
         let (x, y, up) = (x - PICK_X, y - PICK_Y, p.scroll.at(now));
@@ -1721,7 +1877,7 @@ pub fn hit(s: &State, x: f64, y: f64, now: f64) -> Option<Hit> {
             return None;
         }
         let i = match p.stage {
-            Stage::Matches(_) => (y / PICK_ROW < LIST as f64 && x < 1118.0).then_some((y / PICK_ROW + up) as usize)?,
+            Stage::Matches(_) => (y / PICK_ROW < LIST as f64 && x < PAGE[1] - PICK_X).then_some((y / PICK_ROW + up) as usize)?,
             Stage::Pictures(..) => {
                 let (cols, _, w, h) = p.kind.grid();
                 let (c, r) = (x / (w + PICK_GAP), (y + up) / p.kind.row_height());
@@ -1748,12 +1904,23 @@ pub fn hit(s: &State, x: f64, y: f64, now: f64) -> Option<Hit> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{shelf::STRIP_X, state::tests::games};
+    use crate::state::tests::games;
 
     fn state(n: usize) -> State {
         let mut s = State::new(Layout::built_in(), Settings::default(), 0.0);
         s.set_games(games(n));
         s
+    }
+
+    #[test]
+    fn white_letters_show_on_every_brand() {
+        for b in &crate::brands::BRANDS {
+            let c = under_white(b.colour);
+            assert!(contrast_with_white(c) >= 4.5, "{}", b.name);
+            // Those that were dark enough stay exactly as they are.
+            assert!(c == b.colour || contrast_with_white(b.colour) < 4.5, "{}", b.name);
+        }
+        assert_eq!(under_white([255, 255, 255]).map(|v| v < 130), [true; 3]);
     }
 
     #[test]
@@ -1921,6 +2088,68 @@ mod tests {
     }
 
     /// Goes through the whole launcher in German, looking for English that is left.
+    /// Where each button is among the hints, by what is written on it, and what comes after it.
+    fn hints_of(l: &Layer) -> Vec<(String, f64)> {
+        l.texts.iter().filter(|t| t.y > HINT_Y - 4.0 && t.y < HINT_Y + HINT).map(|t| (t.s.clone(), t.x)).collect()
+    }
+
+    #[test]
+    fn hints_are_in_one_order_and_in_line_with_what_is_above() {
+        let words = |s: &State, now| {
+            let out = build(s, &|_| None, now);
+            let all = hints_of(&out[0]);
+            assert!(all.windows(2).all(|w| w[0].1 <= w[1].1), "{all:?}");
+            (all.iter().map(|x| x.0.clone()).collect::<Vec<_>>().join(" "), all[0].1)
+        };
+        let mut s = state(3);
+        assert_eq!(words(&s, 3.0), ("A Select X Details Y My Games LB RB Switch section Settings".into(), HUB[0]));
+        s.go_tab(2, 4.0);
+        assert_eq!(words(&s, 6.0), ("A Select B Home X Details Y My Games LB RB Switch section Settings".into(), HUB[0]));
+        s.open_shelf(Which::Games, 7.0);
+        assert_eq!(words(&s, 9.0), ("A Play B Back X Details Y Artwork Search".into(), PAGE[0]));
+        // The keyboard has its own, in the same place.
+        s.input(Action::Options, 10.0);
+        let out = build(&s, &|_| None, 12.0);
+        assert!(hints_of(&out[0]).is_empty());
+        assert_eq!(hints_of(&out[2]).iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), ["A", "Type", "B", "Close"]);
+    }
+
+    #[test]
+    fn long_hints_stay_on_the_screen() {
+        for (code, _) in crate::lang::LANGUAGES {
+            crate::lang::choose(code, std::path::Path::new("none"));
+            let mut s = state(3);
+            s.settings.text_size = 130;
+            s.go_tab(2, 1.0);
+            let out = build(&s, &|_| None, 3.0);
+            let last = out[0].texts.iter().filter(|t| t.y > HINT_Y - 8.0 && t.y < HINT_Y + HINT).max_by(|a, b| a.x.total_cmp(&b.x)).unwrap();
+            let end = last.x + last.s.chars().map(wide).sum::<f64>() * last.size * last.scale;
+            assert!(end <= PAGE[1] + 1.0, "{code}: {} ends at {end}", last.s);
+        }
+        crate::lang::choose("en", std::path::Path::new("none"));
+    }
+
+    #[test]
+    fn every_key_with_a_button_shows_it() {
+        let mut s = state(3);
+        s.open_shelf(Which::Games, 1.0);
+        s.input(Action::Options, 2.0);
+        let o = s.osk.clone().unwrap();
+        for buttons in [Buttons::Xbox, Buttons::Playstation, Buttons::Nintendo] {
+            s.settings.buttons = buttons;
+            let out = build(&s, &|_| None, 4.0);
+            for key in o.keys() {
+                let [x, y, w, h] = key_rect(key);
+                let inside = |px: f64, py: f64| px >= x && px < x + w && py >= y && py < y + h;
+                let signs = out[2].quads.iter().filter(|q| q.kind == Kind::Ring && inside(q.rect[0], q.rect[1])).count();
+                assert_eq!(signs, usize::from(key.0.button().is_some()), "{:?} with {buttons:?}", key.0);
+                // The pointer finds it all over.
+                assert_eq!(key_hit(&o, x + 1.0, y + h - 1.0), Some(Hit::Key(key.1, key.2)));
+            }
+        }
+        assert_eq!(key_hit(&o, KEYS[0] - 1.0, KEYS_Y + 5.0), None);
+    }
+
     #[test]
     fn everything_on_the_screen_is_translated() {
         use crate::{lang, settings::Page, state::tests::app};
@@ -1929,7 +2158,15 @@ mod tests {
         let mut s = state(10);
         s.set_apps(vec![app("Paint", 5)]);
         s.monitors = ["1", "2"].map(|n| (n.into(), n.into())).into();
-        let draw = |s: &State, t: f64| drop(if s.guide.as_ref().is_some_and(|g| g.over_game) { build_overlay(s, &|_| None, t) } else { build(s, &|_| None, t) });
+        let draw = |s: &State, t: f64| {
+            let all = if s.guide.as_ref().is_some_and(|g| g.over_game) { build_overlay(s, &|_| None, t) } else { build(s, &|_| None, t) };
+            // Nothing is too small to read from a sofa.
+            // The letters on the signs of buttons are as large as the signs let them be.
+            const SIGNS: [&str; 9] = ["A", "B", "X", "Y", "LB", "RB", "LT", "RT", "LS"];
+            for x in all.iter().flat_map(|l| &l.texts).filter(|x| !SIGNS.contains(&x.s.as_str())) {
+                assert!(x.size >= 15.99, "{} is only {} high", x.s, x.size);
+            }
+        };
         let mut t = 10.0;
         for tab in 0..s.layout.tabs.len() {
             s.go_tab(tab, t);
@@ -2145,8 +2382,8 @@ mod tests {
         lang::choose("en", std::path::Path::new("none"));
         // Names, and what is the same in every language.
         const SAME: &[&str] = &[
-            "", "20:45", "8:45 PM", "8-bit", "&#?", "Aa", "RX360", "PC", "Steam", "Windows", "Android", "Ubuntu", "KDE Ocean", "Steam Deck", "Xbox", "PlayStation", "Nintendo", "Discord", "Twitch", "Plex", "Spotify", "YouTube", "YouTube Music",
-            "Netflix", "Prime Video", "Disney+", "Crunchyroll", "Apple Music", "Bandcamp", "SoundCloud", "Tidal", "Microsoft Store", "VacuumTube",
+            "", "20:45", "8:45 PM", "8-bit", "RX360", "PC", "Steam", "Windows", "Android", "Ubuntu", "KDE Ocean", "Steam Deck", "Xbox", "PlayStation", "Nintendo", "Discord", "Twitch", "Plex", "Spotify", "YouTube", "YouTube Music",
+            "Netflix", "Prime Video", "Disney+", "Crunchyroll", "Apple Music", "SoundCloud", "Liner", "Microsoft Store", "VacuumTube",
             "Xbox 360", "Vulkan", "DirectX 12", "DirectX 11", "PS2", "PCSX2", "BIOS", "PS3", "RPCS3", "OpenGL",
         ];
         let left: Vec<_> = left.iter().filter(|t| !SAME.contains(&t.as_str()) && t.chars().count() > 1 && !t.starts_with('#')).collect();

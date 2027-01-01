@@ -19,8 +19,8 @@ const COVER: ([f64; 3], f64) = ([174.0, 188.0, 306.0], 8.0);
 const CELL: ([f64; 3], f64) = ([166.0, (STRIP_W - 80.0) / 9.0, 184.0], 10.0);
 /// Covers side by side in a grid.
 pub const COLUMNS: usize = 9;
-/// How much of a grid is seen at once.
-pub const GRID_H: f64 = 474.0;
+/// How much of a grid is seen at once. Under it is the name of the selected one.
+pub const GRID_H: f64 = 430.0;
 /// Rows of an open menu that fit on the screen.
 pub const MENU_ROWS: usize = 12;
 
@@ -83,9 +83,14 @@ pub struct Details {
     pub target: String,
     /// The dashboard tile this was opened from, if another app can take its place.
     pub tile: Option<String>,
+    /// It was playing when this was opened, so the buttons for that are here.
+    pub music: bool,
     pub sel: usize,
     pub opened: f64,
 }
+
+/// Where the Microsoft Store has the apps of websites that the dashboard opens otherwise.
+const IN_STORE: [(&str, &str); 2] = [("https://open.spotify.com", "9NCBCSZSJRSB"), ("https://music.apple.com", "9PFHDD62MXS1")];
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Do {
@@ -104,6 +109,9 @@ pub enum Do {
     Ps2Settings,
     Ps3Settings,
     Update,
+    Media(crate::guide::MediaKey),
+    /// Its page in the Microsoft Store.
+    GetApp(&'static str),
     Rename,
     ShowFile,
     Hide,
@@ -618,7 +626,7 @@ impl State {
 
     pub(crate) fn open_details(&mut self, r: Ref, tile: Option<String>, now: f64) {
         let g = self.item(r);
-        let d = Details { target: g.target.clone(), tile, sel: 0, opened: now };
+        let d = Details { target: g.target.clone(), tile, music: self.has_song(g), sel: 0, opened: now };
         if g.hero.is_none() && self.settings.download_artwork && !r.app {
             self.fx.push(Effect::Hero(Box::new(g.clone())));
         }
@@ -633,7 +641,7 @@ impl State {
         let either = |app: &'static str, game: &'static str| if r.app { app } else { game };
         let mut v = vec![row(either("Open", "Play Now"), "resume", Do::Launch)];
         if g.target == YOUTUBE {
-            if self.tube.installed.is_none() && crate::tube::CAN_INSTALL {
+            if self.tube.installed.is_none() && crate::setup::CAN_INSTALL {
                 v[0] = row("Get VacuumTube", "down", Do::Launch);
             } else if let Some(n) = self.tube.update() {
                 v.push(row(&t!("Get version {}", n), "refresh", Do::Update));
@@ -646,14 +654,22 @@ impl State {
                 v.insert(2, row("Open a New Window", "plus", Do::Again));
             }
         }
+        if d.music {
+            use crate::guide::MediaKey::*;
+            let on = self.player.song.as_ref().is_some_and(|s| s.playing);
+            let rows = [if on { ("Pause", "pause", PlayPause) } else { ("Resume", "resume", PlayPause) }, ("Next Song", "next", Next), ("Previous Song", "previous", Previous)];
+            v.splice(1..1, rows.map(|(n, i, k)| row(n, i, Do::Media(k))));
+        }
+        if let Some((_, id)) = IN_STORE.iter().find(|a| cfg!(any(windows, test)) && g.target == a.0) {
+            v.push(row("Get the App", "down", Do::GetApp(id)));
+        }
         let pinned = self.book.pins.contains(&g.target);
         v.push(row(if pinned { either("Unpin App", "Unpin Game") } else { either("Pin App", "Pin Game") }, "pin", Do::Pin));
         if d.tile.is_some() {
             v.push(row("Use Another App Here", "swap", Do::Swap));
         }
-        if let Some((t, w)) = d.tile.as_ref().and_then(|t| Some((t, self.book.tiles.get(t)?))) {
-            let first = self.layout.tabs.iter().flat_map(|x| &x.tiles).find(|x| x.id == *t).map_or(&w.label, |x| &x.label);
-            v.push(row(&t!("Put {} Back", crate::lang::tr(first)), "refresh", Do::SwapBack));
+        if let Some(t) = d.tile.as_ref().filter(|t| self.book.tiles.contains_key(*t)) {
+            v.push(row(&t!("Put {} Back", crate::lang::tr(self.tile_label(t))), "refresh", Do::SwapBack));
         }
         v.push(row("Change Artwork", "brush", Do::Artwork));
         if g.source == Source::Steam {
@@ -724,7 +740,13 @@ impl State {
                         self.forget(&target);
                         self.say(t!("{} is no longer under recent", g.title), now);
                     }
-                    Do::Update => self.youtube_page(now),
+                    Do::Update => self.get_youtube(now),
+                    Do::Media(k) => self.fx.push(Effect::Media(k)),
+                    Do::GetApp(id) => {
+                        self.fx.push(Effect::Open { target: format!("ms-windows-store://pdp/?ProductId={id}"), args: String::new(), what: What::Link });
+                        self.look_for(&g.title);
+                        self.say(t!("Press {} again after installing", g.title), now);
+                    }
                     Do::Pin => {
                         let on = toggle(&mut self.book.pins, &target);
                         self.say(if on { t!("{} is in My Pins", g.title) } else { t!("{} is no longer pinned", g.title) }, now);

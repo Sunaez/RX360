@@ -277,16 +277,89 @@ pub struct Front {
 
 #[cfg(windows)]
 pub fn front() -> Option<Front> {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowRect};
+    // SAFETY: no pointers involved.
+    place_of(unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() } as isize)
+}
+
+#[cfg(windows)]
+pub fn place_of(window: isize) -> Option<Front> {
     // SAFETY: a null window is checked before use; the rectangle is ours.
     unsafe {
-        let w = GetForegroundWindow();
         let mut r = std::mem::zeroed();
-        if w.is_null() || GetWindowRect(w, &mut r) == 0 {
+        if window == 0 || windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect(window as _, &mut r) == 0 {
             return None;
         }
-        Some(Front { window: w as isize, centre: ((r.left + r.right) / 2, (r.top + r.bottom) / 2) })
+        Some(Front { window, centre: ((r.left + r.right) / 2, (r.top + r.bottom) / 2) })
     }
+}
+
+#[cfg(not(windows))]
+pub fn place_of(_: isize) -> Option<Front> {
+    None
+}
+
+/// The window that has the keyboard, whichever program it is of. Zero if there is none, which is so on the way from one
+/// to another, and nothing where that cannot be asked.
+#[cfg(windows)]
+pub fn in_front_now() -> Option<isize> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, IsIconic};
+    // SAFETY: no pointers involved; Windows checks the handle. One that is minimised can still have the keyboard.
+    unsafe {
+        let w = GetForegroundWindow();
+        Some(if w.is_null() || IsIconic(w) != 0 { 0 } else { w as isize })
+    }
+}
+
+#[cfg(not(windows))]
+pub fn in_front_now() -> Option<isize> {
+    None
+}
+
+/// The one of these windows that lies over all of `ours`, if there is one. A window can be on top and not have the
+/// keyboard. Only those of games and apps are asked about, as many programs lay something see-through over the screen.
+#[cfg(windows)]
+pub fn covered_by(ours: isize, windows: &[isize]) -> Option<isize> {
+    use windows_sys::Win32::{
+        Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute},
+        UI::WindowsAndMessaging::*,
+    };
+    if ours == 0 || windows.is_empty() {
+        return None;
+    }
+    // SAFETY: Windows checks the handles, and what is filled is ours, with its size given.
+    unsafe {
+        let mut mine = std::mem::zeroed();
+        if GetWindowRect(ours as _, &mut mine) == 0 {
+            return None;
+        }
+        let mut w = ours as _;
+        // The order can change meanwhile, so this does not go on for ever.
+        for _ in 0..1000 {
+            w = GetWindow(w, GW_HWNDPREV);
+            if w.is_null() {
+                return None;
+            }
+            if !windows.contains(&(w as isize)) || IsWindowVisible(w) == 0 || IsIconic(w) != 0 {
+                continue;
+            }
+            let (mut r, mut cloaked) = (std::mem::zeroed(), 0u32);
+            DwmGetWindowAttribute(w, DWMWA_CLOAKED as u32, (&raw mut cloaked).cast(), 4);
+            let style = GetWindowLongPtrW(w, GWL_EXSTYLE) as u32;
+            let (mut alpha, mut how) = (0, 0);
+            // Windows that can be see-through say how much they are. What does not say has holes where it wants to.
+            let solid = style & WS_EX_LAYERED == 0
+                || GetLayeredWindowAttributes(w, std::ptr::null_mut(), &mut alpha, &mut how) != 0 && how & LWA_COLORKEY == 0 && (how & LWA_ALPHA == 0 || alpha == 255);
+            if cloaked == 0 && solid && style & WS_EX_TRANSPARENT == 0 && GetWindowRect(w, &mut r) != 0 && r.left <= mine.left && r.top <= mine.top && r.right >= mine.right && r.bottom >= mine.bottom {
+                return Some(w as isize);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(not(windows))]
+pub fn covered_by(_: isize, _: &[isize]) -> Option<isize> {
+    None
 }
 
 /// Whether the program of a window is in front. With nothing in front, Windows is on the way from one to another.

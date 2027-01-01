@@ -53,7 +53,6 @@ personalise	personalizar	personnaliser	anpassen	personalizza	personalizar
 profile	perfil	profil	profil	profilo	perfil
 sounds	sonidos	sons	töne	suoni	sons
 display	pantalla	affichage	anzeige	schermo	tela
-language & accessibility	idioma y accesibilidad	langue et accessibilité	sprache & barrierefreiheit	lingua e accessibilità	idioma e acessibilidade
 games & apps	juegos y apps	jeux et applis	spiele & apps	giochi e app	jogos e apps
 launching	inicio de juegos	lancement	spielstart	avvio giochi	início de jogos
 start-up	arranque	démarrage	systemstart	avvio del pc	inicialização
@@ -204,7 +203,6 @@ Settings were not saved	Los ajustes no se han guardado	Les réglages n'ont pas �
 That cannot be opened from here	Eso no se puede abrir desde aquí	Impossible de l'ouvrir d'ici	Das lässt sich von hier nicht öffnen	Non si può aprire da qui	Não dá para abrir isso daqui
 Could not use that	No se ha podido usar	Impossible de l'utiliser	Das lässt sich nicht verwenden	Impossibile usarlo	Não foi possível usar isso
 Space	Espacio	Espace	Leertaste	Spazio	Espaço
-Delete	Borrar	Effacer	Löschen	Cancella	Apagar
 Done	Listo	OK	Fertig	Fatto	Pronto
 Their pins, history and theme go to the folder profiles\removed in the data folder. Games are not touched.	Sus favoritos, historial y tema van a la carpeta profiles\removed de la carpeta de datos. Los juegos no se tocan.	Ses favoris, son historique et son thème vont dans le dossier profiles\removed du dossier de données. Les jeux ne changent pas.	Pins, Verlauf und Design kommen in den Ordner profiles\removed im Datenordner. Spiele bleiben unberührt.	Preferiti, cronologia e tema vanno nella cartella profiles\removed della cartella dati. I giochi non vengono toccati.	Favoritos, histórico e tema vão para a pasta profiles\removed na pasta de dados. Os jogos não são alterados.
 The first profile cannot be removed	El primer perfil no se puede quitar	Le premier profil ne peut pas être retiré	Das erste Profil lässt sich nicht entfernen	Il primo profilo non si può rimuovere	O primeiro perfil não pode ser removido
@@ -265,8 +263,10 @@ Details	Detalles	Détails	Details	Dettagli	Detalhes
 Change app	Cambiar app	Changer d'appli	App ändern	Cambia app	Trocar app
 Type	Escribir	Taper	Schreiben	Scrivi	Digitar
 Close	Cerrar	Fermer	Schließen	Chiudi	Fechar
-Start saves	Start guarda	Start enregistre	Start speichert	Start salva	Start salva
-Start searches	Start busca	Start lance la recherche	Start sucht	Start cerca	Start pesquisa
+Caps	Mayús	Maj	Groß	Maiusc	Maiúsc
+Symbols	Símbolos	Symboles	Symbole	Simboli	Símbolos
+Backspace	Borrar	Effacer	Löschen	Cancella	Apagar
+Switch section	Cambiar de sección	Changer de section	Bereich wechseln	Cambia sezione	Mudar de seção
 Nothing is playing	No suena nada	Aucune lecture en cours	Es läuft nichts	Nessuna riproduzione	Nada está tocando
 Start some music, and it shows up here	Pon música y aparecerá aquí	Lancez de la musique, elle s'affichera ici	Starte Musik, dann erscheint sie hier	Avvia della musica e comparirà qui	Coloque uma música e ela aparece aqui
 Muted	Silenciado	Son coupé	Stumm	Muto	Mudo
@@ -533,13 +533,11 @@ Yes, start this copy	Sí, iniciar esta copia	Oui, démarrer cette copie	Ja, dies
 No, do not start with Windows	No, no iniciar con Windows	Non, ne pas démarrer avec Windows	Nein, nicht mit Windows starten	No, non avviare con Windows	Não iniciar com o Windows
 Ask me next time	Preguntar la próxima vez	Me demander la prochaine fois	Beim nächsten Mal fragen	Chiedimelo la prossima volta	Perguntar da próxima vez
 Update YouTube?	¿Actualizar YouTube?	Mettre YouTube à jour ?	YouTube aktualisieren?	Aggiornare YouTube?	Atualizar o YouTube?
-VacuumTube {} is available. You have {}. Its download page can be opened in your browser.	VacuumTube {} está disponible. Tienes la {}. Su página de descarga se puede abrir en el navegador.	VacuumTube {} est disponible. Vous avez la version {}. Sa page de téléchargement peut s'ouvrir dans votre navigateur.	VacuumTube {} ist verfügbar. Du hast {}. Die Download-Seite lässt sich in deinem Browser öffnen.	È disponibile VacuumTube {}. Hai la {}. La pagina di download si può aprire nel browser.	O VacuumTube {} está disponível. Você tem o {}. A página de download pode ser aberta no navegador.
 Open without updating	Abrir sin actualizar	Ouvrir sans mettre à jour	Ohne Update öffnen	Apri senza aggiornare	Abrir sem atualizar
 Open the download page	Abrir la página de descarga	Ouvrir la page de téléchargement	Download-Seite öffnen	Apri la pagina di download	Abrir a página de download
 Skip this version	Omitir esta versión	Ignorer cette version	Diese Version überspringen	Salta questa versione	Pular esta versão
 Press YouTube again after installing	Pulsa YouTube otra vez después de instalar	Choisissez à nouveau YouTube après l'installation	Wähle YouTube nach der Installation noch einmal	Dopo l'installazione premi di nuovo YouTube	Depois de instalar, escolha YouTube de novo
 Get YouTube?	¿Obtener YouTube?	Obtenir YouTube ?	YouTube holen?	Ottenere YouTube?	Obter o YouTube?
-YouTube here needs VacuumTube, a free program by shy1132. RX360 does not install it for you: its download page on GitHub opens in your browser.	Aquí YouTube necesita VacuumTube, un programa gratuito de shy1132. RX360 no lo instala por ti: su página de descarga en GitHub se abre en tu navegador.	YouTube a besoin ici de VacuumTube, un programme gratuit de shy1132. RX360 ne l'installe pas pour vous : sa page de téléchargement sur GitHub s'ouvre dans votre navigateur.	YouTube braucht hier VacuumTube, ein kostenloses Programm von shy1132. RX360 installiert es nicht für dich: Die Download-Seite auf GitHub öffnet sich in deinem Browser.	Qui YouTube richiede VacuumTube, un programma gratuito di shy1132. RX360 non lo installa per te: la pagina di download su GitHub si apre nel browser.	Aqui o YouTube precisa do VacuumTube, um programa gratuito de shy1132. O RX360 não o instala para você: a página de download no GitHub abre no seu navegador.
 Use the YouTube website	Usar la web de YouTube	Utiliser le site de YouTube	Website von YouTube benutzen	Usa il sito di YouTube	Usar o site do YouTube
 Not now	Ahora no	Pas maintenant	Nicht jetzt	Non ora	Agora não
 Xbox 360 style	Estilo Xbox 360	Style Xbox 360	Xbox-360-Stil	Stile Xbox 360	Estilo Xbox 360
@@ -1126,3 +1124,39 @@ ps3 games	juegos de ps3	jeux ps3	ps3-spiele	giochi ps3	jogos de ps3
 RPCS3 needs a newer Microsoft Visual C++ Redistributable. It is free, and from Microsoft.	RPCS3 necesita un Visual C++ Redistributable de Microsoft más nuevo. Es gratuito, y de Microsoft.	RPCS3 a besoin d'un Visual C++ Redistributable de Microsoft plus récent. Il est gratuit, et de Microsoft.	RPCS3 braucht ein neueres Visual C++ Redistributable von Microsoft. Es ist kostenlos, und von Microsoft.	RPCS3 ha bisogno di un Visual C++ Redistributable di Microsoft più nuovo. È gratuito, e di Microsoft.	O RPCS3 precisa de um Visual C++ Redistributable da Microsoft mais novo. É gratuito, e da Microsoft.
 Bronze	Bronce	Bronze	Bronze	Bronzo	Bronze
 Platinum	Platino	Platine	Platin	Platino	Platina
+language	idioma	langue	sprache	lingua	idioma
+accessibility	accesibilidad	accessibilité	bedienungshilfen	accessibilità	acessibilidade
+steam	steam	steam	steam	steam	steam
+Add a Game	Añadir un juego	Ajouter un jeu	Spiel hinzufügen	Aggiungi un gioco	Adicionar um jogo
+Add an App	Añadir una app	Ajouter une appli	App hinzufügen	Aggiungi un'app	Adicionar um app
+Look Again	Buscar otra vez	Chercher à nouveau	Erneut suchen	Cerca di nuovo	Procurar de novo
+Recent Apps	Apps recientes	Applis récentes	Letzte Apps	App recenti	Apps recentes
+Playing in {}	Suena en {}	En lecture dans {}	Läuft in {}	In riproduzione su {}	Tocando em {}
+Open Steam	Abrir Steam	Ouvrir Steam	Steam öffnen	Apri Steam	Abrir a Steam
+Steam itself, with your whole library.	Steam en sí, con toda tu biblioteca.	Steam lui-même, avec toute votre bibliothèque.	Steam selbst, mit deiner ganzen Bibliothek.	Steam stesso, con tutta la tua libreria.	A própria Steam, com toda a sua biblioteca.
+Look for new games, and what is cheaper now.	Busca juegos nuevos y los que están de oferta.	Cherchez de nouveaux jeux et les promotions du moment.	Neue Spiele suchen, und was gerade günstiger ist.	Cerca nuovi giochi e quelli in offerta adesso.	Procure jogos novos e os que estão em promoção.
+What Steam is installing and updating now.	Lo que Steam está instalando y actualizando ahora.	Ce que Steam installe et met à jour en ce moment.	Was Steam gerade installiert und aktualisiert.	Ciò che Steam sta installando e aggiornando ora.	O que a Steam está instalando e atualizando agora.
+The screenshots you took in games with Steam.	Las capturas que hiciste en los juegos con Steam.	Les captures que vous avez prises en jeu avec Steam.	Die Screenshots, die du in Spielen mit Steam gemacht hast.	Gli screenshot che hai fatto nei giochi con Steam.	As capturas que você fez nos jogos com a Steam.
+What is new in the games you have.	Las novedades de los juegos que tienes.	Les nouveautés des jeux que vous avez.	Was es Neues bei deinen Spielen gibt.	Le novità dei giochi che hai.	As novidades dos jogos que você tem.
+The settings of Steam itself, such as where games are installed.	Los ajustes de Steam en sí, como dónde se instalan los juegos.	Les réglages de Steam lui-même, comme l'endroit où les jeux sont installés.	Die Einstellungen von Steam selbst, etwa wo Spiele installiert werden.	Le impostazioni di Steam stesso, ad esempio dove si installano i giochi.	As configurações da própria Steam, como onde os jogos são instalados.
+Get Liner	Obtener Liner	Obtenir Liner	Liner holen	Scarica Liner	Obter o Liner
+Get Liner?	¿Obtener Liner?	Obtenir Liner ?	Liner holen?	Scaricare Liner?	Obter o Liner?
+A free music player by other people, from GitHub. It plays from YouTube Music and needs a Liner account. About 160 MB.	Un reproductor de música gratuito de otras personas, desde GitHub. Usa YouTube Music y necesita una cuenta de Liner. Unos 160 MB.	Un lecteur de musique gratuit d'autres personnes, depuis GitHub. Il utilise YouTube Music et demande un compte Liner. Environ 160 Mo.	Ein kostenloser Musikplayer von anderen Leuten, von GitHub. Er spielt von YouTube Music und braucht ein Liner-Konto. Etwa 160 MB.	Un lettore musicale gratuito di altre persone, da GitHub. Usa YouTube Music e richiede un account Liner. Circa 160 MB.	Um player de música gratuito de outras pessoas, do GitHub. Usa o YouTube Music e precisa de uma conta do Liner. Cerca de 160 MB.
+Its installer stopped ({}).	Su instalador se detuvo ({}).	Son programme d'installation s'est arrêté ({}).	Sein Installationsprogramm wurde beendet ({}).	Il suo programma di installazione si è interrotto ({}).	O instalador dele parou ({}).
+Still looking for apps	Todavía se están buscando aplicaciones	Recherche d'applications en cours	Apps werden noch gesucht	Ricerca delle app in corso	Ainda procurando aplicativos
+Press {} again after installing	Pulsa {} otra vez después de instalarla	Appuyez de nouveau sur {} après l'installation	Drücke nach dem Installieren noch einmal auf {}	Premi di nuovo {} dopo l'installazione	Pressione {} de novo depois de instalar
+Get	Obtener	Obtenir	Holen	Scarica	Obter
+Get the App	Obtener la aplicación	Obtenir l'application	App holen	Scarica l'app	Obter o aplicativo
+Pause	Pausa	Pause	Pause	Pausa	Pausar
+Next Song	Canción siguiente	Morceau suivant	Nächstes Lied	Brano successivo	Próxima música
+Previous Song	Canción anterior	Morceau précédent	Voriges Lied	Brano precedente	Música anterior
+Playing now: {}	Suena ahora: {}	En cours de lecture : {}	Läuft gerade: {}	In riproduzione: {}	Tocando agora: {}
+Getting {}, {}%	Obteniendo {}, {} %	{} arrive, {} %	{} wird geholt, {} %	Download di {}, {}%	Baixando {}, {}%
+Installing {}	Instalando {}	Installation de {}	{} wird installiert	Installazione di {}	Instalando {}
+{} is ready	{} está listo	{} est prêt	{} ist bereit	{} è pronto	{} está pronto
+{} was not installed: {}	No se instaló {}: {}	{} n'a pas été installé : {}	{} wurde nicht installiert: {}	{} non è stato installato: {}	{} não foi instalado: {}
+The old version is still there.	La versión anterior sigue ahí.	L'ancienne version est toujours là.	Die alte Version ist noch da.	La versione precedente è ancora lì.	A versão antiga ainda está lá.
+It is open. Close it first.	Está abierto. Ciérralo primero.	Il est ouvert. Fermez-le d'abord.	Es ist offen. Schließe es zuerst.	È aperto. Chiudilo prima.	Está aberto. Feche-o primeiro.
+Get YouTube	Obtener YouTube	Obtenir YouTube	YouTube holen	Ottieni YouTube	Obter o YouTube
+YouTube here needs VacuumTube, a free program by shy1132, from GitHub. About 240 MB.	Aquí YouTube necesita VacuumTube, un programa gratuito de shy1132, desde GitHub. Unos 240 MB.	Ici, YouTube a besoin de VacuumTube, un programme gratuit de shy1132, depuis GitHub. Environ 240 Mo.	YouTube braucht hier VacuumTube, ein kostenloses Programm von shy1132, von GitHub. Etwa 240 MB.	Qui YouTube richiede VacuumTube, un programma gratuito di shy1132, da GitHub. Circa 240 MB.	Aqui o YouTube precisa do VacuumTube, um programa gratuito de shy1132, do GitHub. Cerca de 240 MB.
+VacuumTube {} is available. You have {}. Updating downloads about 240 MB.	VacuumTube {} está disponible. Tienes la {}. La actualización descarga unos 240 MB.	VacuumTube {} est disponible. Vous avez la version {}. La mise à jour télécharge environ 240 Mo.	VacuumTube {} ist da. Du hast {}. Das Update lädt etwa 240 MB herunter.	VacuumTube {} è disponibile. Hai la {}. L'aggiornamento scarica circa 240 MB.	O VacuumTube {} está disponível. Você tem a {}. A atualização baixa cerca de 240 MB.

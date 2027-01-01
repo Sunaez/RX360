@@ -9,7 +9,7 @@ use std::{
     collections::HashMap,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU8, Ordering},
+        atomic::{AtomicBool, AtomicIsize, AtomicU8, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -57,10 +57,31 @@ pub fn touched() -> bool {
 /// No controller has this number.
 const ANY: u8 = u8::MAX;
 
+/// The windows the controllers are for.
+#[derive(Default)]
+struct Ours {
+    dashboard: AtomicIsize,
+    /// The Guide's own window, while the Guide is open over another program, and the window of that program.
+    guide: AtomicIsize,
+    below: AtomicIsize,
+    /// What the window system said last, for where it cannot be asked.
+    told: AtomicBool,
+}
+
+/// Whether the controllers are for RX360: only while one of its windows is in front. `front` is the window that is,
+/// zero on the way from one to another, and nothing where the window system cannot be asked. Windows may refuse to put
+/// the Guide in front of a program. The Guide can be seen all the same, so it works over that one and no other.
+fn listens(front: Option<isize>, dashboard: isize, guide: isize, below: isize, told: bool) -> bool {
+    match front {
+        None => told,
+        Some(0) => false,
+        Some(w) => w == dashboard || guide != 0 && (w == guide || w == below),
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct Shared {
-    /// The launcher or its Guide should receive the controller.
-    pub live: Arc<AtomicBool>,
+    ours: Arc<Ours>,
     /// The controllers that XInput sees, a bit for each.
     xinput: Arc<AtomicU8>,
     /// How many others there are, which only count while there is no Xbox one.
@@ -102,12 +123,35 @@ impl Found {
 }
 
 impl Shared {
-    /// The controllers that are on.
+    /// Whether RX360 has the controllers. Asked anew every time: what was true a moment ago, or what a message said
+    /// that came late or not at all, would leave it listening behind another program.
+    pub fn live(&self) -> bool {
+        let of = |w: &AtomicIsize| w.load(Ordering::Relaxed);
+        listens(crate::platform::in_front_now(), of(&self.ours.dashboard), of(&self.ours.guide), of(&self.ours.below), self.ours.told.load(Ordering::Relaxed))
+    }
+
+    /// The window of the dashboard.
+    pub fn set_dashboard(&self, window: isize) {
+        self.ours.dashboard.store(window, Ordering::Relaxed);
+    }
+
+    /// The window of the Guide and the one it is over, or nothing once it goes.
+    pub fn set_guide(&self, over: Option<(isize, isize)>) {
+        let (guide, below) = over.unwrap_or_default();
+        self.ours.below.store(below, Ordering::Relaxed);
+        self.ours.guide.store(guide, Ordering::Relaxed);
+    }
+
+    pub fn tell_focus(&self, ours: bool) {
+        self.ours.told.store(ours, Ordering::Relaxed);
+    }
+
     /// The same for PS3 games.
     pub fn for_ps3(&self) -> crate::ps3::config::Pads {
         crate::ps3::config::Pads { xinput: self.here().xinput, sony: self.sony.lock().map(|s| s.clone()).unwrap_or_default() }
     }
 
+    /// The controllers that are on.
     pub fn here(&self) -> crate::ps2::config::Pads {
         let bits = self.xinput.load(Ordering::Relaxed);
         crate::ps2::config::Pads { xinput: (0..4).filter(|i| bits & 1 << i != 0).collect(), others: self.others.load(Ordering::Relaxed) }
@@ -218,7 +262,7 @@ fn others(shared: Shared, send: impl Fn(Event) -> bool) {
         };
         gilrs.next_event_blocking(wait);
         while gilrs.next_event().is_some() {}
-        let live = shared.live.load(Ordering::Relaxed);
+        let live = shared.live();
         // Windows shows an Xbox controller to both threads, and a PlayStation one that a program makes into an
         // Xbox one is there a second time. Every press would count twice, the second time as a guest's.
         if shared.xinput.load(Ordering::Relaxed) != 0 {
@@ -273,9 +317,14 @@ fn xinput(shared: Shared, send: impl Fn(Event) -> bool) {
     // The controller that did something last, and one that was told to turn off, with the time it has for that.
     let mut used = None;
     let mut leaving: Option<(usize, f64)> = None;
+    let mut had = None;
     loop {
         let now = t0.elapsed().as_secs_f64();
-        let live = shared.live.load(Ordering::Relaxed);
+        let live = shared.live();
+        if had.replace(live) != Some(live) {
+            // installer/focus.ps1 reads this.
+            crate::note!(Debug, "input", if live { "RX360 has the controllers" } else { "another program has the controllers" });
+        }
         // Asking about an empty slot can take a millisecond or more, so do that only now and then.
         let looking = now >= look;
         if looking {
@@ -355,6 +404,38 @@ fn xinput(shared: Shared, send: impl Fn(Event) -> bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_controllers_are_only_for_what_is_in_front() {
+        let (dashboard, guide, below, other) = (1, 2, 3, 4);
+        // With the dashboard alone, whatever was said before.
+        for told in [false, true] {
+            assert!(listens(Some(dashboard), dashboard, 0, 0, told));
+            for w in [below, other, guide, 0] {
+                assert!(!listens(Some(w), dashboard, 0, 0, told), "window {w}");
+            }
+        }
+        // The Guide over a program, which Windows may leave in front. Then something else comes.
+        for w in [guide, below, dashboard] {
+            assert!(listens(Some(w), dashboard, guide, below, false), "window {w}");
+        }
+        assert!(!listens(Some(other), dashboard, guide, below, true));
+        assert!(!listens(Some(0), dashboard, guide, 0, true), "on the way from one to another");
+        // Before there is a window, nothing is for it.
+        assert!(!listens(Some(other), 0, 0, 0, true) && !listens(Some(0), 0, 0, 0, true));
+        // Where nobody can be asked, what was said counts.
+        assert!(listens(None, 0, 0, 0, true) && !listens(None, 0, 0, 0, false));
+    }
+
+    #[test]
+    fn the_guide_gives_the_controllers_back_when_it_goes() {
+        let s = Shared::default();
+        let of = |w: &AtomicIsize| w.load(Ordering::Relaxed);
+        s.set_guide(Some((2, 3)));
+        assert_eq!((of(&s.ours.guide), of(&s.ours.below)), (2, 3));
+        s.set_guide(None);
+        assert_eq!((of(&s.ours.guide), of(&s.ours.below)), (0, 0));
+    }
 
     #[test]
     fn controllers_get_the_first_free_number() {

@@ -3,6 +3,47 @@
 What is under a version here is what its release says on GitHub. A version without a section here lists its commits
 there instead.
 
+## 0.9.1
+
+- **RX360 only listens to the controller while it is in front.** It went by what Windows had told it last, and when that
+  was missing or late, a press moved both RX360 and the program in front. Now it asks Windows before every press. The Guide
+  button, or Back + Start, still opens the Guide over everything.
+- **The large tile on Home shows what you are using**: the game or app that was in front last, for as long as it is open, also
+  if it was not opened from RX360. A goes back to it.
+- **The on-screen keyboard is in the style of the Xbox 360.** The letters are in the middle, and Caps, Symbols, Backspace,
+  Space and Done are at the sides, each with its button on it: the left stick, LT, X, Y and Start. All of them can be
+  pressed with A as well. The buttons go by the names of the controller you chose in Settings > Display.
+- **Every section has the same size and place**, so nothing moves or shrinks on the way from one to the next. The name, the
+  clock and the buttons at the bottom line up with the tiles, and on full pages with the page.
+- **The dashboard starts on what you played last**, so A plays on. If nothing was played yet, it starts on My Games.
+- **A frame is around what is selected**, as well as it growing. Settings > Personalise > What is selected has the other
+  choices. If that was on Grows, the frame is added once, as that is what everyone had until now.
+- **The buttons at the bottom are larger**, in the same order everywhere, and further from the edge, where a television may
+  cut them off. LB, RB and Start are shown too.
+- **Return to Game is the first row of the Guide** while a game is open, so the Guide button and A go back to it. The game is
+  not in the list again below.
+- **RX360 gets YouTube for you again.** If you do not have VacuumTube, the free program by shy1132 that the YouTube tile needs,
+  choose Get YouTube, and RX360 downloads it from its own page on GitHub, checks it, installs it and opens it. The tile shows
+  how far it is. Updates work the same way: choose Update now. Nothing is got or updated without asking, or while it is open.
+- **Liner is in Music.** It is a music player with lyrics, by other people, that plays from YouTube Music and needs a free
+  account. Choose Get Liner on its tile, and RX360 downloads it from its own page on GitHub, checks it, installs it and opens
+  it. Spotify, YouTube Music, Apple Music and SoundCloud are next to it. Tidal and Bandcamp are gone. An app that you had put in
+  place of one of those is kept, in Apps.
+- **Music shows what is playing now**, with its cover, on the tile of the service that plays it, also if that is a website.
+  If something else plays it, such as a browser, A goes there.
+- **Pause, Next Song and Previous Song** are in the details of what is playing: press X on it. Spotify and Apple Music have
+  Get the App there, which opens their page in the Microsoft Store.
+- **The large tile on Video and Music is the service you used last.** The one that was there takes its place, and the rest
+  stays where it is.
+- **One tile for Steam in Apps** has the store, downloads, screenshots, news and settings. Its other tiles are for the apps
+  you opened last. Apps that you had put in place of a Steam tile are kept.
+- **Language has a tile of its own in Settings**, and Exit is called Turn Off Launcher, as in the Guide. It is no longer in
+  System as well.
+- **Tiles with nothing to show offer something**: Add a Game, Games & Apps, Game Store or Look Again.
+- **The whole name of the selected game is under the grid**, with when you last played it.
+- **Easier to read from a sofa.** No text is under 16 high any more, and names are 20. Yellow, orange, green and light blue
+  tiles are darker, so that white shows on them. Long names go on over two lines, and the Running sign no longer covers logos.
+
 ## 0.9.0
 
 - **PS2 games.** Add a folder with your own games under Add a game > PS2 games, or keep them next to your Xbox 360 games,

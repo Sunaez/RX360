@@ -359,16 +359,20 @@ impl State {
                 open("Redeem Code", "bag", "steam://open/activateproduct"),
             ],
             HOME => {
-                let mut v = vec![row("Home", String::new(), "screen", Cmd::Home)];
+                // Back to what is open comes first, so that the Guide button and A are enough for it.
+                let (game, front) = (self.open_game(), self.in_front().filter(|o| over_game && o.app));
+                let back = match (game, front) {
+                    (Some(o), _) => Some(("Return to Game", o.title.clone())),
+                    (None, Some(o)) => Some(("Return to App", o.title.clone())),
+                    (None, None) => over_game.then(|| ("Return to Game", String::new())),
+                };
+                let mut v: Vec<Row> = back.into_iter().map(|(label, title)| row(label, title, "resume", Cmd::Resume)).collect();
+                v.push(row("Home", String::new(), "screen", Cmd::Home));
                 if self.signed_out {
                     v.extend([self.sign_in_row(), create()]);
                 }
-                let front = self.in_front().filter(|o| over_game && o.app);
-                match (self.open_game(), front) {
-                    (Some(g), _) => v.extend([row("Return to Game", g.title.clone(), "resume", Cmd::Resume), row("Close Game", g.title.clone(), "close", Cmd::Close(g.clone()))]),
-                    (None, Some(a)) => v.push(row("Return to App", a.title.clone(), "resume", Cmd::Resume)),
-                    (None, None) if over_game => v.push(row("Return to Game", String::new(), "resume", Cmd::Resume)),
-                    _ => {}
+                if let Some(g) = game {
+                    v.push(row("Close Game", g.title.clone(), "close", Cmd::Close(g.clone())));
                 }
                 if let Some(a) = self.open_app() {
                     v.push(row("Close App", a.title.clone(), "close", Cmd::Close(a.clone())));
@@ -377,12 +381,13 @@ impl State {
                 if !self.signed_out {
                     v.push(friends());
                 }
-                // Pinned things first, then whatever was open lately.
+                // Pinned things first, then whatever was open lately. What has a row at the top is not here again.
+                let above = game.or(front).and_then(|o| o.target.as_deref());
                 let pinned = self.book.pins.iter().filter(|_| !self.signed_out).filter_map(|t| self.find(t));
                 let room = if self.signed_out { 1 } else { ROWS };
                 let mut quick: Vec<Ref> = vec![];
                 for r in pinned.chain(self.recent.iter().copied()) {
-                    if quick.len() < room.min(ROWS.saturating_sub(v.len())) && !quick.contains(&r) {
+                    if quick.len() < room.min(ROWS.saturating_sub(v.len())) && !quick.contains(&r) && above != Some(self.item(r).target.as_str()) {
                         quick.push(r);
                     }
                 }
@@ -584,8 +589,16 @@ impl State {
         (shown && self.player.song.as_ref().is_some_and(|s| s.playing)).then_some(now + 0.25)
     }
 
-    pub fn set_player(&mut self, song: Option<Song>, volume: Option<(f32, bool)>, now: f64) {
+    /// Returns whether it is another song, or plays on or stopped.
+    pub fn set_player(&mut self, song: Option<Song>, volume: Option<(f32, bool)>, now: f64) -> bool {
+        let same = |s: &Option<Song>| s.as_ref().map(|s| Song { at: 0.0, ..s.clone() });
+        let changed = same(&self.player.song) != same(&song);
         self.player = Player { song, volume, seen: now };
+        // The tiles do not move under anyone's eyes.
+        if self.layout.tabs[self.tab].key != "music" && self.view.done(now) {
+            self.arrange_tab("music");
+        }
+        changed
     }
 
     pub fn guide_page(&mut self, to: usize, now: f64) {
@@ -918,11 +931,31 @@ mod tests {
     }
 
     #[test]
+    fn what_is_open_comes_first_and_only_once() {
+        let titles = |s: &State| s.guide_rows().into_iter().map(|r| r.label).collect::<Vec<_>>();
+        for over in [false, true] {
+            let mut s = busy(over, false, false);
+            let (game, app) = ("G002", "Paint");
+            assert_eq!(titles(&s)[0], "Return to Game");
+            assert!(!titles(&s).contains(&game.into()), "it has a row already: {:?}", titles(&s));
+            s.take_effects();
+            s.input(Action::Activate, 6.0);
+            assert!(s.take_effects().contains(&Effect::Enter { window: 5, hide: true }), "the Guide button and A go back to the game");
+            // Over an app, that is what comes first. An app behind something else can still be gone to.
+            let mut s = busy(over, false, false);
+            s.live.open.remove(0);
+            s.live.front = over.then_some(6);
+            assert_eq!(titles(&s)[0], if over { "Return to App" } else { "Home" });
+            assert_eq!(titles(&s).contains(&app.into()), !over, "{:?}", titles(&s));
+        }
+    }
+
+    #[test]
     fn what_is_open_can_be_closed_from_the_guide() {
         let mut s = open(true);
         s.live.open = vec![Open { title: "Netflix".into(), app: true, windows: vec![4], ..Default::default() }, Open { title: "Portal 2".into(), windows: vec![5], ..Default::default() }];
         let names = |s: &State| s.guide_rows().iter().map(|r| format!("{} {}", r.label, r.value).trim().to_string()).take(4).collect::<Vec<_>>();
-        assert_eq!(names(&s), ["Home", "Return to Game Portal 2", "Close Game Portal 2", "Friends"], "an app that was not opened from here is left alone");
+        assert_eq!(names(&s), ["Return to Game Portal 2", "Home", "Close Game Portal 2", "Friends"], "an app that was not opened from here is left alone");
         s.live.front = Some(4);
         assert_eq!(names(&s)[3], "Close App Netflix");
         select(&mut s, "Close App", 6.0);

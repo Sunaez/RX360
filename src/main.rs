@@ -18,6 +18,7 @@ mod joining;
 mod keys;
 mod lang;
 mod library;
+mod liner;
 mod log;
 mod lists;
 mod looks;
@@ -40,6 +41,7 @@ mod saver;
 mod scene;
 mod screens;
 mod seats;
+mod setup;
 mod settings;
 mod shelf;
 mod shot;
@@ -99,6 +101,7 @@ pub enum Msg {
     Steam(Vec<accounts::Account>, Option<u64>),
     Gamer(gamer::Reply),
     Tube(tube::Event),
+    Liner(setup::Event),
     Update(update::Event),
     Xbox(xbox::work::Event),
     Ps2(ps2::work::Event),
@@ -303,8 +306,6 @@ struct App {
     pictures: HashMap<String, String>,
     proxy: EventLoopProxy<Msg>,
     sounds: mpsc::Sender<audio::Order>,
-    /// Whether controllers should steer the launcher.
-    live: Arc<AtomicBool>,
     pads: input::Shared,
     pacer: pace::Pacer,
     meter: pace::Meter,
@@ -315,6 +316,8 @@ struct App {
     /// A window for the Guide was made once already.
     practised: bool,
     main_focus: bool,
+    /// The dashboard has been in front, or waits in the background. What was in front before that was not left for it.
+    settled: bool,
     /// The dashboard is above everything, as RPCS3 is opening a window that is not for the user yet.
     covering: bool,
     overlay_focus: bool,
@@ -339,6 +342,8 @@ struct App {
     /// Since when the window's new place is waiting to be saved.
     placed: Option<f64>,
     media: mpsc::Sender<media::Ask>,
+    /// Whether it is asked what is playing.
+    watching: bool,
     startup: mpsc::Sender<platform::AtStart>,
     saver: saver::Saver,
     clock_due: f64,
@@ -785,7 +790,10 @@ impl App {
         let open = recall::running(&now.windows, &self.state.games, &self.state.apps, &mut self.launches, now.steam);
         let asking = self.launches.last().and_then(|l| recall::asking(&now.windows, l));
         let open = still_there(open, &self.state.live.open, &platform::held());
-        self.state.set_open(open, asking, now.elsewhere, t);
+        self.state.set_open(open, asking, now.front.is_some(), t);
+        if let Some(w) = now.front.filter(|_| self.settled) {
+            self.state.used(w);
+        }
     }
 
     /// Someone else is going to use the dashboard.
@@ -922,10 +930,81 @@ impl App {
     fn set_focus(&mut self, main: bool, overlay: bool) {
         let (had, has) = (self.main_focus || self.overlay_focus, main || overlay);
         (self.main_focus, self.overlay_focus) = (main, overlay);
-        self.live.store(has, Ordering::Relaxed);
+        self.settled |= main;
+        self.pads.tell_focus(has);
         if had != has {
             self.hold_games(has);
         }
+    }
+
+    /// The dashboard, or the Guide's own window, got the focus or lost it.
+    fn focused(&mut self, overlay: bool, f: bool) {
+        let had = if overlay { self.overlay_focus } else { self.main_focus };
+        if overlay { self.set_focus(self.main_focus, f) } else { self.set_focus(f, self.overlay_focus) }
+        // Switching to something else puts the Guide away.
+        if had && !f && self.state.guide.as_ref().is_some_and(|g| g.over_game == overlay) {
+            let now = self.now();
+            self.state.put_guide_away(false, now);
+        }
+        if f && !overlay && !had {
+            self.state.arrange();
+        }
+        // The app the user went to get may be there now.
+        if f && !overlay && !had && self.state.looking.is_some() {
+            scan_apps(self.dir.clone(), self.proxy.clone());
+        }
+        if f && !overlay && std::mem::take(&mut self.adding) {
+            self.find_own();
+            self.use_sounds();
+            self.restyle();
+        }
+    }
+
+    /// Windows says with a message when the focus comes and goes. One may be missing, or wrong by now, so this looks
+    /// for itself before anything depends on it. Returns whether that made a difference.
+    fn check_focus(&mut self) -> bool {
+        let Some(front) = platform::in_front_now().filter(|w| *w != 0) else { return false };
+        let Some(g) = &self.gfx else { return false };
+        let main = front == platform::handle(&g.main.window) && self.covering_window().is_none();
+        // Windows may leave the program in front that the Guide is over.
+        let guide = g.overlay.as_ref().is_some_and(|o| front == platform::handle(&o.window)) || self.overlay_focus && self.front.is_some_and(|f| f.window == front);
+        let wrong = [(true, self.overlay_focus, guide), (false, self.main_focus, main)].into_iter().filter(|(_, was, is)| was != is);
+        let mut any = false;
+        for (overlay, _, is) in wrong {
+            any = true;
+            note!(Info, "focus", "it was not as it was said to be"; window = if overlay { "the Guide" } else { "the dashboard" }, in_front = is);
+            self.focused(overlay, is);
+        }
+        any
+    }
+
+    /// Whether a press is for RX360. The Guide button always is.
+    fn has_pads(&self) -> bool {
+        self.pads.live() && (self.state.guide.as_ref().is_some_and(|g| g.over_game) || self.covering_window().is_none())
+    }
+
+    /// A game or app that lies over the dashboard, whoever has the keyboard. It is what the user sees.
+    fn covering_window(&self) -> Option<isize> {
+        let windows: Vec<isize> = self.state.live.open.iter().flat_map(|o| o.windows.iter().copied()).collect();
+        platform::covered_by(self.gfx.as_ref().map_or(0, |g| platform::handle(&g.main.window)), &windows)
+    }
+
+    /// Ask what is playing only while it can be seen: in the Guide, and around the music on the dashboard.
+    fn watch_song(&mut self) {
+        let on = self.state.guide.is_some() || self.main_focus && self.state.wants_song();
+        if on != self.watching {
+            self.watching = on;
+            let _ = self.media.send(media::Ask::Watch(on));
+        }
+    }
+
+    /// Tell the controllers which windows they are for.
+    fn share_windows(&self) {
+        let Some(g) = &self.gfx else { return };
+        self.pads.set_dashboard(platform::handle(&g.main.window));
+        let open = self.state.guide.as_ref().is_some_and(|g| g.over_game && g.closing.is_none());
+        let guide = g.overlay.as_ref().filter(|_| open).map(|o| (platform::handle(&o.window), self.front.map_or(0, |f| f.window)));
+        self.pads.set_guide(guide);
     }
 
     /// Whoever uses the Guide or the dashboard does not play at the same time. A game gets a moment to notice
@@ -987,6 +1066,8 @@ impl App {
     fn after(&mut self, el: &ActiveEventLoop) {
         self.cover();
         self.effects(el);
+        self.share_windows();
+        self.watch_song();
         self.busy.store(self.state.busy(), Ordering::Relaxed);
         self.redraw();
     }
@@ -1351,6 +1432,9 @@ impl App {
                     let _ = self.startup.send(platform::AtStart { background: s.startup, boot: s.boot, old_task });
                 }
                 Effect::TubeLook => check_tube(self.proxy.clone()),
+                Effect::GetLiner => self.away(|dir, proxy| setup::get(&liner::LINER, &dir, false, |e| proxy.send_event(Msg::Liner(e)).is_ok())),
+                Effect::GetTube { update } => self.away(move |dir, proxy| setup::get(&tube::TUBE, &dir, update, |e| proxy.send_event(Msg::Tube(tube::Event::Setup(e))).is_ok())),
+                Effect::FindApps => scan_apps(self.dir.clone(), self.proxy.clone()),
                 Effect::UpdateCheck => self.away(|_, proxy| drop(proxy.send_event(Msg::Update(update::check())))),
                 Effect::UpdateDownload(v) => self.away(move |dir, proxy| drop(proxy.send_event(Msg::Update(update::download(&dir.join("updates"), &v))))),
                 Effect::UpdateInstall(p) => {
@@ -1413,15 +1497,23 @@ impl App {
                 Effect::GuideShown { over_game } => {
                     // In place of what was over the game already, it is still over that game.
                     if !(over_game && self.overlay_focus) {
-                        self.front = platform::front().filter(|_| over_game);
+                        // What has the keyboard, and only if that is the dashboard itself, what lies over it.
+                        let ours = self.gfx.as_ref().map_or(0, |g| platform::handle(&g.main.window));
+                        let front = platform::front();
+                        let covering = self.covering_window();
+                        // installer/focus.ps1 reads this.
+                        note!(Debug, "guide", "it opens"; dashboard_covered = covering.is_some());
+                        let other = front.filter(|f| f.window != ours).or_else(|| covering.and_then(platform::place_of));
+                        self.front = other.or(front).filter(|_| over_game);
                     }
                     self.state.live.front = self.front.map(|f| f.window);
                     self.look(recall::now());
+                    if let Some(f) = self.front {
+                        self.state.used(f.window);
+                    }
                     self.set_clock();
-                    let _ = self.media.send(media::Ask::Watch(true));
+                    self.watch_song();
                     if over_game {
-                        // Even if Windows keeps the game in front, the controller belongs to the Guide now.
-                        self.live.store(true, Ordering::Relaxed);
                         if let Err(e) = self.open_overlay(el) {
                             note!(Error, "guide", "the Guide has no window over the game"; error = e);
                             self.state.guide = None;
@@ -1431,7 +1523,7 @@ impl App {
                     }
                 }
                 Effect::GuideGone { back_to_game } => {
-                    let _ = self.media.send(media::Ask::Watch(false));
+                    self.watch_song();
                     let front = self.front.take();
                     if back_to_game && let Some(f) = front {
                         self.let_go();
@@ -1788,6 +1880,7 @@ impl App {
         let now = self.now();
         self.state.tick(now);
         self.effects(el);
+        self.share_windows();
         self.paint(id);
     }
 
@@ -1985,8 +2078,19 @@ impl ApplicationHandler<Msg> for App {
 
     fn user_event(&mut self, el: &ActiveEventLoop, m: Msg) {
         match m {
-            Msg::Hotkey => self.act(Action::Guide, el),
+            Msg::Hotkey => {
+                self.check_focus();
+                self.act(Action::Guide, el);
+            }
             Msg::Pad(input::Event::Action(a, pad)) => {
+                let changed = self.check_focus();
+                // It may have been pressed just before another program came, or for one that lies over the dashboard.
+                if !matches!(a, Action::Guide | Action::Power) && !self.has_pads() {
+                    if changed {
+                        self.after(el);
+                    }
+                    return;
+                }
                 // Nothing happens in the Guide or on the dashboard of somebody else.
                 let now = self.now();
                 if self.state.pad_acts(pad, a, now) {
@@ -2032,7 +2136,9 @@ impl ApplicationHandler<Msg> for App {
                 // Now that the dashboard's own apps are among them.
                 art::use_saved(&self.dir.join("art"), &mut self.state.apps);
                 self.warm = true;
-                self.redraw();
+                let (now, in_front) = (self.now(), self.main_focus);
+                self.state.liner_ready(in_front, now);
+                self.after(el);
             }
             Msg::Icon(target, icon) => {
                 self.state.set_icon(&target, icon);
@@ -2127,9 +2233,15 @@ impl ApplicationHandler<Msg> for App {
                 self.state.chose_no_ps2_file();
                 self.state.chose_no_ps3_file();
             }
+            Msg::Liner(e) => {
+                let now = self.now();
+                self.state.liner_event(e, now);
+                self.after(el);
+            }
             Msg::Tube(e) => {
                 let now = self.now();
                 self.state.tube_event(e, now);
+                self.state.tube_ready(self.main_focus, now);
                 self.after(el);
             }
             Msg::Media((song, volume)) => {
@@ -2140,11 +2252,14 @@ impl ApplicationHandler<Msg> for App {
                     s
                 });
                 let now = self.now();
-                self.state.set_player(song, volume, now);
-                self.redraw();
+                // The Guide also shows how far it is.
+                if self.state.set_player(song, volume, now) || self.state.guide.is_some() {
+                    self.redraw();
+                }
             }
             Msg::Open(now) => {
                 self.look(now);
+                self.check_focus();
                 self.after(el);
             }
             Msg::Chosen(what, path, game) => {
@@ -2238,18 +2353,7 @@ impl ApplicationHandler<Msg> for App {
                 self.after(el);
             }
             WindowEvent::Focused(f) => {
-                let had = if overlay { self.overlay_focus } else { self.main_focus };
-                if overlay { self.set_focus(self.main_focus, f) } else { self.set_focus(f, self.overlay_focus) }
-                // Switching to something else puts the Guide away.
-                if had && !f && self.state.guide.as_ref().is_some_and(|g| g.over_game == overlay) {
-                    let now = self.now();
-                    self.state.put_guide_away(false, now);
-                }
-                if f && !overlay && std::mem::take(&mut self.adding) {
-                    self.find_own();
-                    self.use_sounds();
-                    self.restyle();
-                }
+                self.focused(overlay, f);
                 self.after(el);
             }
             WindowEvent::Occluded(o) if !overlay && !self.state.away => {
@@ -2539,8 +2643,7 @@ fn main() {
     let (screen, needs, own) = (settings.screen.clone(), render::Needs::of(&settings), proxy.clone());
     let early = std::thread::spawn(move || get_ready(&screen, needs, &own));
     let shared = input::Shared::default();
-    let live = shared.live.clone();
-    live.store(!background, Ordering::Relaxed);
+    shared.tell_focus(!background);
     let pad = proxy.clone();
     input::start(shared.clone(), move |e| pad.send_event(Msg::Pad(e)).is_ok());
     let press = proxy.clone();
@@ -2567,6 +2670,9 @@ fn main() {
         Ok(book) => state.book = book,
         Err(e) => problems.push(e),
     }
+    state.arrange();
+    // The first section may be one where the service that was used last is selected.
+    state.start_over(0.0);
     state.people = people;
     state.xbox.seen = xbox::work::Seen::of(&dir, &kept);
     state.xbox.kept = kept;
@@ -2608,7 +2714,6 @@ fn main() {
         state,
         proxy,
         sounds,
-        live,
         pads: shared,
         pacer: Default::default(),
         meter: Default::default(),
@@ -2616,6 +2721,7 @@ fn main() {
         hz: 60.0,
         warm: false,        practised: false,
         main_focus: !background,
+        settled: background,
         covering: false,
         overlay_focus: false,
         hold: None,
@@ -2629,6 +2735,7 @@ fn main() {
         adding: false,
         placed: None,
         media,
+        watching: false,
         startup,
         saver,
         clock_due: 0.0,

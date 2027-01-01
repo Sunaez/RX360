@@ -43,8 +43,8 @@ pub struct Now {
     pub windows: Vec<Seen>,
     /// The game Steam says is running, or 0.
     pub steam: u32,
-    /// Another program has the keyboard, rather than this one or the desktop.
-    pub elsewhere: bool,
+    /// The window that has the keyboard, if it is of another program, rather than of this one or the desktop.
+    pub front: Option<isize>,
 }
 
 /// A game may take this long to show its window, with an update or a launcher of its own first.
@@ -52,11 +52,16 @@ const STARTING: u64 = 300;
 
 const BROWSERS: &[&str] = &["chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "arc", "zen", "librewolf", "waterfox", "chromium", "iexplore"];
 
+/// Whether this is the name of a browser, such as Google Chrome.
+pub fn is_browser(name: &str) -> bool {
+    name.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| w == "edge" || BROWSERS.contains(&w))
+}
+
 /// Programs that can fill the screen, or start together with a game, without being one.
 const NOT_GAMES: &[&str] = &[
     // Films and music
     "vlc", "mpc-hc", "mpc-hc64", "mpc-be", "mpc-be64", "mpv", "potplayermini", "potplayermini64", "wmplayer", "microsoft.media.player", "kodi", "plex",
-    "plex htpc", "stremio", "stremio-shell-ng", "jellyfinmediaplayer", "spotify", "vacuumtube", "video.ui", "microsoft.photos", "photos",
+    "plex htpc", "stremio", "stremio-shell-ng", "jellyfinmediaplayer", "spotify", "liner", "applemusic", "vacuumtube", "video.ui", "microsoft.photos", "photos",
     // Stores and launchers
     "steam", "steamwebhelper", "gameoverlayui", "gameoverlayui64", "epicgameslauncher", "epicwebhelper", "eadesktop", "ealauncher", "origin", "upc",
     "ubisoftconnect", "uplaywebcore", "galaxyclient", "battle.net", "riotclientservices", "riotclientux", "riotclientuxrender", "playnite.desktopapp",
@@ -284,14 +289,14 @@ mod watch {
 
     pub fn now() -> Now {
         // SAFETY: no pointers but our own.
-        let elsewhere = unsafe {
+        let front = unsafe {
             let (w, mut pid) = (GetForegroundWindow(), 0);
             GetWindowThreadProcessId(w, &mut pid);
-            pid != 0 && pid != GetCurrentProcessId() && main_window(w).is_some()
+            main_window(w).filter(|_| pid != 0 && pid != GetCurrentProcessId()).map(|m| m.0 as isize)
         };
         // Steam writes this down itself, for whoever wants to know.
         let steam = windows_registry::CURRENT_USER.open(r"Software\Valve\Steam").and_then(|k| k.get_u32("RunningAppID")).unwrap_or(0);
-        Now { windows: open(), steam, elsewhere }
+        Now { windows: open(), steam, front }
     }
 
     /// The name Windows has for an app from the Store. Its window may belong to a program that only

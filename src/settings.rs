@@ -20,6 +20,7 @@ pub enum Page {
     Profile,
     Sound,
     Display,
+    Language,
     Access,
     Library,
     Launching,
@@ -28,6 +29,8 @@ pub enum Page {
     Xbox,
     Ps2,
     Ps3,
+    /// What there is to open in Steam. Its tile is with the apps.
+    Steam,
     /// The choices for one Xbox 360 game, and a profile to fill in. They have no tile.
     XboxGame,
     Ps2Game,
@@ -117,13 +120,26 @@ pub enum Item {
     Xbox(crate::xbox::menu::Row),
     Ps2(crate::ps2::menu::Row),
     Ps3(crate::ps3::menu::Row),
-    Exit,
+    /// One of the places in Steam.
+    Steam(usize),
 }
+
+/// The places in Steam: icon, name, what is there, and its address.
+const STEAM: [[&str; 4]; 6] = [
+    ["resume", "Open Steam", "Steam itself, with your whole library.", "steam://open/main"],
+    ["bag", "Game Store", "Look for new games, and what is cheaper now.", "steam://store"],
+    ["down", "Downloads", "What Steam is installing and updating now.", "steam://open/downloads"],
+    ["film", "Screenshots", "The screenshots you took in games with Steam.", "steam://open/screenshots"],
+    ["info", "Gaming News", "What is new in the games you have.", "steam://open/news"],
+    ["gear", "Steam Settings", "The settings of Steam itself, such as where games are installed.", "steam://open/settings"],
+];
 
 impl Page {
     #[cfg(test)]
-    pub const ALL: [Page; 12] =
-        [Page::Personalise, Page::Profile, Page::Sound, Page::Display, Page::Access, Page::Library, Page::Xbox, Page::Ps2, Page::Ps3, Page::Launching, Page::Startup, Page::System];
+    pub const ALL: [Page; 14] = [
+        Page::Personalise, Page::Profile, Page::Sound, Page::Display, Page::Language, Page::Library, Page::Xbox, Page::Ps2, Page::Ps3, Page::Launching, Page::Startup, Page::Access,
+        Page::System, Page::Steam,
+    ];
 
     pub fn title(self) -> &'static str {
         match self {
@@ -131,7 +147,8 @@ impl Page {
             Page::Profile => "profile",
             Page::Sound => "sounds",
             Page::Display => "display",
-            Page::Access => "language & accessibility",
+            Page::Language => "language",
+            Page::Access => "accessibility",
             Page::Library => "games & apps",
             Page::Launching => "launching",
             Page::Startup => "start-up",
@@ -139,6 +156,7 @@ impl Page {
             Page::Xbox => "xbox 360 games",
             Page::Ps2 => "ps2 games",
             Page::Ps3 => "ps3 games",
+            Page::Steam => "steam",
             Page::XboxGame | Page::Ps2Game | Page::Ps3Game => "",
             Page::XboxProfile => "xbox 360 profile",
             Page::NewPerson => "new profile",
@@ -155,11 +173,13 @@ impl Page {
             Page::Profile => &[GamerPicture, Gamertag, SteamAccount, UseSteam, SteamProfile, Friends, People, AutoSignIn, Export, Import],
             Page::Sound => &[SoundSet, Volume, Sounds, Listen, OwnSounds],
             Page::Display => &[Fullscreen, Screen, Clock, Date, Buttons, StartIn, Notices, Meter],
-            Page::Access => &[Language, TextSize, Contrast, Motion, AddLanguage],
+            Page::Language => &[Language, AddLanguage],
+            Page::Access => &[TextSize, Contrast, Motion],
             Page::Library => &[Artwork, GridKey, AddGame, AddApp, XboxGames, Ps2Games, Ps3Games, Hidden, ClearRecent, Rescan],
             Page::Launching => &[LaunchScreen, Hide, Pause, ComeBack, Sites],
             Page::Startup => &[Startup, Boot],
-            Page::System => &[DataFolder, Website, About, Update, AutoUpdate, LogFolder, Report, Uninstall, Exit],
+            Page::System => &[DataFolder, Website, About, Update, AutoUpdate, LogFolder, Report, Uninstall],
+            Page::Steam => &[Steam(0), Steam(1), Steam(2), Steam(3), Steam(4), Steam(5)],
             Page::Xbox => crate::xbox::menu::ALL_GAMES,
             Page::XboxGame => crate::xbox::menu::ONE_GAME,
             Page::Ps2 => crate::ps2::menu::ALL_GAMES,
@@ -378,7 +398,10 @@ impl State {
             Item::Xbox(r) => return self.show_xbox(r),
             Item::Ps2(r) => return self.show_ps2(r),
             Item::Ps3(r) => return self.show_ps3(r),
-            Item::Exit => ("power", "Exit", none(), "Turns the launcher off. The Guide button does nothing until it is started again."),
+            Item::Steam(n) => {
+                let [icon, label, help, _] = STEAM[n];
+                (icon, label, none(), help)
+            }
         };
         use Item::*;
         let steps = matches!(
@@ -584,7 +607,7 @@ impl State {
             Item::DataFolder => self.run(TileAction::DataFolder, now),
             Item::Website => self.run(TileAction::Open(WEBSITE.into()), now),
             Item::About => self.run(TileAction::About, now),
-            Item::Exit => self.run(TileAction::Exit, now),
+            Item::Steam(n) => self.run(TileAction::Open(STEAM[n][3].into()), now),
             Item::Update => self.update_row(now),
             Item::LogFolder => self.fx.push(Effect::LogFolder),
             Item::Report => self.fx.push(Effect::Report),
@@ -688,7 +711,7 @@ mod tests {
             s.input(Action::Back, 2.0);
             assert!(s.screens.is_empty());
         }
-        assert_eq!(found, Page::ALL, "and each has its own tile");
+        assert_eq!(found, Page::ALL[..13], "and each has its own tile");
     }
 
     /// People made their own from the one that came with 0.5.

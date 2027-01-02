@@ -12,7 +12,7 @@ use super::{
 };
 use crate::{
     achievements::Achievement,
-    emu::own,
+    emu::{get, own},
     library::Game,
     note,
 };
@@ -152,6 +152,12 @@ pub fn run(dir: &Path, kept: &Kept, ask: Ask, send: impl Fn(Event) -> bool) {
                 xenia::tidy(dir, kept);
             }
             look(dir, kept, &send);
+        }
+        Ask::Own(own::Ask::Install) => {
+            // Nothing of it is touched, but another Xenia could change it in a way that the one before cannot read.
+            let back_up = || xenia::back_up(dir, &xenia::data(dir).join("content"), "before-another-version").map(drop);
+            let newest = get::latest(&xenia::XENIA.on_github, &get::Sites::default());
+            send(Event::Own(own::install(&xenia::XENIA, &xenia::builds(dir), kept.build.as_deref(), newest, back_up, |_| Ok(()), |n| _ = send(Event::Own(own::Event::Loading(n))))));
         }
         Ask::Own(a) => {
             let in_use = |exe: &Path| xenia::find(dir, kept).is_some_and(|h| h.exe == exe);

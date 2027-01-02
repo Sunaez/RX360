@@ -29,12 +29,12 @@ Every version, with its notes, is on the [Releases](https://github.com/Sunaez/RX
 | To | Do this |
 |---|---|
 | Change the shortcuts, or repair it | Windows Settings > Apps > Installed apps > RX360 > Modify |
-| Update it | get the newer version when RX360 says there is one, or under Settings > System > Check for updates, and run its installer |
+| Update it | choose Install it for me when RX360 says there is a newer version, or go to Settings > System > Check for updates |
 | Uninstall it | Settings > System > Uninstall RX360, or Windows Settings > Apps > Installed apps |
 
 RX360 looks for a newer version on GitHub each time it is started, and when the dashboard is opened again an hour
-or more after the last look. It only tells you and opens the page where you get it. You can turn this off under Settings >
-System > Check automatically. Your shortcuts and settings stay when you run the installer of a newer version. To go back to an older version,
+or more after the last look. It asks before it installs anything, and can also open the page where you get it. You can turn this off
+under Settings > System > Check automatically. Your shortcuts and settings stay. To go back to an older version,
 uninstall first, because the installer refuses to replace a newer one.
 
 Uninstalling keeps your settings, pins and pictures. To remove them too, delete the folder `%APPDATA%\RX360`.
@@ -48,18 +48,24 @@ The files are not signed, because that needs a paid certificate, so Windows does
 warn about them. Version 0.6.1 was stopped by Microsoft Defender as `Behavior:Win32/Execution.A!ml`, which is a
 guess by a computer model from what a program does. Versions from 0.6.2 on do not do the things most like it:
 
-- It **downloads no programs and runs no installers**. For a newer RX360, for Xenia, PCSX2 and RPCS3, and for YouTube and Liner it
-  only opens their download pages in your browser, and you get them yourself. RX360 never starts hidden commands.
+- It downloads a program and runs an installer **only after you choose Install it for me**: for a newer RX360, for Xenia, PCSX2 and
+  RPCS3, and for YouTube and Liner. They come from their own pages on GitHub over a secure connection, and are checked against the
+  checksum published there. RX360 never starts hidden commands.
 - It **never changes what starts with Windows** unless you say so, and then only through the ordinary list
   of startup apps in Task Manager.
 - It does not read Windows' record of the programs you open, and does not make up key presses.
 - The installer only copies the program and makes the shortcuts.
 - Xenia, PCSX2 and RPCS3 are not made or checked by RX360. They run with your user's rights, and only when you play a game
-  for their console. RX360 looks for them by name in your downloads and a few other folders, and asks before it uses one.
+  for their console. RX360 looks for them by name in your downloads and a few other folders, and asks before it uses or installs one.
 - It ends another program only if you choose "End it now", after that program did not close when asked.
 - It turns off or restarts the PC only if you choose that in the power menu and confirm it.
 - It does not ask for administrator rights, and takes the controller and DirectX 12 libraries only from the
   Windows folder.
+
+**Microsoft Defender may still show an alert.** It sometimes takes RX360 for malware: on download, or around the time that it installs
+something. Names that end in `!ml` are guesses by a computer model. We have seen them for several versions, on some PCs and not on
+others, and cannot promise that they stop. If you would rather not risk it, choose Open the download page wherever RX360 offers to
+install something, and get it yourself.
 
 What it does do: read which games and apps are installed and which windows are open, listen for the controller
 and Ctrl+Alt+G, start what you choose, and fetch pictures and names from Steam, SteamGridDB, Microsoft and
@@ -167,14 +173,14 @@ All of this can be changed under Settings > Launching.
 ## Xbox 360 games
 
 Xbox 360 games are in My Games like all others, and start with one press of A. They are played with
-[Xenia Canary](https://github.com/xenia-canary/xenia-canary), a free program by other people that you
-get yourself. RX360 has no games and does not help to find any: use copies of your own discs and downloads.
+[Xenia Canary](https://github.com/xenia-canary/xenia-canary), a free program by other people that
+RX360 can install for you. RX360 has no games and does not help to find any: use copies of your own discs and downloads.
 
 1. **Say where they are**: Add a game > Xbox 360 games, or Settings > Xbox 360 > Folders with games. ISO files, folders
    with a `default.xex`, downloads of the console, and ZAR archives work. Names, covers and pictures come by themselves.
-2. **Press A on a game.** The first time, RX360 looks for Xenia on your PC. If it is not there, it opens [Xenia's download
-   page](https://github.com/xenia-canary/xenia-canary/releases/latest): get the file for Windows, unpack it into a folder that
-   can stay, and go back to RX360, which finds it. Your Xbox 360 profile is made by itself, so there is nothing else to fill in.
+2. **Press A on a game.** The first time, RX360 looks for Xenia on your PC. If it is not there, RX360 can install it. Or
+   get the file for Windows from [Xenia's download page](https://github.com/xenia-canary/xenia-canary/releases/latest), unpack it
+   into a folder that can stay, and go back to RX360, which finds it. Your Xbox 360 profile is made by itself, so there is nothing else to fill in.
 3. From then on, A starts the game at once.
 
 - **One profile.** Everyone with a profile in RX360 gets an Xbox 360 profile to match, with the same name if it is
@@ -202,10 +208,10 @@ get yourself. RX360 has no games and does not help to find any: use copies of yo
   frame rate, for all games or for one.
 - **Safer settings.** If a game stops right after it started, RX360 offers to try again with settings that are slower
   but work more often. Not every game works in Xenia yet.
-- **Updates.** RX360 does not update Xenia. Get a newer one from its page and unpack it into a folder of its own, then choose
-  Settings > Xbox 360 > Xenia. RX360 copies the profiles before it uses it. If games run worse afterwards, Go back to the
-  version before undoes it, as long as you keep the old folder.
-- **If Xenia goes missing**, because it was deleted or moved, RX360 looks for it again and otherwise opens its page. Your saved
+- **Updates.** RX360 does not update Xenia by itself. Settings > Xbox 360 > Xenia installs the newest one, or uses one that you
+  unpacked. RX360 copies the profiles before that. If games run worse afterwards, Go back to the version before undoes it. Keep the
+  old folder if you unpacked it yourself.
+- **If Xenia goes missing**, because it was deleted or moved, RX360 looks for it again and otherwise offers to install it. Your saved
   games are not in its folder, so they stay.
 - **Your own Xenia.** If you have Xenia Canary set up already, Use my own Xenia plays with that one, its profiles and its
   saved games. RX360 does not change its settings file.
@@ -227,9 +233,9 @@ has no games and no BIOS, and does not help to find any: use copies of your own 
 
 1. **Say where they are**: Add a game > PS2 games. Folders you have for Xbox 360 games are looked through as well. ISO,
    CHD, CSO, ZSO, BIN, IMG and MDF files work. Names and covers come by themselves.
-2. **Press A on a game.** The first time, RX360 looks for PCSX2 on your PC. If it is not there, it opens [PCSX2's download
-   page](https://github.com/PCSX2/pcsx2/releases/latest): get the file for Windows that ends in `.7z`, unpack it, and go back to
-   RX360, which finds it and makes a copy of it for itself. Then it looks for the BIOS of your PS2 on this PC. Only if there is none does it ask for that file. [How to copy
+2. **Press A on a game.** The first time, RX360 looks for PCSX2 on your PC. If it is not there, RX360 can install it. Or
+   get the file for Windows that ends in `.7z` from [PCSX2's download page](https://github.com/PCSX2/pcsx2/releases/latest), unpack
+   it, and go back to RX360, which finds it and makes a copy of it for itself. Then it looks for the BIOS of your PS2 on this PC. Only if there is none does it ask for that file. [How to copy
    it](https://pcsx2.net/docs/setup/bios/) from your console is explained by PCSX2.
 3. From then on, A starts the game at once.
 
@@ -240,7 +246,7 @@ has no games and no BIOS, and does not help to find any: use copies of your own 
 - **Nothing of PCSX2 to click away.** RX360 hides its windows and messages, and says what matters in its own words.
 - **Saved games.** Everyone with a profile has memory cards of their own, ready to use. Closing a game waits until it has
   finished saving. Under Settings > PS2 > Saved games you can bring along a card from another PCSX2.
-- **Updates.** Get a newer PCSX2 from its page, then choose Settings > PS2 > PCSX2. The version before is kept. Or use your own
+- **Updates.** Settings > PS2 > PCSX2 installs the newest one, or uses one that you unpacked. The version before is kept. Or use your own
   PCSX2 with its settings and saved games, which RX360 leaves as it is.
 
 PCSX2 needs Windows 10 or newer, a processor with SSE 4.1, a graphics card with DirectX 11, 12, OpenGL or Vulkan, and
@@ -248,15 +254,15 @@ PCSX2 needs Windows 10 or newer, a processor with SSE 4.1, a graphics card with 
 
 ## PS3 games
 
-PS3 games work the same way, with [RPCS3](https://github.com/RPCS3/rpcs3), a free program by other people that you get
-yourself. RX360 has no games, no keys and nothing of Sony's: use copies of your own discs.
+PS3 games work the same way, with [RPCS3](https://github.com/RPCS3/rpcs3), a free program by other people that RX360
+can install for you. RX360 has no games, no keys and nothing of Sony's: use copies of your own discs.
 
 1. **Say where they are**: Add a game > PS3 games. Folders you have for other consoles are looked through as well. A game is a
    folder with `PS3_GAME` in it, or an ISO file. An ISO that is still locked needs the key of your disc beside it, with the
    same name and the ending `.dkey`. [RPCS3's guide](https://rpcs3.net/quickstart) tells how to copy a disc.
-2. **Press A on a game.** The first time, RX360 looks for RPCS3 on your PC. If it is not there, it opens [RPCS3's download
-   page](https://github.com/RPCS3/rpcs3-binaries-win/releases/latest): get the `.7z` file, unpack it into a folder that can stay,
-   and go back to RX360, which finds it. Then it asks for one file: the console's own software, which Sony gives away. RX360 opens Sony's page, finds the file in your downloads and puts it in place.
+2. **Press A on a game.** The first time, RX360 looks for RPCS3 on your PC. If it is not there, RX360 can install it. Or
+   get the `.7z` file from [RPCS3's download page](https://github.com/RPCS3/rpcs3-binaries-win/releases/latest), unpack it into a
+   folder that can stay, and go back to RX360, which finds it. Then it asks for one file: the console's own software, which Sony gives away. RX360 opens Sony's page, finds the file in your downloads and puts it in place.
 3. **The first start of each game takes a few minutes**, while it is made ready for your PC. RX360 shows how far it is, and
    you can stop and go on later. From then on the game starts quickly.
 
@@ -267,8 +273,8 @@ yourself. RX360 has no games, no keys and nothing of Sony's: use copies of your 
 - **Nothing of RPCS3 to click away.** RX360 hides its windows and messages, and says what matters in its own words.
 - **Saved games.** Everyone with a profile has their own. Settings > PS3 > Saved games brings some along from another RPCS3.
 - **Trophies** are in [Achievements](#achievements), next to those of your other games. RX360 tells you when you unlock one.
-- **Updates.** Get a newer RPCS3 from its page, then choose Settings > PS3 > RPCS3. You can go back as long as you keep the old
-  folder. Or use your own RPCS3 with its settings and saved games, which RX360 leaves as it is.
+- **Updates.** Settings > PS3 > RPCS3 installs the newest one, or uses one that you unpacked. You can go back to the version
+  before, as long as you keep its folder if you unpacked it yourself. Or use your own RPCS3 with its settings and saved games, which RX360 leaves as it is.
 
 The PS3 is hard on a PC. RPCS3 needs Windows 10 or newer, a graphics card with Vulkan, and
 [Microsoft's Visual C++ Redistributable](https://aka.ms/vc14/vc_redist.x64.exe). A processor with six or more cores is a good
@@ -279,11 +285,11 @@ the PlayStation Store are not supported yet.
 
 The YouTube tile opens [VacuumTube](https://github.com/shy1132/VacuumTube), which shows YouTube's
 television layout and works with a controller. It is a separate program by shy1132 under the MIT licence.
-RX360 does not contain, download or install it. If you do not have it, pressing the tile offers its download page on GitHub.
-Choose `VacuumTube-Setup.exe` there, about 240 MB, install it, and press the tile again. You can also choose YouTube's website.
+RX360 does not contain it. If you do not have it, pressing the tile offers to install it, about 240 MB. Or open its download page,
+choose `VacuumTube-Setup.exe` there, install it, and press the tile again. You can also choose YouTube's website.
 
-If you have it, RX360 looks for a newer version each time it starts. If there is one, pressing the tile offers the download page
-again. You can also keep the one you have, or skip that version. You uninstall it in Windows Settings > Apps.
+If you have it, RX360 looks for a newer version each time it starts. If there is one, pressing the tile offers to install
+it. You can also keep the one you have, or skip that version. You uninstall it in Windows Settings > Apps.
 
 ## Music
 
@@ -292,7 +298,7 @@ X on it and choose Use Another App Here.
 
 [Liner](https://github.com/tryliner/desktop) is a music player with lyrics that plays from YouTube Music. It is a separate
 program by the Liner project, free for personal use, and needs a Liner account. If you do not have it, pressing its tile offers
-its download page on GitHub. Choose `Liner-Setup` there, about 160 MB, install it, and press the tile again. After that Liner
+to install it, about 160 MB. Or open its download page, choose `Liner-Setup` there, install it, and press the tile again. After that Liner
 keeps itself up to date, and you uninstall it in Windows Settings > Apps.
 RX360 does not contain it or its logo. Its pages say nothing about working with a controller.
 
@@ -555,7 +561,7 @@ Versions before 0.4.1 were called Metro360; their folder is moved here the first
   `backups`, and the rest in `data`.
 - `rpcs3` holds everything about PS3 games: **your saved games in `data\dev_hdd0\home`**, copies of
   them in `backups`, and what games were made ready with in `cache`, which can be deleted but then takes time again.
-- Versions of Xenia and RPCS3 that RX360 0.9.5 and older downloaded are in `builds` there, and go on working.
+- Versions of Xenia and RPCS3 that RX360 installed are in `builds` there.
 - `exports` holds the profiles you saved to a file.
 - `logs` holds what RX360 did and what went wrong, see below.
 
@@ -593,7 +599,7 @@ From Linux: `rustup target add x86_64-pc-windows-gnu`, install mingw-w64, then
 The installer is made on Linux, with `wixl` and `msitools`: `installer/build.sh rx360.exe RX360.msi`.
 
 `cargo test` runs the tests. Some more need the network or files, and are run by name with `-- --ignored`: `the_real_ones`
-finds Xenia, PCSX2 and RPCS3 in your downloads and checks that RX360 still understands them, which is worth doing before a release. `rx360 --shot out.png "rb rb"` draws a scene to a file without a window,
+finds Xenia, PCSX2 and RPCS3 in your downloads, installs the newest ones, and checks that RX360 still understands them, which is worth doing before a release. `rx360 --shot out.png "rb rb"` draws a scene to a file without a window,
 and `rx360 --bench 540` times frames against a 540 Hz screen.
 
 ### Making a release
@@ -627,7 +633,7 @@ Merging one of them releases a new version like any other change.
 | `accounts.rs` | whose Steam account it is, and the form for a new profile |
 | `pack.rs` | a profile as one file, for another PC |
 | `friends.rs` | Steam friends |
-| `tube.rs`, `liner.rs` | YouTube through VacuumTube; Liner |
+| `tube.rs`, `liner.rs`, `setup.rs` | YouTube through VacuumTube; Liner; installing both |
 | `scene.rs`, `screens.rs` | state and time to quads and text |
 | `render.rs`, `common.wgsl`, `shader.wgsl`, `pattern.wgsl` | draws them with wgpu; the patterns behind them have a shader of their own |
 | `images.rs`, `brands.rs` | decodes pictures on worker threads; service logos |
@@ -642,42 +648,43 @@ Merging one of them releases a new version like any other change.
 | `log.rs`, `report.rs` | what happened, one line at a time; one file with what helps to find a mistake |
 | `xbox/title.rs`, `xbox/library.rs`, `xbox/names.rs` | what a file with an Xbox 360 game says about itself; the list of games; their names |
 | `xbox/config.rs`, `xbox/wiki.rs`, `xbox/pages.rs` | which settings a game is started with; reading A1eNaz's list |
-| `xbox/profile.rs`, `xbox/xenia.rs` | making Xbox 360 profiles; using the Xenia of the user |
+| `xbox/profile.rs`, `xbox/xenia.rs` | making Xbox 360 profiles; finding and using Xenia |
 | `xbox/signin.rs` | hearing a game ask who is playing, and filling in Xenia's window for that |
 | `xbox/gpd.rs` | the achievements that Xbox 360 games write down |
 | `xbox/menu.rs`, `xbox/work.rs` | the questions and menus for these games; the slow parts, on other threads |
 | `ps2/disc.rs`, `ps2/library.rs`, `ps2/names.rs` | which game is on a disc; the list of games; their names |
 | `ps2/bios.rs`, `ps2/card.rs`, `ps2/codes.rs` | finding the BIOS; memory cards; 60 fps and other codes |
-| `ps2/config.rs`, `ps2/pcsx2.rs` | the settings PCSX2 is started with; using the one of the user |
+| `ps2/config.rs`, `ps2/pcsx2.rs` | the settings PCSX2 is started with; finding and using it |
 | `ps2/menu.rs`, `ps2/work.rs` | the questions and menus for these games; the slow parts, on other threads |
 | `ps3/disc.rs`, `ps3/library.rs`, `ps3/sony.rs` | which game is on a disc; the list of games; the file from Sony, and updates |
 | `ps3/codes.rs`, `ps3/lists.rs` | 60 fps and other codes; what RPCS3's people know about each game |
-| `ps3/config.rs`, `ps3/rpcs3.rs` | the settings RPCS3 is started with; using the one of the user |
+| `ps3/config.rs`, `ps3/rpcs3.rs` | the settings RPCS3 is started with; finding and using it |
 | `ps3/menu.rs`, `ps3/work.rs` | the questions and menus for these games; the slow parts, on other threads |
-| `emu/own.rs`, `emu/files.rs`, `emu/cover.rs` | finding an emulator, or opening its page; copying saved games; hiding its windows and messages |
+| `emu/own.rs`, `emu/get.rs` | finding or installing an emulator, or opening its page; getting a program from GitHub |
+| `emu/files.rs`, `emu/cover.rs` | copying saved games; hiding windows and messages of an emulator |
 | `audio.rs`, `platform.rs`, `main.rs` | sounds, Windows calls, window |
 
 ## Credits
 
 - [DashX360](https://github.com/ZivvoZ/dashx360) by zivvoz: the layout, timings and focus rules followed here.
-- [VacuumTube](https://github.com/shy1132/VacuumTube) by shy1132, MIT licence: YouTube. You
-  download it yourself if you want it.
+- [VacuumTube](https://github.com/shy1132/VacuumTube) by shy1132, MIT licence: YouTube. It
+  is downloaded on your PC if you want it.
 - [Liner](https://github.com/tryliner/desktop) by the Liner project, free for personal use under a licence of its own: music.
-  You download it yourself if you want it.
+  It is downloaded on your PC if you want it.
 - [Simple Icons](https://simpleicons.org), CC0: the logos of services.
 - [Tabler Icons](https://tabler.io/icons), MIT licence, copyright (c) 2020-2026 Paweł Kuna: the Disney+ logo.
 - Sounds: [KDE Ocean](https://invent.kde.org/plasma/ocean-sound-theme) (CC BY-SA 4.0), [Ubuntu Yaru](https://github.com/ubuntu/yaru) (CC BY-SA 4.0) and Android (Apache 2.0).
 - Artwork from Steam and [SteamGridDB](https://www.steamgriddb.com), and gamer pictures from Xbox and Steam, downloaded on your PC.
-- [Xenia Canary](https://github.com/xenia-canary/xenia-canary) by the Xenia project, BSD licence: playing Xbox 360 games. You
-  download it yourself if you want it.
+- [Xenia Canary](https://github.com/xenia-canary/xenia-canary) by the Xenia project, BSD licence: playing Xbox 360 games. It
+  is downloaded on your PC if you want it.
 - [Xenia-Game-Settings](https://github.com/A1eNaz/Xenia-Game-Settings) by A1eNaz and contributors: the optimised settings,
   read from its wiki on your PC.
 - [x360db](https://github.com/xenia-manager/x360db): the numbers, names and pictures of Xbox 360 games, and their gamer pictures.
-- [PCSX2](https://github.com/PCSX2/pcsx2) by the PCSX2 team, GPL 3.0 or later: playing PS2 games. You download it yourself
+- [PCSX2](https://github.com/PCSX2/pcsx2) by the PCSX2 team, GPL 3.0 or later: playing PS2 games. It is downloaded on your PC
   if you want it.
 - [ps2-covers](https://github.com/xlenore/ps2-covers) by xlenore and contributors: pictures of PS2 games.
 - [RPCS3](https://github.com/RPCS3/rpcs3) by the RPCS3 team, GPL 2.0: playing PS3 games, with its lists of settings, codes and
-  tested games. You download it yourself if you want it.
+  tested games. It is downloaded on your PC if you want it.
 - [GameTDB](https://www.gametdb.com) and its contributors: pictures of PS3 games.
 
 RX360's own code is under the [MIT licence](LICENSE). The sounds, logos and other work above keep their own

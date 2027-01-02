@@ -12,7 +12,7 @@ use super::{
 use crate::{
     emu::{
         cover::{self, Say, Veil},
-        own,
+        get, own,
     },
     library::Game,
     note,
@@ -168,6 +168,11 @@ pub fn run(dir: &Path, kept: &Kept, ask: Ask, pc: Pc, send: impl Fn(Event) -> bo
             bios::look(&pcsx2::places(dir, kept, &mine), &pcsx2::bioses(dir));
             let cards = if kept.taken { 0 } else { take(dir, &who) };
             send(Event::Looked { bios: pcsx2::regions(dir), cards });
+        }
+        Ask::Own(own::Ask::Install) => {
+            let back_up = || pcsx2::back_up(dir, "before-another-version").map(drop);
+            let newest = get::latest(&pcsx2::PCSX2.on_github, &get::Sites::default());
+            send(Event::Own(own::install(&pcsx2::PCSX2, &pcsx2::builds(dir), kept.build.as_deref(), newest, back_up, pcsx2::settle, |n| _ = send(Event::Own(own::Event::Loading(n))))));
         }
         Ask::Own(a) => {
             send(Event::Own(own::work(&pcsx2::PCSX2, a, |exe| pcsx2::in_use(dir, kept, exe), pcsx2::has_own, |exe| pcsx2::take(dir, exe))));

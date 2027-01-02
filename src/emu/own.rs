@@ -1,6 +1,7 @@
-//! The emulators, which the user gets themselves. RX360 opens the page they are published on, finds the program once it is
-//! unpacked, and asks whether to use it. It never downloads, unpacks or updates one.
+//! The emulators. After a yes RX360 gets one from the page it is published on. Or it opens that page, finds the program
+//! once the user has unpacked it, and asks whether to use it. It never gets a newer one by itself.
 use crate::{
+    emu::get::{self, Release},
     lists::{Answer, File, Question},
     note,
     state::{Effect, State, What},
@@ -20,6 +21,8 @@ pub struct Program {
     pub page: &'static str,
     /// Where the log says things about it.
     pub area: &'static str,
+    /// Its file there.
+    pub on_github: get::Program,
     /// Whether RX360 can use this one.
     pub good: fn(&Path) -> bool,
 }
@@ -63,6 +66,8 @@ impl Console {
 /// What the answers to the questions about them do.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Way {
+    /// Download and unpack the newest one.
+    Install,
     /// Open its download page.
     Page,
     Choose,
@@ -79,6 +84,8 @@ pub enum Way {
 pub enum Ask {
     /// Look where people unpack and install things.
     Seek,
+    /// Get the newest one, and use it with the settings and saved games of RX360.
+    Install,
     /// Use this one, with the settings and saved games of RX360. `sure`: also if it has some of its own.
     Take { exe: PathBuf, sure: bool },
 }
@@ -89,6 +96,12 @@ pub enum Event {
     Sought(Option<PathBuf>),
     /// It has saved games of its own.
     HasOwn(PathBuf),
+    /// So much of the download is here, in hundredths.
+    Loading(u8),
+    /// The one that is used already is the newest.
+    Newest,
+    /// It was not got, and why.
+    Failed(String),
     /// It can be used. This is what `build` is from now on.
     Ready(String),
     /// It cannot, and why.
@@ -104,6 +117,8 @@ pub struct Hunt {
     /// They went to the download page. What is new when they come back is offered.
     page_open: bool,
     taking: bool,
+    /// It is being installed, and so much of it is here, in hundredths.
+    pub getting: Option<u8>,
     /// The one being chosen keeps its own settings and saved games.
     pub as_it_is: bool,
     /// It has just come, so what else is missing is asked for now.
@@ -112,7 +127,7 @@ pub struct Hunt {
 
 impl Hunt {
     pub fn busy(&self) -> bool {
-        self.looking && self.ask || self.taking
+        self.looking && self.ask || self.taking || self.getting.is_some()
     }
 }
 
@@ -143,6 +158,7 @@ pub fn shown(build: Option<&str>) -> String {
 /// What the row in the settings says of it. `ours`: whether RX360 keeps the settings and saved games, if there is one.
 pub fn state(h: &Hunt, ours: Option<bool>, build: Option<&str>) -> String {
     match ours {
+        _ if h.getting.is_some() => format!("{} %", h.getting.unwrap_or_default()),
         _ if h.busy() => t!("One moment"),
         None => t!("Not here yet"),
         Some(false) => t!("My own"),
@@ -202,6 +218,8 @@ pub fn work(p: &Program, ask: Ask, in_use: impl Fn(&Path) -> bool, has_own: impl
             note!(Info, p.area, "looked for the program on this PC"; of_that_name = all.len(), newest = found.map_or("none".into(), |f| f.display().to_string()));
             Event::Sought(found.filter(|f| !in_use(f)).cloned())
         }
+        // See install.
+        Ask::Install => Event::Failed(String::new()),
         Ask::Take { exe, .. } if !(p.good)(&exe) => {
             note!(Warn, p.area, "that is no program that RX360 can use"; program = exe.display());
             Event::Not(t!("That is no {} that RX360 can use", p.name))
@@ -218,6 +236,48 @@ pub fn work(p: &Program, ask: Ask, in_use: impl Fn(&Path) -> bool, has_own: impl
             }
         },
     }
+}
+
+/// Get the newest one and put it in `builds`, unless it is there. `here` is the one in use. `back_up` copies the saved games
+/// first, and `ready` puts in the folder what it needs there.
+pub fn install(p: &Program, builds: &Path, here: Option<&str>, newest: Result<Release, String>, back_up: impl FnOnce() -> Result<(), String>, ready: impl Fn(&Path) -> std::io::Result<()>, progress: impl Fn(u8)) -> Event {
+    let go = || {
+        let r = newest?;
+        let (new, at) = (builds.join(format!("{}.new", r.tag)), builds.join(&r.tag));
+        let there = (p.good)(&at.join(p.file));
+        note!(Info, p.area, "looked for the newest version"; newest = r.tag, here = here.unwrap_or("none"), there = there);
+        if there {
+            return Ok(if here == Some(&r.tag) { Event::Newest } else { Event::Ready(r.tag) });
+        }
+        let archive = get::download(&p.on_github, &r, get::in_hundred(progress))?;
+        back_up()?;
+        let words = |e: std::io::Error| e.to_string();
+        let _ = fs::remove_dir_all(&new);
+        let unpacked = || {
+            fs::create_dir_all(&new).map_err(words)?;
+            let files = get::unpack(&archive, &new)?;
+            let exe = new.join(p.file);
+            if !exe.is_file() {
+                return Err(t!("It is gone again. Microsoft Defender may have blocked it."));
+            }
+            if !(p.good)(&exe) {
+                return Err(t!("That is no {} that RX360 can use", p.name));
+            }
+            ready(&new).map_err(words)?;
+            if at.exists() {
+                fs::remove_dir_all(&at).map_err(words)?;
+            }
+            fs::rename(&new, &at).map_err(words)?;
+            note!(Info, p.area, "unpacked the newest version"; version = r.tag, files = files);
+            Ok(())
+        };
+        unpacked().inspect_err(|_| drop(fs::remove_dir_all(&new)))?;
+        Ok(Event::Ready(r.tag))
+    };
+    go().unwrap_or_else(|why: String| {
+        note!(Error, p.area, "it was not installed"; why = why);
+        Event::Failed(why)
+    })
 }
 
 /// A path that fits into a question.
@@ -254,28 +314,39 @@ impl State {
 
     /// There is none. Perhaps it is on this PC already, and otherwise the user is told where to get it.
     pub(crate) fn need_emulator(&mut self, c: Console, now: f64) {
+        if self.hunt(c).getting.is_some() {
+            return self.say_getting(c, now);
+        }
         self.hunt(c).ask = true;
         self.say("One moment", now);
         self.seek_emulator(c);
     }
 
+    fn say_getting(&mut self, c: Console, now: f64) {
+        let n = self.hunt(c).getting.unwrap_or_default();
+        self.say(t!("Getting {}, {}%", c.program().name, n), now);
+    }
+
     fn seek_emulator(&mut self, c: Console) {
         let h = self.hunt(c);
-        if !h.taking && !std::mem::replace(&mut h.looking, true) {
+        if !h.taking && h.getting.is_none() && !std::mem::replace(&mut h.looking, true) {
             self.fx.push(c.ask(Ask::Seek));
         }
     }
 
     /// The row in the settings, while there is one that RX360 keeps the saved games for.
     pub(crate) fn another_emulator(&mut self, c: Console, now: f64) {
+        if self.hunt(c).getting.is_some() {
+            return self.say_getting(c, now);
+        }
         if self.hunt(c).busy() {
             return self.say("One moment", now);
         }
         self.ask_emulator(
             c,
             t!("Another version of {}?", c.program().name),
-            t!("RX360 does not update it. Get a newer one from its page on GitHub and unpack it, then come back here. You can go back to the one you have."),
-            vec![("Open the download page", Way::Page), ("Use one I have", Way::Choose), ("Leave it", Way::NotNow)],
+            t!("You can go back to the one you have. RX360 can install the newest one for you, but is not signed, so Microsoft Defender may show an alert or block it."),
+            vec![("Install it for me", Way::Install), ("Open the download page", Way::Page), ("Use one I have", Way::Choose), ("Leave it", Way::NotNow)],
             now,
         );
     }
@@ -317,6 +388,14 @@ impl State {
 
     pub(crate) fn answer_emulator(&mut self, c: Console, way: Way, now: f64) {
         match way {
+            Way::Install => {
+                let h = self.hunt(c);
+                if h.getting.is_none() && !h.taking {
+                    (h.getting, h.page_open) = (Some(0), false);
+                    self.fx.push(c.ask(Ask::Install));
+                }
+                self.say_getting(c, now);
+            }
             Way::Page => {
                 self.hunt(c).page_open = true;
                 self.fx.push(Effect::Open { target: c.program().page.into(), args: String::new(), what: What::Link });
@@ -363,8 +442,8 @@ impl State {
                     self.ask_emulator(
                         c,
                         t!("{} is missing", name),
-                        t!("These games need {}, a free program by other people. Get it from its page on GitHub and unpack it, then come back here. RX360 finds it in your downloads.", name),
-                        vec![("Open the download page", Way::Page), ("Use one I have", Way::Choose), ("Not now", Way::NotNow)],
+                        t!("These games need {}, a free program by other people. RX360 can install it for you, but is not signed, so Microsoft Defender may show an alert or block it.", name),
+                        vec![("Install it for me", Way::Install), ("Open the download page", Way::Page), ("Use one I have", Way::Choose), ("Not now", Way::NotNow)],
                         now,
                     );
                 }
@@ -381,6 +460,16 @@ impl State {
                     vec![("Use its own", Way::Own(exe.clone())), ("Use RX360's", Way::Ours(exe)), ("Not now", Way::NotNow)],
                     now,
                 );
+            }
+            Event::Loading(n) => self.hunt(c).getting = Some(n),
+            Event::Newest => {
+                self.hunt(c).getting = None;
+                self.say(t!("{} is up to date", name), now);
+            }
+            Event::Failed(why) => {
+                self.hunt(c).getting = None;
+                self.let_it_be(c);
+                self.say(t!("{} was not installed: {}", name, why), now);
             }
             Event::Ready(build) => {
                 *self.hunt(c) = Hunt { fresh: true, ..Default::default() };
@@ -432,6 +521,78 @@ mod tests {
         let b = build(&d, &outside).unwrap();
         assert_eq!(place(&d, &b, "y.exe"), outside);
         assert_eq!((version("v1"), version(&b), version("copy-1")), (Some("v1"), None, None));
+    }
+
+    /// A server with one file, and the release that it is in.
+    fn published(tag: &str, file: &'static [u8]) -> Release {
+        let (base, _) = crate::xbox::tests::server(move |_| Some(file.to_vec()));
+        Release { tag: tag.into(), url: format!("{base}/x.7z"), size: Some(file.len() as u64), sum: None }
+    }
+
+    #[test]
+    fn the_newest_one_is_installed_into_its_own_folder() {
+        let (x, p2, p3): (&[u8], &[u8], &[u8]) = (include_bytes!("../../assets/tests/xenia.7z"), include_bytes!("../../assets/tests/pcsx2.7z"), include_bytes!("../../assets/tests/rpcs3.7z"));
+        for (i, (c, file, other)) in [(Console::Xbox, x, p2), (Console::Ps2, p2, p3), (Console::Ps3, p3, x)].into_iter().enumerate() {
+            let (d, p) = (dir(&format!("own-install-{i}")), c.program());
+            let backed_up = std::cell::Cell::new(0);
+            let get = |tag: &str, here: Option<&str>, file| {
+                install(p, &d, here, Ok(published(tag, file)), || {
+                    backed_up.set(backed_up.get() + 1);
+                    Ok(())
+                }, |at| fs::write(at.join("ready"), ""), |_| {})
+            };
+            assert_eq!(get("v1", None, file), Event::Ready("v1".into()), "{}", p.name);
+            assert!((p.good)(&place(&d, "v1", p.file)) && d.join("v1/ready").is_file());
+            assert_eq!(get("v1", Some("v1"), file), Event::Newest);
+            assert_eq!(get("v1", Some("v0"), file), Event::Ready("v1".into()), "it is there already");
+            assert_eq!(backed_up.get(), 1);
+            // Something else, or something broken, never takes the place of anything.
+            assert!(matches!(get("v2", Some("v1"), other), Event::Failed(_)) && matches!(get("v2", Some("v1"), b"no archive"), Event::Failed(_)));
+            assert!(!d.join("v2").exists() && !d.join("v2.new").exists());
+            assert_eq!(install(p, &d, None, Err("no".into()), || Ok(()), |_| Ok(()), |_| {}), Event::Failed("no".into()));
+        }
+    }
+
+    #[test]
+    fn it_is_installed_after_a_yes() {
+        use crate::state::{Action, Layout, Settings, State};
+        for c in [Console::Xbox, Console::Ps2, Console::Ps3] {
+            let name = c.program().name;
+            let mut s = State::new(Layout::built_in(), Settings::default(), 0.0);
+            let installs = |s: &mut State| s.take_effects().contains(&c.ask(Ask::Install));
+            s.need_emulator(c, 1.0);
+            s.emulator_event(c, Event::Sought(None), 1.5);
+            assert!(s.question.as_ref().is_some_and(|q| q.text.contains("Microsoft Defender")) && !installs(&mut s), "asked first");
+            s.input(Action::Activate, 2.0);
+            assert!(installs(&mut s));
+            s.emulator_event(c, Event::Loading(40), 3.0);
+            s.need_emulator(c, 4.0);
+            s.another_emulator(c, 4.0);
+            assert!(s.question.is_none() && !installs(&mut s), "one at a time");
+            s.back_from_page();
+            assert!(!s.take_effects().contains(&c.ask(Ask::Seek)), "{name} is on its way");
+            s.emulator_event(c, Event::Failed("no".into()), 5.0);
+            assert!(s.hunt(c).getting.is_none());
+            s.another_emulator(c, 6.0);
+            s.input(Action::Activate, 7.0);
+            assert!(installs(&mut s), "another try");
+            s.emulator_event(c, Event::Ready("v1".into()), 8.0);
+            assert!(s.hunt(c).getting.is_none() && !s.hunt(c).busy());
+        }
+    }
+
+    /// Gets the newest Xenia, PCSX2 and RPCS3: cargo test the_real_ones_are_installed -- --ignored --nocapture
+    #[test]
+    #[ignore = "needs the internet, and downloads 70 MB"]
+    fn the_real_ones_are_installed() {
+        let gh = |p: &Program| get::latest(&p.on_github, &get::Sites::default());
+        for c in [Console::Xbox, Console::Ps2, Console::Ps3] {
+            let (d, p) = (dir(&format!("own-real-{}", c.program().name)), c.program());
+            let newest = if c == Console::Ps3 { crate::ps3::rpcs3::latest(&Default::default()) } else { gh(p) };
+            println!("{}: {newest:?}", p.name);
+            let Event::Ready(tag) = install(p, &d, None, newest, || Ok(()), |_| Ok(()), |_| {}) else { panic!("{} was not installed", p.name) };
+            assert!((p.good)(&place(&d, &tag, p.file)));
+        }
     }
 
     /// With the newest Xenia, PCSX2 and RPCS3 unpacked in Downloads: cargo test the_real_ones -- --ignored --nocapture

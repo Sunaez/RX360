@@ -9,14 +9,13 @@ there instead.
   dashboard that was hidden. So it went on moving and making sounds until you clicked on something. It now gives them to the desktop.
 - **The battery of a DualSense, DualSense Edge or DualShock 4** is in the Guide if you use it with
   [WinSenseController](https://github.com/Sunaez/WinSense-Controller). Nothing has to be set for that.
-- **You install YouTube and Liner yourself.** Their tiles open the download page in your browser, also for a newer VacuumTube, and
-  RX360 no longer downloads or runs their installers. Microsoft Defender sometimes took RX360 for malware around the time that it
-  did. What you have installed already keeps working.
-- **You get Xenia, PCSX2 and RPCS3 yourself too**, and newer versions of RX360. RX360 finds an emulator on your PC or you show it
-  where it is, and if it is missing, it opens its page on GitHub. Afterwards it uses what you unpacked. It no longer downloads,
-  unpacks or updates any program. Those you have keep working, and your saved games and settings stay where they are.
-- **An app that you uninstalled while RX360 was open** no longer ends in "error 2". Liner and YouTube offer their download page
-  again, and any other app says that it was not found.
+- **You decide how a program gets on your PC.** For Xenia, PCSX2, RPCS3, YouTube, Liner and a newer RX360 there are always two
+  ways: Install it for me, or Open the download page and get it yourself. RX360 finds an emulator that you unpacked. RX360 is not
+  signed, so Microsoft Defender may show an alert or block it when it installs something, and now it says so before you choose.
+- **Emulators are no longer updated by themselves.** Choose Xenia, PCSX2 or RPCS3 in the settings to install the newest one. Your
+  saved games and settings stay where they are.
+- **An app that you uninstalled while RX360 was open** no longer ends in "error 2". YouTube and Liner can be installed again right
+  there. If you have pinned or added another app that is gone, RX360 asks whether to take it off the dashboard.
 
 ## 0.9.5
 

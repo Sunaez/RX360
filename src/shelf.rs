@@ -641,7 +641,7 @@ impl State {
         let either = |app: &'static str, game: &'static str| if r.app { app } else { game };
         let mut v = vec![row(either("Open", "Play Now"), "resume", Do::Launch)];
         if g.target == YOUTUBE {
-            if self.tube.installed.is_none() && crate::tube::CAN_LOOK {
+            if self.tube.installed.is_none() && crate::setup::CAN_INSTALL {
                 v[0] = row("Get VacuumTube", "down", Do::Launch);
             } else if let Some(n) = self.tube.update() {
                 v.push(row(&t!("Get version {}", n), "refresh", Do::Update));
@@ -740,7 +740,7 @@ impl State {
                         self.forget(&target);
                         self.say(t!("{} is no longer under recent", g.title), now);
                     }
-                    Do::Update => self.youtube_page(now),
+                    Do::Update => self.get_youtube(now),
                     Do::Media(k) => self.fx.push(Effect::Media(k)),
                     Do::GetApp(id) => {
                         self.fx.push(Effect::Open { target: format!("ms-windows-store://pdp/?ProductId={id}"), args: String::new(), what: What::Link });

@@ -190,15 +190,18 @@ jobs:
         run: |
           cargo test --locked -- 'battery::' 'media::' 'recall::'
 
-  # Only when started by hand, as it takes a while. Defender does not find the same thing every time, so more than once.
+  # Only when started by hand, as it gets what other people published, which may change or be gone any day.
   apps:
     if: github.event_name == 'workflow_dispatch'
     needs: build
     strategy:
       fail-fast: false
       matrix:
-        app: [liner, youtube]
-        time: [1, 2, 3, gone]
+        app: [liner, youtube, update]
+        time: [1, gone]
+        exclude:
+          - app: update
+            time: gone
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -209,7 +212,7 @@ jobs:
         with:
           name: RX360
           path: dist
-      - name: Open its download page from its tile
+      - name: Get it from its tile, and install it
         shell: pwsh
         run: installer/apps.ps1 -New dist/rx360.exe -App ${{ matrix.app }} ${{ matrix.time == 'gone' && '-Gone' || '' }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

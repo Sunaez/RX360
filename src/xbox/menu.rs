@@ -1027,8 +1027,8 @@ pub(crate) mod tests {
         go(&mut s, HALO, 1.0);
         assert_eq!(asked(&mut s), [Ask::Own(own::Ask::Seek)], "it may be here already");
         s.xbox_event(Event::Own(own::Event::Sought(None)), 1.5);
-        assert_eq!(answers(&s), ["Open the download page", "Use one I have", "Not now"]);
-        s.input(Action::Activate, 2.0);
+        assert_eq!(answers(&s), ["Install it for me", "Open the download page", "Use one I have", "Not now"]);
+        say(&mut s, "Open the download page", 2.0);
         let fx = s.take_effects();
         assert!(matches!(&fx[..], [Effect::Play(_), Effect::Open { target, .. }] if target == own::Console::Xbox.program().page), "nothing is downloaded");
         // They come back with it.
@@ -1404,11 +1404,30 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn xenia_is_installed_and_the_game_goes_on() {
+        let mut s = new();
+        go(&mut s, HALO, 1.0);
+        s.xbox_event(Event::Own(own::Event::Sought(None)), 1.5);
+        s.take_effects();
+        s.input(Action::Activate, 2.0);
+        assert_eq!(asked(&mut s), [Ask::Own(own::Ask::Install)]);
+        s.xbox_event(Event::Own(own::Event::Loading(40)), 3.0);
+        assert_eq!(s.show_xbox(Row::Xenia).value, "40 %");
+        // Impatient, but it is only got once.
+        go(&mut s, HALO, 3.5);
+        assert!(s.question.is_none() && asked(&mut s).is_empty() && toast(&s).contains("40%"));
+        s.xbox_event(Event::Own(own::Event::Ready("9f27f98".into())), 4.0);
+        assert_eq!(asked(&mut s), [Ask::Save, Ask::Look]);
+        s.xbox_event(xenia(&[]), 5.0);
+        assert!(matches!(&asked(&mut s)[..], [Ask::Make { .. }]), "it goes on by itself");
+    }
+
+    #[test]
     fn another_version_is_got_by_the_user() {
         let mut s = ready();
         s.xbox.kept.switch("9f27f98");
         row(&mut s, Row::Xenia, Action::Activate, 1.0);
-        assert_eq!(answers(&s), ["Open the download page", "Use one I have", "Leave it"]);
+        assert_eq!(answers(&s), ["Install it for me", "Open the download page", "Use one I have", "Leave it"]);
         say(&mut s, "Open the download page", 2.0);
         s.take_effects();
         s.xbox.running = Some((HALO.into(), "Halo 3".into()));

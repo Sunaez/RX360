@@ -42,6 +42,7 @@ mod saver;
 mod scene;
 mod screens;
 mod seats;
+mod setup;
 mod settings;
 mod shelf;
 mod shot;
@@ -102,6 +103,7 @@ pub enum Msg {
     Steam(Vec<accounts::Account>, Option<u64>),
     Gamer(gamer::Reply),
     Tube(tube::Event),
+    Liner(setup::Event),
     Update(update::Event),
     Xbox(xbox::work::Event),
     Ps2(ps2::work::Event),
@@ -1485,7 +1487,18 @@ impl App {
                     let _ = self.startup.send(platform::AtStart { background: s.startup, boot: s.boot, old_task });
                 }
                 Effect::TubeLook => check_tube(self.proxy.clone()),
+                Effect::GetLiner => self.away(|dir, proxy| setup::get(&liner::LINER, &dir, false, |e| proxy.send_event(Msg::Liner(e)).is_ok())),
+                Effect::GetTube { update } => self.away(move |dir, proxy| setup::get(&tube::TUBE, &dir, update, |e| proxy.send_event(Msg::Tube(tube::Event::Setup(e))).is_ok())),
+                Effect::FindApps => scan_apps(self.dir.clone(), self.proxy.clone()),
                 Effect::UpdateCheck => self.away(|_, proxy| drop(proxy.send_event(Msg::Update(update::check())))),
+                Effect::UpdateDownload(v) => self.away(move |dir, proxy| drop(proxy.send_event(Msg::Update(update::download(&dir.join("updates"), &v))))),
+                Effect::UpdateInstall(p) => {
+                    self.saver.finish();
+                    let r = update::install(&p);
+                    if !self.check("Could not install the update", r) {
+                        self.state.update_failed();
+                    }
+                }
                 Effect::Xbox(ask) => {
                     match &ask {
                         xbox::work::Ask::Stop(_) => self.let_go(),
@@ -2184,6 +2197,8 @@ impl ApplicationHandler<Msg> for App {
                 // Now that the dashboard's own apps are among them.
                 art::use_saved(&self.dir.join("art"), &mut self.state.apps);
                 self.warm = true;
+                let (now, in_front) = (self.now(), self.main_focus);
+                self.state.liner_ready(in_front, now);
                 self.after(el);
             }
             Msg::Icon(target, icon) => {
@@ -2235,7 +2250,8 @@ impl ApplicationHandler<Msg> for App {
             }
             Msg::Update(e) => {
                 let now = self.now();
-                self.state.update_event(e, now);
+                let in_front = self.main_focus;
+                self.state.update_event(e, in_front, now);
                 self.after(el);
             }
             Msg::Xbox(e) => {
@@ -2280,9 +2296,15 @@ impl ApplicationHandler<Msg> for App {
                 self.state.chose_no_ps2_file();
                 self.state.chose_no_ps3_file();
             }
+            Msg::Liner(e) => {
+                let now = self.now();
+                self.state.liner_event(e, now);
+                self.after(el);
+            }
             Msg::Tube(e) => {
                 let now = self.now();
                 self.state.tube_event(e, now);
+                self.state.tube_ready(self.main_focus, now);
                 self.after(el);
             }
             Msg::Media((song, volume)) => {

@@ -101,7 +101,7 @@ try {
         if (-not $p.HasExited) { $p.Kill() }
     }
 
-    # Updating from inside RX360 0.9.5 or older: its installer is closed by it, and opens the new one
+    # Updating from inside RX360: the installer is closed by it, and opens the new one
     $old = Start-Process $program -PassThru
     Start-Sleep 20
     $u = Start-Process msiexec -ArgumentList '/i', "`"$Next`"", '/passive', '/norestart', 'RELAUNCH=1', '/l*v', 'msi.log' -PassThru

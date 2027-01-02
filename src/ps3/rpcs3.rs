@@ -1,27 +1,38 @@
 //! RPCS3 itself: which one is used, and going back to the one before.
 //!
-//! The user gets it from RPCS3's own page on GitHub, and it stays where they put it. Sony's file, saved games and settings
-//! are in the folder `rpcs3` in the data folder, so that no other version can touch them. An older RX360 downloaded it
-//! into `builds` there, and those go on working.
-use super::{codes, config, sony};
+//! It comes from RPCS3's own page on GitHub. RX360 gets it after a yes, into `builds` in the folder `rpcs3` in the data folder,
+//! or the user does, and it stays where they put it. Sony's file, saved games and settings are in that folder too, so that
+//! no other version can touch them.
+use super::{codes, config, lists::Sites, sony};
 use crate::{
     emu::{
         files::{copy_all, drop_old_backups, new_backup},
+        get,
         own::{self, Program},
     },
     note,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
 };
 
-pub const RPCS3: Program = Program { name: "RPCS3", file: PROGRAM, page: "https://github.com/RPCS3/rpcs3-binaries-win/releases/latest", area: "rpcs3.get", good: is_rpcs3 };
+pub const RPCS3: Program = Program {
+    name: "RPCS3",
+    file: PROGRAM,
+    page: "https://github.com/RPCS3/rpcs3-binaries-win/releases/latest",
+    area: "rpcs3.get",
+    good: is_rpcs3,
+    on_github: get::Program { name: "RPCS3", repo: "RPCS3/rpcs3-binaries-win", area: "rpcs3.get", file: |tag| format!("rpcs3-{tag}_win64_msvc.7z"), newest: "latest" },
+};
 const PROGRAM: &str = "rpcs3.exe";
 /// The lists of its people are got again after so many seconds.
 pub const WEEK: u64 = 7 * 86_400;
+/// Where its files are to come from, and nowhere else.
+const FROM: &str = "https://github.com/RPCS3/";
 /// How many copies of the saved games are kept.
 const BACKUPS: usize = 3;
 
@@ -111,7 +122,7 @@ pub fn trophies(dir: &Path, kept: &Kept, who: &str) -> PathBuf {
 pub fn updates(dir: &Path, serial: &str) -> PathBuf {
     data(dir).join("dev_hdd0/game").join(serial)
 }
-fn builds(dir: &Path) -> PathBuf {
+pub fn builds(dir: &Path) -> PathBuf {
     root(dir).join("builds")
 }
 fn backups(dir: &Path) -> PathBuf {
@@ -181,6 +192,24 @@ pub fn take(dir: &Path, exe: &Path) -> Result<String, String> {
     }
     back_up(dir, "before another version")?;
     own::build(&builds(dir), exe)
+}
+
+/// What the newest version is, from RPCS3's own answer.
+fn release(json: &str) -> Result<get::Release, String> {
+    let v: Value = serde_json::from_str(json).map_err(|_| "that is no answer")?;
+    let b = &v["latest_build"];
+    let w = &b["windows"];
+    let url = w["download"].as_str().filter(|u| u.starts_with(FROM) || cfg!(test)).ok_or("it has nothing for Windows")?;
+    let tag = b["version"].as_str().filter(|t| get::plain(t)).ok_or("it has no usable name")?;
+    let sum = w["checksum"].as_str().filter(|s| s.len() == 64).ok_or("it has no checksum")?;
+    Ok(get::Release { tag: tag.into(), url: url.into(), size: w["size"].as_u64(), sum: Some(sum.to_lowercase()) })
+}
+
+/// Ask what the newest version is. It wants to know what would be updated, and gets nothing true but "Windows".
+pub fn latest(sites: &Sites) -> Result<get::Release, String> {
+    let url = format!("{}/?api=v3&c=00000000&os_type=windows&os_arch=x64&os_version=10.0.19045", sites.update);
+    let mut r = crate::art::agent(20).get(&url).call().map_err(|e| e.to_string())?;
+    release(&r.body_mut().with_config().limit(1 << 20).read_to_string().map_err(|e| e.to_string())?)
 }
 
 impl Kept {

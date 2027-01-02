@@ -1,12 +1,13 @@
 //! Xenia itself: which one is used, going back to the one before, and finding out what the one that is here can do.
 //!
-//! The user gets it from Xenia Canary's own page on GitHub, and it stays where they put it. Its settings, and the saved
-//! games and profiles, are in the folder `xenia` in the data folder, so that no other version can touch them. An older
-//! RX360 downloaded it into `builds` there, and those go on working.
+//! It comes from Xenia Canary's own page on GitHub. RX360 gets it after a yes, into `builds` in the folder `xenia` in the data
+//! folder, or the user does, and it stays where they put it. Its settings, and the saved games and profiles, are in that
+//! folder too, so that no other version can touch them.
 use super::{config::Known, profile::Xuid};
 use crate::{
     emu::{
         files::{copy_all, drop_old_backups, new_backup},
+        get,
         own::{self, Program},
     },
     note,
@@ -19,7 +20,14 @@ use std::{
     time::UNIX_EPOCH,
 };
 
-pub const XENIA: Program = Program { name: "Xenia", file: PROGRAM, page: "https://github.com/xenia-canary/xenia-canary/releases/latest", area: "xenia.get", good: is_xenia };
+pub const XENIA: Program = Program {
+    name: "Xenia",
+    file: PROGRAM,
+    page: "https://github.com/xenia-canary/xenia-canary/releases/latest",
+    area: "xenia.get",
+    good: is_xenia,
+    on_github: get::Program { name: "Xenia", repo: "xenia-canary/xenia-canary", area: "xenia.get", file: |_| "xenia_canary_windows.7z".into(), newest: "latest/download/xenia_canary_windows.7z" },
+};
 const PROGRAM: &str = "xenia_canary.exe";
 /// How many copies of the profiles are kept.
 const BACKUPS: usize = 3;
@@ -76,7 +84,7 @@ pub fn data(dir: &Path) -> PathBuf {
 pub fn cache(dir: &Path) -> PathBuf {
     root(dir).join("cache")
 }
-fn builds(dir: &Path) -> PathBuf {
+pub fn builds(dir: &Path) -> PathBuf {
     root(dir).join("builds")
 }
 fn backups(dir: &Path) -> PathBuf {

@@ -1,6 +1,6 @@
 //! PCSX2 itself: which one is used, and going back to the one before.
 //!
-//! The user gets it from PCSX2's own page on GitHub. It only ever looks for its settings in its own folder or in the
+//! RX360 gets it from PCSX2's own page on GitHub after a yes, or the user does. It only ever looks for its settings in its own folder or in the
 //! documents, so RX360 plays with a copy of it, in a folder of its own in `pcsx2/builds` in the data folder. The BIOS,
 //! memory cards and settings are apart from that in `data`, so that no other version can touch them. The one the user
 //! has is never changed.
@@ -8,6 +8,7 @@ use super::{bios, config};
 use crate::{
     emu::{
         files::{copy_all, drop_old_backups, new_backup},
+        get,
         own::{self, Program},
     },
     note,
@@ -20,7 +21,14 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub const PCSX2: Program = Program { name: "PCSX2", file: PROGRAM, page: "https://github.com/PCSX2/pcsx2/releases/latest", area: "pcsx2.get", good: is_pcsx2 };
+pub const PCSX2: Program = Program {
+    name: "PCSX2",
+    file: PROGRAM,
+    page: "https://github.com/PCSX2/pcsx2/releases/latest",
+    area: "pcsx2.get",
+    good: is_pcsx2,
+    on_github: get::Program { name: "PCSX2", repo: "PCSX2/pcsx2", area: "pcsx2.get", file: |tag| format!("pcsx2-{tag}-windows-x64-Qt.7z"), newest: "latest" },
+};
 const PROGRAM: &str = "pcsx2-qt.exe";
 /// How many copies of the memory cards are kept.
 const BACKUPS: usize = 3;
@@ -77,7 +85,7 @@ pub fn whose(who: &str) -> &str {
 pub fn cards(dir: &Path, who: &str) -> PathBuf {
     data(dir).join("memcards").join(whose(who))
 }
-fn builds(dir: &Path) -> PathBuf {
+pub fn builds(dir: &Path) -> PathBuf {
     root(dir).join("builds")
 }
 fn backups(dir: &Path) -> PathBuf {
@@ -209,6 +217,11 @@ pub fn in_use(dir: &Path, kept: &Kept, exe: &Path) -> bool {
     find(dir, kept).is_some() && name(dir, exe).is_ok_and(|n| kept.build.as_ref() == Some(&n))
 }
 
+/// Every version keeps its things in the same place, apart from itself.
+pub fn settle(folder: &Path) -> std::io::Result<()> {
+    fs::write(folder.join("portable.txt"), "../../data")
+}
+
 /// Use this program from now on, with the settings and saved games that RX360 keeps. Says what its `build` is.
 pub fn take(dir: &Path, exe: &Path) -> Result<String, String> {
     let tag = name(dir, exe)?;
@@ -229,8 +242,7 @@ pub fn take(dir: &Path, exe: &Path) -> Result<String, String> {
             let (n, b) = if p.is_dir() { copy_all(p, &to)? } else { (1, fs::copy(p, &to)?) };
             sum = (sum.0 + n, sum.1 + b);
         }
-        // Every version keeps its things in the same place, apart from itself.
-        fs::write(new.join("portable.txt"), "../../data")?;
+        settle(&new)?;
         if at.exists() {
             fs::remove_dir_all(&at)?;
         }

@@ -1,8 +1,10 @@
 # Gets the newest Xenia, PCSX2 and RPCS3 from the pages that RX360 opens, unpacks them in Downloads, and runs the test that
-# looks for them there, as part of .github/workflows/build.yml when that is started by hand.
+# looks for them there. It also lets RX360 install them by itself while Microsoft Defender looks on. It is part of .github/workflows/build.yml when that is started by hand.
 param([Parameter(Mandatory)] [string] $Tests)
 $ErrorActionPreference = 'Stop'
 if (-not $env:CI) { throw 'This is for the build machine only' }
+# GitHub turns off most of Defender on these machines. It sends no files.
+Set-MpPreference -DisableRealtimeMonitoring $false -DisableBehaviorMonitoring $false -DisableIOAVProtection $false -MAPSReporting Advanced -SubmitSamplesConsent NeverSend -ErrorAction Continue
 $all = @(
     @{ Repo = 'xenia-canary/xenia-canary'; Source = 'src/xbox/xenia.rs'; File = 'windows.*\.(zip|7z)$' }
     @{ Repo = 'PCSX2/pcsx2'; Source = 'src/ps2/pcsx2.rs'; File = 'windows-x64-Qt\.7z$' }
@@ -23,4 +25,8 @@ foreach ($p in $all) {
     Write-Host "::notice title=emulators::$page gave $code, and $($a.name) is unpacked"
 }
 & $Tests the_real_ones --ignored --nocapture
-if ($LASTEXITCODE) { throw 'RX360 cannot use them' }
+if ($LASTEXITCODE) { throw 'RX360 cannot use them, or cannot install them' }
+$threats = @(Get-MpThreatDetection -ErrorAction Ignore)
+Write-Host "::notice title=emulators::Defender found: $($threats.Count)"
+$threats | Format-List | Out-String | Write-Host
+if ($threats) { throw 'Microsoft Defender found something' }

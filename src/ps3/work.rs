@@ -249,6 +249,15 @@ pub fn run(sites: &Sites, dir: &Path, kept: &Kept, ask: Ask, pc: Pc, send: impl 
             send(Event::Looked(found.map(|f| f.0)));
         }
         Ask::Wait => wait(&send),
+        Ask::Own(own::Ask::Install) => {
+            let back_up = || rpcs3::back_up(dir, "before another version").map(drop);
+            let e = own::install(&rpcs3::RPCS3, &rpcs3::builds(dir), kept.build.as_deref(), rpcs3::latest(sites), back_up, |_| Ok(()), |n| _ = send(Event::Own(own::Event::Loading(n))));
+            if matches!(e, own::Event::Ready(_)) {
+                // What is known about each game has to be there before the first one starts.
+                lists::refresh(sites, &rpcs3::lists(dir), &rpcs3::patches(dir));
+            }
+            send(Event::Own(e));
+        }
         Ask::Own(a) => {
             let in_use = |exe: &Path| rpcs3::find(dir, kept).is_some_and(|h| h.exe == exe);
             let take = |exe: &Path| {
@@ -659,7 +668,7 @@ mod tests {
     fn rpcs3_comes_with_its_lists() {
         let (d, mut k) = (dir("ps3-work"), Kept::default());
         let (base, _) = server(lists::tests::answer);
-        let s = Sites { site: base.clone(), config: base };
+        let s = Sites { update: base.clone(), site: base.clone(), config: base };
         let all = done(&s, &d, &k, Ask::Own(own::Ask::Take { exe: unpacked(&dir("ps3-work-unpacked")), sure: false }));
         let [Event::Own(own::Event::Ready(build))] = &all[..] else { panic!("{all:?}") };
         assert!(rpcs3::patches(&d).join(lists::CODES).is_file() && rpcs3::lists(&d).join(lists::CONFIGS).is_file());
@@ -667,7 +676,7 @@ mod tests {
         let all = done(&s, &d, &k, Ask::Look);
         assert!(matches!(&all[..], [Event::Seen(s)] if s.rpcs3.as_ref().unwrap().ours && s.sony.is_none()));
         // Without a network, what is there stays.
-        let gone = Sites { site: "http://127.0.0.1:1".into(), config: "http://127.0.0.1:1".into() };
+        let gone = Sites { update: "http://127.0.0.1:1".into(), site: "http://127.0.0.1:1".into(), config: "http://127.0.0.1:1".into() };
         assert_eq!(done(&gone, &d, &k, Ask::Lists), [Event::Lists]);
         assert!(rpcs3::lists(&d).join(lists::CONFIGS).is_file());
     }

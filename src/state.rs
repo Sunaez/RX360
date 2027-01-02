@@ -458,7 +458,15 @@ pub enum Effect {
     Browser,
     /// Look for VacuumTube on this PC.
     TubeLook,
+    /// Get it or a newer one, and install it.
+    GetTube { update: bool },
+    /// Get Liner and install it.
+    GetLiner,
+    /// Look again which apps there are.
+    FindApps,
     UpdateCheck,
+    UpdateDownload(String),
+    UpdateInstall(PathBuf),
     /// The Guide opened: give it a window of its own if a game is in front.
     GuideShown { over_game: bool },
     /// It was closing, and is not any more.
@@ -593,6 +601,7 @@ pub struct State {
     pub friends: Friends,
     pub achievements: crate::achievements::Achievements,
     pub tube: Tube,
+    pub liner: crate::liner::Liner,
     /// The app the user went to get somewhere else. Until it is there, it is looked for when they are back.
     pub looking: Option<String>,
     pub update: crate::update::Update,
@@ -707,6 +716,7 @@ impl State {
             friends: Friends::default(),
             achievements: Default::default(),
             tube: Tube::default(),
+            liner: Default::default(),
             looking: None,
             update: Default::default(),
             player: Player::default(),
@@ -800,6 +810,8 @@ impl State {
     /// The apps on this PC, joined by the dashboard's own.
     pub fn set_apps(&mut self, mut apps: Vec<Game>) {
         self.looking.take_if(|n| apps.iter().any(|a| a.title.eq_ignore_ascii_case(n)));
+        self.liner_listed(&apps);
+        apps.extend(self.liner.unlisted(&apps));
         let mut names: std::collections::HashSet<String> = apps.iter().map(|a| a.title.to_lowercase()).collect();
         let mut web = vec![];
         for t in self.layout.tabs.iter().flat_map(|t| &t.tiles) {

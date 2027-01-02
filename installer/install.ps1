@@ -75,11 +75,12 @@ try {
     Start-Sleep 2
     Save-Screen '2-getting'
     if ($What -eq 'update') {
-        while ((Version) -eq $before -and ((Get-Date) - $start).TotalSeconds -lt 180) { Start-Sleep 1 }
+        while ((-not (Version) -or (Version) -eq $before) -and ((Get-Date) - $start).TotalSeconds -lt 180) { Start-Sleep 1 }
         Say "Now $(Version) is installed, after $([int]((Get-Date) - $start).TotalSeconds) seconds"
         Start-Sleep 15
         Save-Screen '3-updated'
-        if ((Version) -eq $before) { throw 'It was not updated' }
+        if (-not (Version) -or (Version) -eq $before) { throw 'It was not updated' }
+        Say "The program says it is $((Get-Item $exe).VersionInfo.ProductVersion)"
         $again = @(Get-Process rx360 -ErrorAction Ignore | Where-Object Id -ne $rx.Id)
         Say "The old one is closed: $($rx.HasExited), and the new one runs: $($again.Count)"
         if (-not $rx.HasExited -or $again.Count -ne 1) { throw 'The new one was not opened in place of the old one' }

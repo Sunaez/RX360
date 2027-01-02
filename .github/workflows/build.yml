@@ -172,7 +172,7 @@ jobs:
 
   # The tests of what asks Windows itself. They take a while to build there, so only when started by hand.
   parts:
-    if: github.event_name == 'workflow_dispatch' && !inputs.only
+    if: github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     timeout-minutes: 20
     steps:

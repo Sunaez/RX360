@@ -122,7 +122,7 @@ Windows have on your PC.
 ## Not part of RX360
 
 **VacuumTube** (https://github.com/shy1132/VacuumTube), by shy1132, shows YouTube if you have installed it.
-RX360 does not contain it, and only installs it after a yes. It is under the MIT licence.
+RX360 does not contain, download or install it. It is under the MIT licence.
 
 ## Apache License, Version 2.0
 

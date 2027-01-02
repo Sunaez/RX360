@@ -89,15 +89,6 @@ impl Open {
     }
 }
 
-impl Play {
-    /// The same app goes by another target from now on.
-    pub(crate) fn rename(&mut self, from: &str, to: &str) {
-        let open = self.open.iter_mut().filter_map(|o| o.target.as_mut());
-        let playing = self.playing.as_mut().and_then(|p| p.target.as_mut());
-        open.chain(playing).chain(&mut self.used).filter(|t| *t == from).for_each(|t| *t = to.into());
-    }
-}
-
 impl State {
     /// What is open of this game or app.
     pub fn open_as(&self, target: &str) -> Option<&Open> {

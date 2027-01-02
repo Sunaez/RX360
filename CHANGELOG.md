@@ -9,13 +9,15 @@ there instead.
   dashboard that was hidden. So it went on moving and making sounds until you clicked on something. It now gives them to the desktop.
 - **The battery of a DualSense, DualSense Edge or DualShock 4** is in the Guide if you use it with
   [WinSenseController](https://github.com/Sunaez/WinSense-Controller). Nothing has to be set for that.
-- **You decide how a program gets on your PC.** For Xenia, PCSX2, RPCS3, YouTube, Liner and a newer RX360 there are always two
-  ways: Install it for me, or Open the download page and get it yourself. RX360 finds an emulator that you unpacked. RX360 is not
-  signed, so Microsoft Defender may show an alert or block it when it installs something, and now it says so before you choose.
+- **You decide how an emulator gets on your PC.** For Xenia, PCSX2, RPCS3 and a newer RX360 there are always two ways: Install it
+  for me, or Open the download page and get it yourself. RX360 finds an emulator that you unpacked. RX360 is not signed, so
+  Microsoft Defender may show an alert or block it when it installs something, and now it says so before you choose.
+- **You install YouTube and Liner yourself.** Their tiles open the download page in your browser, also for a newer VacuumTube.
+  Microsoft Defender often took RX360 for malware when it ran their installers. What you have installed keeps working.
 - **Emulators are no longer updated by themselves.** Choose Xenia, PCSX2 or RPCS3 in the settings to install the newest one. Your
   saved games and settings stay where they are.
-- **An app that you uninstalled while RX360 was open** no longer ends in "error 2". YouTube and Liner can be installed again right
-  there. If you have pinned or added another app that is gone, RX360 asks whether to take it off the dashboard.
+- **An app that you uninstalled while RX360 was open** no longer ends in "error 2". YouTube and Liner offer their download
+  page again. If you have pinned or added another app that is gone, RX360 asks whether to take it off the dashboard.
 
 ## 0.9.5
 

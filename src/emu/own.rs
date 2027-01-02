@@ -581,6 +581,23 @@ mod tests {
         }
     }
 
+    /// The same keys as in installer/install.ps1, which tries this on a real Windows.
+    #[test]
+    fn a_few_keys_lead_to_it_in_the_settings() {
+        use crate::state::{Action::*, Layout, Settings, State};
+        for (c, right) in [(Console::Xbox, 1), (Console::Ps2, 2), (Console::Ps3, 3)] {
+            let mut s = State::new(Layout::built_in(), Settings { start_section: "settings".into(), ..Default::default() }, 0.0);
+            let keys = [vec![Down], vec![Right; right], vec![Activate, Down, Activate]].concat();
+            for (i, a) in keys.into_iter().enumerate() {
+                s.input(a, 1.0 + i as f64);
+            }
+            assert!(s.take_effects().contains(&c.ask(Ask::Seek)), "{}", c.program().name);
+            s.emulator_event(c, Event::Sought(None), 20.0);
+            s.input(Activate, 21.0);
+            assert!(s.take_effects().contains(&c.ask(Ask::Install)));
+        }
+    }
+
     /// Gets the newest Xenia, PCSX2 and RPCS3: cargo test the_real_ones_are_installed -- --ignored --nocapture
     #[test]
     #[ignore = "needs the internet, and downloads 70 MB"]

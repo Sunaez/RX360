@@ -9,11 +9,6 @@ on:
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
-    inputs:
-      only:
-        description: Only ask Defender about every version so far
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -25,7 +20,6 @@ concurrency:
 
 jobs:
   test:
-    if: ${{ !inputs.only }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -36,7 +30,6 @@ jobs:
       - run: cargo test --locked
 
   build:
-    if: ${{ !inputs.only }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     outputs:
@@ -250,13 +243,13 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  # What Defender says of a download, before it was ever started.
+  # What Defender says of a download of the newest release, before it was ever started.
   download:
     if: github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
-        time: ${{ fromJSON(inputs.only && '[1, 2, 3, 4, 5, 6, 7, 8]' || '[1, 2, 3, 4]') }}
+        time: [1, 2, 3, 4]
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -266,17 +259,8 @@ jobs:
       - name: Download them
         shell: pwsh
         run: |
-          $raw = 'https://github.com/Sunaez/RX360/raw'; $out = 'https://github.com/Sunaez/RX360/releases/download'
-          if ('${{ inputs.only }}' -eq 'true') {
-            $all = @{ test = "$raw/$env:GITHUB_SHA/test-build/rx360.exe" }
-            foreach ($v in '0.7.0', '0.7.1', '0.8.1', '0.8.5', '0.8.8', '0.9.0', '0.9.1', '0.9.2', '0.9.3', '0.9.4', '0.9.5') { $all["v$v"] = "$out/v$v/rx360.exe" }
-            installer/download.ps1 -From $all
-            exit
-          }
-          installer/download.ps1 -From @{
-            test = "$raw/$env:GITHUB_SHA/test-build/rx360.exe"; before = "$raw/bf7d7aa/test-build/rx360.exe"
-            v094 = "$out/v0.9.4/rx360.exe"; v095 = "$out/v0.9.5/rx360.exe"; v095msi = "$out/v0.9.5/RX360.msi"
-          }
+          $out = 'https://github.com/Sunaez/RX360/releases/latest/download'
+          installer/download.ps1 -From @{ program = "$out/rx360.exe"; installer = "$out/RX360.msi" }
 
   # Whether RX360 finds and understands the emulators as their makers publish them, and whether their pages are there.
   emulators:

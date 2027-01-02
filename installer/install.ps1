@@ -84,7 +84,7 @@ try {
         Say "The old one is closed: $($rx.HasExited), and the new one runs: $($again.Count)"
         if (-not $rx.HasExited -or $again.Count -ne 1) { throw 'The new one was not opened in place of the old one' }
     } else {
-        $done = { (Test-Path "$home360\$($it.Kept)") -and (Get-Content -Raw "$home360\$($it.Kept)" | ConvertFrom-Json).build }
+        $done = { if (Test-Path "$home360\$($it.Kept)") { (Get-Content -Raw "$home360\$($it.Kept)" | ConvertFrom-Json).build } }
         while (-not (& $done) -and ((Get-Date) - $start).TotalSeconds -lt 180 -and -not $rx.HasExited) { Start-Sleep 1 }
         $build = & $done
         Say "RX360 uses $build after $([int]((Get-Date) - $start).TotalSeconds) seconds"

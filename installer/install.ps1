@@ -55,6 +55,8 @@ if ($What -eq 'update') {
     $exe = "$env:LOCALAPPDATA\Programs\RX360\rx360.exe"
     $before = Version
     Say "Installed $before, which gave $($p.ExitCode)"
+    $newest = (Invoke-WebRequest 'https://github.com/Sunaez/RX360/releases/latest').BaseResponse.RequestMessage.RequestUri.Segments[-1].TrimStart('v')
+    if ([version] $newest -le [version] $before) { throw "The newest release is $newest, so this $before has nothing to update to, and this shows nothing" }
 }
 $null = New-Item -ItemType Directory -Force $home360
 @{ start_section = 'settings'; check_updates = ($What -eq 'update') } | ConvertTo-Json | Set-Content "$home360\settings.json"

@@ -484,7 +484,14 @@ impl State {
                 }
             }
             Event::Own(e) => self.emulator_event(Console::Ps3, e, now),
-            Event::Lists => self.fx.push(Effect::GetArtwork),
+            Event::Lists(all) => {
+                if !all {
+                    // Most likely there was no network, so it is worth another try in an hour.
+                    self.ps3.kept.checked = unix_now().saturating_sub(WEEK - 3600);
+                    self.fx.push(Effect::Ps3(Ask::Save));
+                }
+                self.fx.push(Effect::GetArtwork);
+            }
             Event::Looked(file) => {
                 (self.ps3.looked, self.ps3.looking) = (true, false);
                 let missing = file.is_none();
@@ -1166,7 +1173,7 @@ pub(crate) mod tests {
             |s| s.ps3_event(Event::Saves(Ok(1)), 9.0),
             |s| s.ps3_event(Event::Saves(Ok(3)), 9.0),
             |s| s.ps3_event(Event::Codes(Ok(Some(3))), 9.0),
-            |s| s.ps3_event(Event::Lists, 9.0),
+            |s| s.ps3_event(Event::Lists(true), 9.0),
             |s| s.own_rpcs3("x".into(), false, 9.0),
             |s| s.own_rpcs3("x".into(), true, 9.0),
             |s| s.need_emulator(Console::Ps3, 9.0),
@@ -1269,6 +1276,19 @@ pub(crate) mod tests {
         s.check_rpcs3();
         s.check_rpcs3();
         assert_eq!(asked(&mut s), [Ask::Save, Ask::Lists]);
+        // Without a network they are asked for again after an hour, and not only next week.
+        s.ps3_event(Event::Lists(false), 1.0);
+        s.take_effects();
+        s.check_rpcs3();
+        assert!(asked(&mut s).is_empty(), "not at once");
+        s.ps3.kept.checked -= 3601;
+        s.check_rpcs3();
+        assert_eq!(asked(&mut s), [Ask::Save, Ask::Lists]);
+        s.ps3_event(Event::Lists(true), 2.0);
+        s.take_effects();
+        s.ps3.kept.checked -= 3601;
+        s.check_rpcs3();
+        assert!(asked(&mut s).is_empty(), "all of them came");
         (s.ps3.kept.checked, s.ps3.kept.own) = (0, Some("x".into()));
         s.check_rpcs3();
         assert!(asked(&mut s).is_empty());

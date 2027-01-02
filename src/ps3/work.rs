@@ -120,7 +120,8 @@ pub enum Event {
     Seen(Box<Seen>),
     Own(own::Event),
     /// The lists are as new as they can be.
-    Lists,
+    /// The lists of RPCS3's people were asked for. Whether all of them came.
+    Lists(bool),
     /// Everything was looked through for Sony's file.
     Looked(Option<PathBuf>),
     /// It came while that was waited for.
@@ -254,23 +255,31 @@ pub fn run(sites: &Sites, dir: &Path, kept: &Kept, ask: Ask, pc: Pc, send: impl 
             let e = own::install(&rpcs3::RPCS3, &rpcs3::builds(dir), kept.build.as_deref(), rpcs3::latest(sites), back_up, |_| Ok(()), |n| _ = send(Event::Own(own::Event::Loading(n))));
             if matches!(e, own::Event::Ready(_)) {
                 // What is known about each game has to be there before the first one starts.
-                lists::refresh(sites, &rpcs3::lists(dir), &rpcs3::patches(dir));
+                let all = lists::refresh(sites, &rpcs3::lists(dir), &rpcs3::patches(dir));
+                send(Event::Own(e));
+                if !all {
+                    send(Event::Lists(false));
+                }
+                return;
             }
             send(Event::Own(e));
         }
         Ask::Own(a) => {
             let in_use = |exe: &Path| rpcs3::find(dir, kept).is_some_and(|h| h.exe == exe);
+            let mut all = true;
             let take = |exe: &Path| {
                 // What is known about each game has to be there before the first one starts.
                 let build = rpcs3::take(dir, exe)?;
-                lists::refresh(sites, &rpcs3::lists(dir), &rpcs3::patches(dir));
+                all = lists::refresh(sites, &rpcs3::lists(dir), &rpcs3::patches(dir));
                 Ok(build)
             };
             send(Event::Own(own::work(&rpcs3::RPCS3, a, in_use, rpcs3::has_own, take)));
+            if !all {
+                send(Event::Lists(false));
+            }
         }
         Ask::Lists => {
-            lists::refresh(sites, &rpcs3::lists(dir), &rpcs3::patches(dir));
-            send(Event::Lists);
+            send(Event::Lists(lists::refresh(sites, &rpcs3::lists(dir), &rpcs3::patches(dir))));
         }
         Ask::Sony(file) => _ = send(Event::Sony(put_sony(dir, kept, &file))),
         Ask::Package { file, serial } => _ = send(Event::Package(put_package(dir, kept, &file, &serial))),
@@ -677,7 +686,9 @@ mod tests {
         assert!(matches!(&all[..], [Event::Seen(s)] if s.rpcs3.as_ref().unwrap().ours && s.sony.is_none()));
         // Without a network, what is there stays.
         let gone = Sites { update: "http://127.0.0.1:1".into(), site: "http://127.0.0.1:1".into(), config: "http://127.0.0.1:1".into() };
-        assert_eq!(done(&gone, &d, &k, Ask::Lists), [Event::Lists]);
+        assert_eq!(done(&gone, &d, &k, Ask::Lists), [Event::Lists(false)]);
+        let all = done(&gone, &d, &k, Ask::Own(own::Ask::Take { exe: unpacked(&dir("ps3-work-offline")), sure: false }));
+        assert!(matches!(&all[..], [Event::Own(own::Event::Ready(_)), Event::Lists(false)]), "{all:?}");
         assert!(rpcs3::lists(&d).join(lists::CONFIGS).is_file());
     }
 

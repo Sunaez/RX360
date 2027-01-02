@@ -88,6 +88,9 @@ try {
     Start-Sleep 5
     if ($Gone) { Remove-Item $link, $exe; Remove-Item $key }
     foreach ($press in $what.Ask) { Save-Screen "1-tile"; [Keys]::Press($press); Start-Sleep 2 }
+    # Windows can take a while to say that something is gone.
+    for ($i = 0; $Gone -and $i -lt 30 -and -not (Select-String 'it is not there any more' $log -Quiet); $i++) { Start-Sleep 1 }
+    if ($Gone) { Say "Windows said so after $i seconds"; Start-Sleep 1 }
     Save-Screen '2-question'
     $opened = @(Get-Content $log | Where-Object { $_ -match '"opening something"' })
     if ($Gone) {

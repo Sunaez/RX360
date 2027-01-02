@@ -1,12 +1,15 @@
-//! RPCS3 itself: getting it, keeping it up to date, and going back a version.
+//! RPCS3 itself: which one is used, and going back to the one before.
 //!
-//! Everything is in the folder `rpcs3` in the data folder. Each version has a folder of its own in `builds`. Sony's file,
-//! saved games and settings are apart from that in `data`, so that no update can touch them. It comes from RPCS3's own
-//! page on GitHub, is checked, and is unpacked by RX360 itself. Nothing at all happens before the user has said yes once.
-//! An RPCS3 that the user has set up themselves is never changed.
+//! It comes from RPCS3's own page on GitHub. RX360 gets it after a yes, into `builds` in the folder `rpcs3` in the data folder,
+//! or the user does, and it stays where they put it. Sony's file, saved games and settings are in that folder too, so that
+//! no other version can touch them.
 use super::{codes, config, lists::Sites, sony};
 use crate::{
-    emu::get::{Program, Release, copy_all, drop_old_backups, new_backup, plain, unpack},
+    emu::{
+        files::{copy_all, drop_old_backups, new_backup},
+        get,
+        own::{self, Program},
+    },
     note,
 };
 use serde::{Deserialize, Serialize};
@@ -17,14 +20,21 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub const RPCS3: Program = Program { name: "RPCS3", repo: "RPCS3/rpcs3-binaries-win", area: "rpcs3.update", file: |tag| format!("rpcs3-{tag}_win64_msvc.7z"), newest: "latest" };
+pub const RPCS3: Program = Program {
+    name: "RPCS3",
+    file: PROGRAM,
+    page: "https://github.com/RPCS3/rpcs3-binaries-win/releases/latest",
+    area: "rpcs3.get",
+    good: is_rpcs3,
+    on_github: get::Program { name: "RPCS3", repo: "RPCS3/rpcs3-binaries-win", area: "rpcs3.get", file: |tag| format!("rpcs3-{tag}_win64_msvc.7z"), newest: "latest" },
+};
 const PROGRAM: &str = "rpcs3.exe";
-/// Look for a newer one this often, in seconds. There is one nearly every day, and hardly anyone would notice.
+/// The lists of its people are got again after so many seconds.
 pub const WEEK: u64 = 7 * 86_400;
-/// How many copies of the saved games are kept.
-const BACKUPS: usize = 3;
 /// Where its files are to come from, and nowhere else.
 const FROM: &str = "https://github.com/RPCS3/";
+/// How many copies of the saved games are kept.
+const BACKUPS: usize = 3;
 
 /// `ps3.json`: what goes for this PC, whoever is playing.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -32,15 +42,12 @@ const FROM: &str = "https://github.com/RPCS3/";
 pub struct Kept {
     /// The folders with games in them.
     pub folders: Vec<PathBuf>,
-    /// An RPCS3 the user has set up themselves, instead of the one RX360 looks after.
+    /// An RPCS3 that the user has set up, and that keeps its own settings and saved games.
     pub own: Option<PathBuf>,
-    /// The version in use, and the one before it.
+    /// The one in use, and the one before it: where it is, or the name of its folder in `builds`.
     pub build: Option<String>,
     pub before: Option<String>,
-    /// The user went back from this one, so it is not put in again.
-    pub skip: Option<String>,
-    pub auto_update: bool,
-    /// When a newer one was last looked for, in Unix seconds.
+    /// When its people's lists were last got, in Unix seconds.
     pub checked: u64,
     pub every: config::Every,
     /// The choices for single games, by their target.
@@ -56,8 +63,6 @@ impl Default for Kept {
             own: None,
             build: None,
             before: None,
-            skip: None,
-            auto_update: true,
             checked: 0,
             every: Default::default(),
             games: BTreeMap::new(),
@@ -68,7 +73,7 @@ impl Default for Kept {
 
 pub const KEPT: &str = "ps3.json";
 
-/// The folders of RX360's own RPCS3, in the data folder `dir`.
+/// The folders for RPCS3, in the data folder `dir`.
 pub fn root(dir: &Path) -> PathBuf {
     dir.join("rpcs3")
 }
@@ -117,7 +122,7 @@ pub fn trophies(dir: &Path, kept: &Kept, who: &str) -> PathBuf {
 pub fn updates(dir: &Path, serial: &str) -> PathBuf {
     data(dir).join("dev_hdd0/game").join(serial)
 }
-fn builds(dir: &Path) -> PathBuf {
+pub fn builds(dir: &Path) -> PathBuf {
     root(dir).join("builds")
 }
 fn backups(dir: &Path) -> PathBuf {
@@ -128,7 +133,7 @@ fn backups(dir: &Path) -> PathBuf {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Here {
     pub exe: PathBuf,
-    /// The one RX360 looks after.
+    /// RX360 keeps its settings and saved games.
     pub ours: bool,
 }
 
@@ -137,7 +142,7 @@ pub fn find(dir: &Path, kept: &Kept) -> Option<Here> {
     if let Some(exe) = kept.own.as_ref().filter(|p| p.is_file()) {
         return Some(Here { exe: exe.clone(), ours: false });
     }
-    let exe = builds(dir).join(kept.build.as_ref()?).join(PROGRAM);
+    let exe = own::place(&builds(dir), kept.build.as_ref()?, PROGRAM);
     exe.is_file().then_some(Here { exe, ours: true })
 }
 
@@ -170,49 +175,41 @@ pub fn is_rpcs3(exe: &Path) -> bool {
     fs::metadata(exe).is_ok_and(|m| m.is_file() && m.len() < 500 << 20) && fs::read(exe).is_ok_and(|b| fits(&b))
 }
 
+/// A folder that makes it keep everything in there, whatever it is told.
+fn apart(exe: &Path) -> Option<PathBuf> {
+    exe.parent().map(|p| p.join("portable")).filter(|p| p.is_dir())
+}
+
+/// Whether someone has played with this one on its own.
+pub fn has_own(exe: &Path) -> bool {
+    apart(exe).or_else(|| exe.parent().map(Path::to_path_buf)).is_some_and(|p| !saves_in(&p).is_empty())
+}
+
+/// Use this program from now on, with the settings and saved games that RX360 keeps. Says what its `build` is.
+pub fn take(dir: &Path, exe: &Path) -> Result<String, String> {
+    if apart(exe).is_some() {
+        return Err(crate::t!("The folder portable beside it keeps it to its own settings."));
+    }
+    back_up(dir, "before another version")?;
+    own::build(&builds(dir), exe)
+}
+
 /// What the newest version is, from RPCS3's own answer.
-fn release(json: &str) -> Result<Release, String> {
+fn release(json: &str) -> Result<get::Release, String> {
     let v: Value = serde_json::from_str(json).map_err(|_| "that is no answer")?;
     let b = &v["latest_build"];
     let w = &b["windows"];
     let url = w["download"].as_str().filter(|u| u.starts_with(FROM) || cfg!(test)).ok_or("it has nothing for Windows")?;
-    let tag = b["version"].as_str().filter(|t| plain(t)).ok_or("it has no usable name")?;
+    let tag = b["version"].as_str().filter(|t| get::plain(t)).ok_or("it has no usable name")?;
     let sum = w["checksum"].as_str().filter(|s| s.len() == 64).ok_or("it has no checksum")?;
-    Ok(Release { tag: tag.into(), url: url.into(), size: w["size"].as_u64(), sum: Some(sum.to_lowercase()) })
+    Ok(get::Release { tag: tag.into(), url: url.into(), size: w["size"].as_u64(), sum: Some(sum.to_lowercase()) })
 }
 
 /// Ask what the newest version is. It wants to know what would be updated, and gets nothing true but "Windows".
-pub fn latest(sites: &Sites) -> Result<Release, String> {
+pub fn latest(sites: &Sites) -> Result<get::Release, String> {
     let url = format!("{}/?api=v3&c=00000000&os_type=windows&os_arch=x64&os_version=10.0.19045", sites.update);
     let mut r = crate::art::agent(20).get(&url).call().map_err(|e| e.to_string())?;
     release(&r.body_mut().with_config().limit(1 << 20).read_to_string().map_err(|e| e.to_string())?)
-}
-
-/// Put a version in its folder, once it is certain that it is an RPCS3 that can be used.
-pub fn install(dir: &Path, tag: &str, archive: &[u8]) -> Result<(), String> {
-    if !plain(tag) {
-        return Err("not a version".into());
-    }
-    let (new, at) = (builds(dir).join(format!("{tag}.new")), builds(dir).join(tag));
-    let done = || {
-        let words = |e: std::io::Error| e.to_string();
-        let _ = fs::remove_dir_all(&new);
-        fs::create_dir_all(&new).map_err(words)?;
-        let files = unpack(archive, &new)?;
-        // Windows' own protection may have taken it away already.
-        let program = fs::read(new.join(PROGRAM)).map_err(|e| format!("{PROGRAM}: {e}"))?;
-        if !fits(&program) {
-            note!(Error, "rpcs3.update", "what was downloaded is no RPCS3 that RX360 can use"; version = tag, files = files, bytes = program.len());
-            return Err(crate::t!("This version of RPCS3 is too different."));
-        }
-        if at.exists() {
-            fs::remove_dir_all(&at).map_err(words)?;
-        }
-        fs::rename(&new, &at).map_err(words)?;
-        note!(Info, "rpcs3.update", "unpacked RPCS3"; version = tag, files = files, bytes = program.len());
-        Ok(())
-    };
-    done().inspect_err(|_| drop(fs::remove_dir_all(&new)))
 }
 
 impl Kept {
@@ -227,40 +224,33 @@ impl Kept {
             .unwrap_or_default()
     }
 
-    /// Use a version that was just installed.
+    /// Use another one from now on.
     pub fn switch(&mut self, tag: &str) {
         if self.build.as_deref() != Some(tag) {
             self.before = self.build.replace(tag.into());
         }
-        self.skip = None;
     }
 
     /// Whether there is a version to go back to.
     pub fn can_go_back(&self, dir: &Path) -> bool {
-        self.own.is_none() && self.before.as_ref().is_some_and(|b| builds(dir).join(b).join(PROGRAM).is_file())
+        self.own.is_none() && self.before.as_ref().is_some_and(|b| own::place(&builds(dir), b, PROGRAM).is_file())
     }
 
     /// The one before, instead of the one in use. Doing it again undoes it.
     pub fn go_back(&mut self) {
         if self.before.is_some() {
             std::mem::swap(&mut self.build, &mut self.before);
-            self.skip = self.before.clone();
         }
-    }
-
-    /// Whether this version should be got: not if it is here, or was not wanted.
-    pub fn wants(&self, r: &Release) -> bool {
-        self.build.as_ref() != Some(&r.tag) && self.skip.as_ref() != Some(&r.tag)
     }
 }
 
-/// Remove the versions that are not used any more, and what is left of a download that was cut short.
+/// Remove the versions in `builds` that are not used any more.
 pub fn tidy(dir: &Path, kept: &Kept) {
     for p in fs::read_dir(builds(dir)).into_iter().flatten().flatten().map(|e| e.path()) {
         let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
         if kept.build.as_ref() != Some(&name) && kept.before.as_ref() != Some(&name) {
             let r = fs::remove_dir_all(&p);
-            note!(Info, "rpcs3.update", "removed an old version"; version = name, worked = r.is_ok());
+            note!(Info, "rpcs3.get", "removed an old version"; version = name, worked = r.is_ok());
         }
     }
 }
@@ -367,55 +357,42 @@ pub fn places(games: &[PathBuf]) -> Vec<PathBuf> {
 pub(crate) mod tests {
     use super::*;
     use crate::{
-        emu::get,
-        ps3::lists::tests::answer,
-        xbox::tests::{dir, server},
+        emu::own::{Ask, Event, work},
+        xbox::tests::dir,
     };
-    use sha2::{Digest, Sha256};
 
-    /// An archive with a program that has nothing in it but the names of its settings.
-    pub(crate) fn archive() -> &'static [u8] {
-        include_bytes!("../../assets/tests/rpcs3.7z")
-    }
-
-    /// Everything RX360 asks RPCS3's people for.
-    pub(crate) fn sites(tag: &'static str) -> Sites {
-        let own = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
-        let base = own.clone();
-        let sum = Sha256::digest(archive()).iter().map(|b| format!("{b:02X}")).collect::<String>();
-        let (b, _) = server(move |p| {
-            let base = base.lock().unwrap().clone();
-            if p.starts_with("/?api=v3") {
-                let w = serde_json::json!({ "download": format!("{base}/rpcs3.7z"), "size": archive().len(), "checksum": sum });
-                return Some(serde_json::json!({ "return_code": -1, "latest_build": { "version": tag, "windows": w } }).to_string().into_bytes());
-            }
-            if p == "/rpcs3.7z" { Some(archive().to_vec()) } else { answer(p) }
-        });
-        *own.lock().unwrap() = b.clone();
-        Sites { update: b.clone(), site: b.clone(), config: b }
+    /// A program with nothing in it but the names of its settings.
+    pub(crate) fn unpacked(at: &Path) -> PathBuf {
+        fs::create_dir_all(at).unwrap();
+        let exe = at.join(PROGRAM);
+        fs::write(&exe, format!("MZ\0{}", SETTINGS.join("\0"))).unwrap();
+        exe
     }
 
     #[test]
-    fn rpcs3_is_found_downloaded_and_unpacked() {
-        let d = dir("rpcs3");
-        let r = latest(&sites("0.0.44-20816")).unwrap();
-        install(&d, &r.tag, &get::download(&RPCS3, &r, |_, _| {}).unwrap()).unwrap();
-        let mut kept = Kept::default();
+    fn the_users_rpcs3_stays_where_it_is() {
+        let (d, at) = (dir("rpcs3"), dir("rpcs3-unpacked"));
+        let exe = unpacked(&at);
+        let take = |sure| work(&RPCS3, Ask::Take { exe: exe.clone(), sure }, |_| false, has_own, |e| take(&d, e));
+        let mut kept: Kept = serde_json::from_str(r#"{"build": "0.0.44-20816", "skip": null, "auto_update": false}"#).unwrap();
         assert!(find(&d, &kept).is_none());
-        kept.switch(&r.tag);
-        let x = find(&d, &kept).unwrap();
-        assert!(x.ours && x.exe == d.join("rpcs3/builds/0.0.44-20816/rpcs3.exe") && is_rpcs3(&x.exe));
-        assert!(install(&d, "v3", include_bytes!("../../assets/tests/pcsx2.7z")).is_err() && !d.join("rpcs3/builds/v3.new").exists());
-        install(&d, "0.0.45-1", archive()).unwrap();
-        kept.switch("0.0.45-1");
+        let old = unpacked(&builds(&d).join("0.0.44-20816"));
+        assert_eq!(find(&d, &kept), Some(Here { exe: old.clone(), ours: true }), "an older RX360 downloaded it");
+        let Event::Ready(build) = take(false) else { panic!() };
+        kept.switch(&build);
         tidy(&d, &kept);
+        assert_eq!(find(&d, &kept), Some(Here { exe: exe.clone(), ours: true }));
         assert!(kept.can_go_back(&d));
         kept.go_back();
-        assert_eq!((kept.build.as_deref(), kept.skip.as_deref()), (Some("0.0.44-20816"), Some("0.0.45-1")));
-        assert!(!kept.wants(&Release { tag: "0.0.45-1".into(), url: String::new(), size: None, sum: None }));
-        for bad in ["", "{}", r#"{"latest_build":{"version":"../x","windows":{"download":"https://github.com/RPCS3/x","checksum":""}}}"#] {
-            assert!(release(bad).is_err(), "{bad}");
-        }
+        assert_eq!(find(&d, &kept).unwrap().exe, old);
+        // It has saved games of its own.
+        let save = at.join("dev_hdd0/home/00000001/savedata/BLUS30443");
+        fs::create_dir_all(&save).unwrap();
+        fs::write(save.join("PARAM.SFO"), "x").unwrap();
+        assert_eq!(take(false), Event::HasOwn(exe.clone()));
+        assert!(matches!(take(true), Event::Ready(_)));
+        fs::create_dir(at.join("portable")).unwrap();
+        assert!(matches!(take(true), Event::Not(_)), "it would not listen");
     }
 
     #[test]
@@ -454,14 +431,5 @@ pub(crate) mod tests {
         let kept = fs::read_dir(backups(&d)).unwrap().flatten().next().unwrap().path();
         assert_eq!(fs::read_to_string(kept.join("00000002/savedata/BLUS30443-0/PARAM.SFO")).unwrap(), "mine");
         assert_eq!(bring(&d, "2", &dir("rpcs3-none")), Ok(0));
-    }
-
-    #[test]
-    #[ignore = "needs the network"]
-    fn the_real_rpcs3_can_be_got() {
-        let d = dir("rpcs3-real");
-        let r = latest(&Sites::default()).unwrap();
-        install(&d, &r.tag, &get::download(&RPCS3, &r, |_, _| {}).unwrap()).unwrap();
-        println!("{r:?}");
     }
 }

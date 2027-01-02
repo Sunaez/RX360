@@ -1,14 +1,15 @@
-//! Xenia itself: getting it, keeping it up to date, going back a version, and finding out what the one
-//! that is here can do.
+//! Xenia itself: which one is used, going back to the one before, and finding out what the one that is here can do.
 //!
-//! Everything is in the folder `xenia` in the data folder. Each version has a folder of its own in
-//! `builds`, and the saved games, profiles and settings are apart from that in `data`, so that no
-//! update can touch them. It all comes from Xenia Canary's own page on GitHub, is checked, and is
-//! unpacked by RX360 itself: no other program is run for it, and nothing at all happens before the user
-//! has said yes once.
+//! It comes from Xenia Canary's own page on GitHub. RX360 gets it after a yes, into `builds` in the folder `xenia` in the data
+//! folder, or the user does, and it stays where they put it. Its settings, and the saved games and profiles, are in that
+//! folder too, so that no other version can touch them.
 use super::{config::Known, profile::Xuid};
 use crate::{
-    emu::get::{Program, Release, copy_all, drop_old_backups, new_backup, plain, unpack},
+    emu::{
+        files::{copy_all, drop_old_backups, new_backup},
+        get,
+        own::{self, Program},
+    },
     note,
 };
 use serde::{Deserialize, Serialize};
@@ -19,11 +20,15 @@ use std::{
     time::UNIX_EPOCH,
 };
 
-const FILE: &str = "xenia_canary_windows.7z";
-pub const XENIA: Program = Program { name: "Xenia", repo: "xenia-canary/xenia-canary", area: "xenia.update", file: |_| FILE.into(), newest: "latest/download/xenia_canary_windows.7z" };
+pub const XENIA: Program = Program {
+    name: "Xenia",
+    file: PROGRAM,
+    page: "https://github.com/xenia-canary/xenia-canary/releases/latest",
+    area: "xenia.get",
+    good: is_xenia,
+    on_github: get::Program { name: "Xenia", repo: "xenia-canary/xenia-canary", area: "xenia.get", file: |_| "xenia_canary_windows.7z".into(), newest: "latest/download/xenia_canary_windows.7z" },
+};
 const PROGRAM: &str = "xenia_canary.exe";
-/// Look for a newer one this often, in seconds.
-pub const DAY: u64 = 86_400;
 /// How many copies of the profiles are kept.
 const BACKUPS: usize = 3;
 /// A Xenia with fewer of the settings RX360 knows is something else, or has changed too much.
@@ -35,18 +40,13 @@ const ENOUGH: usize = 20;
 pub struct Kept {
     /// The folders with games in them.
     pub folders: Vec<PathBuf>,
-    /// A Xenia the user has set up themselves, instead of the one RX360 looks after.
+    /// A Xenia that the user has set up, and that keeps its own settings and saved games.
     pub own: Option<PathBuf>,
-    /// The version in use, and the one before it.
+    /// The one in use, and the one before it: where it is, or the name of its folder in `builds`.
     pub build: Option<String>,
     pub before: Option<String>,
-    /// The user went back from this one, so it is not put in again.
-    pub skip: Option<String>,
-    pub auto_update: bool,
     /// Ask in the way of the Guide who is playing when a game wants to know, and not in Xenia's window.
     pub ask: bool,
-    /// When a newer one was last looked for, in Unix seconds.
-    pub checked: u64,
     pub every: super::config::Every,
     /// The choices for single games, by their target.
     pub games: BTreeMap<String, super::config::Own>,
@@ -54,7 +54,7 @@ pub struct Kept {
 
 impl Default for Kept {
     fn default() -> Self {
-        Self { folders: vec![], own: None, build: None, before: None, skip: None, auto_update: true, ask: true, checked: 0, every: Default::default(), games: BTreeMap::new() }
+        Self { folders: vec![], own: None, build: None, before: None, ask: true, every: Default::default(), games: BTreeMap::new() }
     }
 }
 
@@ -73,7 +73,7 @@ impl Kept {
     }
 }
 
-/// The folders of RX360's own Xenia, in the data folder `dir`.
+/// The folders for Xenia, in the data folder `dir`.
 pub fn root(dir: &Path) -> PathBuf {
     dir.join("xenia")
 }
@@ -84,7 +84,7 @@ pub fn data(dir: &Path) -> PathBuf {
 pub fn cache(dir: &Path) -> PathBuf {
     root(dir).join("cache")
 }
-fn builds(dir: &Path) -> PathBuf {
+pub fn builds(dir: &Path) -> PathBuf {
     root(dir).join("builds")
 }
 fn backups(dir: &Path) -> PathBuf {
@@ -99,7 +99,7 @@ pub struct Here {
     pub storage: PathBuf,
     /// Its profiles and saved games.
     pub content: PathBuf,
-    /// The one RX360 looks after.
+    /// RX360 keeps its settings and saved games.
     pub ours: bool,
 }
 
@@ -108,7 +108,7 @@ pub fn find(dir: &Path, kept: &Kept) -> Option<Here> {
     if let Some(exe) = kept.own.as_ref().filter(|p| p.is_file()) {
         return Some(of_the_user(exe, documents().as_deref()));
     }
-    let exe = builds(dir).join(kept.build.as_ref()?).join(PROGRAM);
+    let exe = own::place(&builds(dir), kept.build.as_ref()?, PROGRAM);
     exe.is_file().then(|| Here { exe, storage: data(dir), content: data(dir).join("content"), ours: true })
 }
 
@@ -136,68 +136,46 @@ fn of_the_user(exe: &Path, documents: Option<&Path>) -> Here {
     Here { exe: exe.into(), storage, content, ours: false }
 }
 
-/// Put a version in its folder, once it is certain that it is a Xenia that can be used.
-pub fn install(dir: &Path, tag: &str, archive: &[u8]) -> Result<(), String> {
-    if !plain(tag) {
-        return Err("not a version".into());
-    }
-    let (new, at) = (builds(dir).join(format!("{tag}.new")), builds(dir).join(tag));
-    let done = || {
-        let _ = fs::remove_dir_all(&new);
-        fs::create_dir_all(&new).map_err(|e| e.to_string())?;
-        let files = unpack(archive, &new)?;
-        // Windows' own protection may have taken it away already.
-        let program = fs::read(new.join(PROGRAM)).map_err(|e| format!("{PROGRAM}: {e}"))?;
-        let known = Known::of(&program);
-        if !program.starts_with(b"MZ") || known.len() < ENOUGH {
-            note!(Error, "xenia.update", "what was downloaded is no Xenia that RX360 can use"; version = tag, files = files, bytes = program.len(), settings = known.len());
-            return Err(crate::t!("This version of Xenia is too different."));
-        }
-        if at.exists() {
-            fs::remove_dir_all(&at).map_err(|e| e.to_string())?;
-        }
-        fs::rename(&new, &at).map_err(|e| e.to_string())?;
-        note!(Info, "xenia.update", "unpacked Xenia"; version = tag, files = files, bytes = program.len(), settings = known.len());
-        Ok(())
-    };
-    done().inspect_err(|_| drop(fs::remove_dir_all(&new)))
+/// Use this program from now on, with the settings and saved games that RX360 keeps. Says what its `build` is.
+pub fn take(dir: &Path, exe: &Path) -> Result<String, String> {
+    // Nothing of it is touched, but another Xenia could change it in a way that the one before cannot read.
+    back_up(dir, &data(dir).join("content"), "before-another-version")?;
+    own::build(&builds(dir), exe)
+}
+
+/// Whether someone has played with this one on its own.
+pub fn has_own(exe: &Path) -> bool {
+    !super::profile::list(&of_the_user(exe, documents().as_deref()).content).is_empty()
 }
 
 impl Kept {
-    /// Use a version that was just installed.
+    /// Use another one from now on.
     pub fn switch(&mut self, tag: &str) {
         if self.build.as_deref() != Some(tag) {
             self.before = self.build.replace(tag.into());
         }
-        self.skip = None;
     }
 
     /// Whether there is a version to go back to.
     pub fn can_go_back(&self, dir: &Path) -> bool {
-        self.own.is_none() && self.before.as_ref().is_some_and(|b| builds(dir).join(b).join(PROGRAM).is_file())
+        self.own.is_none() && self.before.as_ref().is_some_and(|b| own::place(&builds(dir), b, PROGRAM).is_file())
     }
 
     /// The one before, instead of the one in use. Doing it again undoes it.
     pub fn go_back(&mut self) {
         if self.before.is_some() {
             std::mem::swap(&mut self.build, &mut self.before);
-            self.skip = self.before.clone();
         }
-    }
-
-    /// Whether this version should be got: not if it is here, or was not wanted.
-    pub fn wants(&self, r: &Release) -> bool {
-        self.build.as_ref() != Some(&r.tag) && self.skip.as_ref() != Some(&r.tag)
     }
 }
 
-/// Remove the versions that are not used any more, and what is left of a download that was cut short.
+/// Remove the versions in `builds` that are not used any more.
 pub fn tidy(dir: &Path, kept: &Kept) {
     for p in fs::read_dir(builds(dir)).into_iter().flatten().flatten().map(|e| e.path()) {
         let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
         if kept.build.as_ref() != Some(&name) && kept.before.as_ref() != Some(&name) {
             let r = fs::remove_dir_all(&p);
-            note!(Info, "xenia.update", "removed an old version"; version = name, worked = r.is_ok());
+            note!(Info, "xenia.get", "removed an old version"; version = name, worked = r.is_ok());
         }
     }
 }
@@ -284,60 +262,27 @@ pub fn is_xenia(exe: &Path) -> bool {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::emu::get::{self, Sites};
-    use sha2::{Digest, Sha256};
-    use crate::{log::tests::said, xbox::{config, profile, tests::{dir, server}}};
-    use std::cell::RefCell;
+    use crate::{emu::own::{Ask, Event, work}, log::tests::said, xbox::{config, profile, tests::dir}};
 
-    /// Made with `7z a -mx9`, as Xenia's own are: a program with nothing in it but the names of its
-    /// settings, and a licence.
-    const ARCHIVE: &[u8] = include_bytes!("../../assets/tests/xenia.7z");
-
-    fn sum(b: &[u8]) -> String {
-        Sha256::digest(b).iter().map(|b| format!("{b:02x}")).collect()
-    }
-    fn describe(base: &str, tag: &str, file: &[u8]) -> String {
-        serde_json::json!({ "tag_name": tag, "assets": [
-            { "name": "xenia_canary_linux.AppImage", "browser_download_url": "http://x", "size": 1 },
-            { "name": FILE, "browser_download_url": format!("{base}/{tag}.7z"), "size": file.len(), "digest": format!("sha256:{}", sum(file)) },
-        ]}).to_string()
-    }
-    fn sites(base: &str) -> Sites {
-        Sites { api: format!("{base}/api"), web: format!("{base}/web") }
-    }
-    /// Its own address is part of what a server says, so it is asked for that first.
-    pub(crate) fn github(tag: &'static str, api: bool) -> (Sites, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
-        let file = ARCHIVE;
-        let own = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
-        let base = own.clone();
-        let (b, asked) = server(move |p| {
-            let base = base.lock().unwrap().clone();
-            match p {
-                "/api/repos/xenia-canary/xenia-canary/releases/latest" if api => Some(describe(&base, tag, file).into_bytes()),
-                "/web/xenia-canary/xenia-canary/releases/latest/download/xenia_canary_windows.7z" => Some(format!("{base}/web/xenia-canary/xenia-canary/releases/download/{tag}/{FILE}").into_bytes()),
-                p if p.ends_with(".7z") => Some(file.to_vec()),
-                _ => None,
-            }
-        });
-        *own.lock().unwrap() = b.clone();
-        (sites(&b), asked)
+    /// A program with nothing in it but the names of Xenia's settings.
+    pub(crate) fn unpacked(at: &Path) -> PathBuf {
+        fs::create_dir_all(at).unwrap();
+        let exe = at.join(PROGRAM);
+        fs::write(&exe, format!("MZ\0{}\0", config::names().collect::<Vec<_>>().join("\0"))).unwrap();
+        exe
     }
 
     #[test]
-    fn xenia_is_found_downloaded_checked_and_unpacked() {
-        let (d, (s, _)) = (dir("xenia"), github("9f27f98", true));
-        let r = get::latest(&XENIA, &s).unwrap();
-        assert_eq!((r.tag.as_str(), r.size, r.sum.is_some()), ("9f27f98", Some(ARCHIVE.len() as u64), true));
-        let heard = RefCell::new(vec![]);
-        let b = get::download(&XENIA, &r, |n, of| heard.borrow_mut().push((n, of))).unwrap();
-        assert_eq!(heard.borrow().last(), Some(&(ARCHIVE.len() as u64, ARCHIVE.len() as u64)));
-        install(&d, &r.tag, &b).unwrap();
+    fn the_users_xenia_stays_where_it_is_and_rx360_keeps_the_saved_games() {
+        let (d, at) = (dir("xenia"), dir("xenia-unpacked"));
+        let exe = unpacked(&at);
         let mut kept = Kept::default();
-        assert!(find(&d, &kept).is_none() && kept.wants(&r));
-        kept.switch(&r.tag);
-        assert!(!kept.wants(&r));
+        let take = |exe: &Path, sure| work(&XENIA, Ask::Take { exe: exe.into(), sure }, |_| false, has_own, |e| take(&d, e));
+        let Event::Ready(build) = take(&exe, false) else { panic!() };
+        assert!(find(&d, &kept).is_none());
+        kept.switch(&build);
         let here = find(&d, &kept).unwrap();
-        assert_eq!((here.storage.clone(), here.content.clone(), here.ours), (d.join("xenia/data"), d.join("xenia/data/content"), true));
+        assert_eq!((&here.exe, here.storage.clone(), here.content.clone(), here.ours), (&exe, d.join("xenia/data"), d.join("xenia/data/content"), true));
         assert_eq!(known(&cache(&d), &here.exe).unwrap(), Known::built_in());
         // An older RX360 looked for fewer of them, so what it wrote down is not enough.
         let file = cache(&d).join("settings.json");
@@ -346,59 +291,33 @@ pub(crate) mod tests {
         old["known"] = serde_json::json!(["vsync"]);
         fs::write(&file, old.to_string()).unwrap();
         assert_eq!(known(&cache(&d), &here.exe).unwrap(), Known::built_in());
-        assert!(is_xenia(&here.exe) && here.exe.with_file_name("LICENSE").is_file());
-        assert!(said().iter().any(|l| l.contains(r#""downloaded Xenia" version=9f27f98"#) && l.contains("compared=true")));
+        // Someone has played with it on its own, which is theirs to decide about.
+        profile::create(&at.join("content"), "Tester", 0).unwrap();
+        assert_eq!(take(&exe, false), Event::HasOwn(exe.clone()));
+        assert!(matches!(take(&exe, true), Event::Ready(_)));
+        fs::write(at.join("other.exe"), b"MZ").unwrap();
+        assert!(matches!(take(&at.join("other.exe"), true), Event::Not(_)));
+        // It is gone, and nothing else with it.
+        fs::remove_file(&exe).unwrap();
+        assert!(find(&d, &kept).is_none() && !kept.can_go_back(&d));
     }
 
     #[test]
-    fn when_github_has_had_enough_its_page_still_says_which_is_newest() {
-        let (s, asked) = github("02d2cb5", false);
-        let r = get::latest(&XENIA, &s).unwrap();
-        assert_eq!((r.tag.as_str(), r.size, r.sum.as_ref()), ("02d2cb5", None, None));
-        assert_eq!(get::download(&XENIA, &r, |_, _| {}).unwrap(), ARCHIVE);
-        assert_eq!(asked.lock().unwrap().len(), 3);
-        assert!(said().iter().any(|l| l.contains("compared=false")));
-        assert!(get::latest(&XENIA, &Sites { api: "http://127.0.0.1:9".into(), web: "http://127.0.0.1:9".into() }).is_err());
-    }
-
-    #[test]
-    fn a_damaged_download_goes_no_further() {
-        let (s, _) = github("9f27f98", true);
-        let mut r = get::latest(&XENIA, &s).unwrap();
-        r.sum = Some("0".repeat(64));
-        assert_eq!(get::download(&XENIA, &r, |_, _| {}).unwrap_err(), "The download is damaged.");
-        r.sum = None;
-        r.size = Some(5);
-        assert!(get::download(&XENIA, &r, |_, _| {}).is_err());
-        assert!(said().iter().any(|l| l.starts_with("ERROR xenia.update") && l.contains("published=\"not given\"")));
-        let d = dir("xenia-damaged");
-        for bad in [&b"not an archive"[..], &ARCHIVE[..ARCHIVE.len() / 2], &[]] {
-            assert!(install(&d, "abc", bad).is_err());
-        }
-        assert!(install(&d, "../abc", ARCHIVE).is_err());
-        assert_eq!(fs::read_dir(builds(&d)).unwrap().count(), 0, "nothing is left behind");
-    }
-
-    #[test]
-    fn what_github_says_is_not_simply_believed() {
-        let r = |json: &str| get::release(&XENIA, json).map(|r| r.tag);
-        assert!(r("<html>").is_err() && r("{}").is_err());
-        assert_eq!(r(r#"{"tag_name": "abc", "assets": []}"#), Err("it has nothing for Windows"));
-        for tag in ["../..", "a/b", ".hidden", "", "a b", "c:"] {
-            assert!(r(&describe("", tag, b"")).is_err(), "{tag}");
-        }
-        assert_eq!(r(&describe("", "9f27f98_canary_experimental", b"")).unwrap(), "9f27f98_canary_experimental");
-    }
-
-    #[test]
-    fn an_archive_cannot_reach_outside_its_folder() {
-        // With files called `../out.txt` and `a.txt` in it.
-        const BAD: &[u8] = include_bytes!("../../assets/tests/outside.7z");
-        let d = dir("xenia-outside");
-        let to = d.join("in/side");
-        fs::create_dir_all(&to).unwrap();
-        assert!(unpack(BAD, &to).unwrap_err().contains("does not belong"));
-        assert!(!d.join("in/out.txt").exists());
+    fn one_that_an_older_rx360_downloaded_goes_on_working() {
+        let d = dir("xenia-old");
+        let exe = unpacked(&builds(&d).join("9f27f98"));
+        let mut kept: Kept = serde_json::from_str(r#"{"build": "9f27f98", "skip": "abc", "auto_update": true, "checked": 5}"#).unwrap();
+        assert_eq!(find(&d, &kept).unwrap().exe, exe);
+        assert_eq!(own::shown(kept.build.as_deref()), "9f27f98");
+        // Chosen by hand, it is still the same one.
+        assert_eq!(take(&d, &exe).unwrap(), "9f27f98");
+        // Then the user gets a newer one, and goes back.
+        let new = unpacked(&dir("xenia-newer"));
+        kept.switch(&take(&d, &new).unwrap());
+        tidy(&d, &kept);
+        assert!(find(&d, &kept).unwrap().exe == new && kept.can_go_back(&d));
+        kept.go_back();
+        assert_eq!(find(&d, &kept).unwrap().exe, exe);
     }
 
     #[test]
@@ -406,7 +325,7 @@ pub(crate) mod tests {
         let d = dir("xenia-back");
         let mut k = Kept::default();
         for tag in ["a", "b", "c"] {
-            install(&d, tag, ARCHIVE).unwrap();
+            unpacked(&builds(&d).join(tag));
             k.switch(tag);
             tidy(&d, &k);
         }
@@ -419,9 +338,6 @@ pub(crate) mod tests {
         assert!(k.can_go_back(&d));
         k.go_back();
         assert_eq!((k.build.as_deref(), k.before.as_deref()), (Some("b"), Some("c")));
-        let new = |tag: &str| Release { tag: tag.into(), url: String::new(), size: None, sum: None };
-        assert!(!k.wants(&new("c")), "the user has just left that one");
-        assert!(k.wants(&new("d")));
         k.go_back();
         assert_eq!(k.build.as_deref(), Some("c"));
         fs::remove_dir_all(builds(&d).join("b")).unwrap();
@@ -495,25 +411,8 @@ pub(crate) mod tests {
     #[test]
     fn choices_survive_a_newer_or_older_rx360() {
         let k: Kept = serde_json::from_str(r#"{"folders": ["D:\\Games"], "games": {"xenia:1": {"quality": "high"}}, "from the future": 1}"#).unwrap();
-        assert!(k.auto_update && k.every.optimised && k.folders.len() == 1);
+        assert!(k.ask && k.every.optimised && k.folders.len() == 1);
         assert_eq!(k.games["xenia:1"].quality, Some(config::Quality::High));
         assert_eq!(serde_json::from_str::<Kept>(&serde_json::to_string(&k).unwrap()).unwrap(), k);
-    }
-
-    /// Gets the real thing: cargo test real_xenia -- --ignored --nocapture
-    #[test]
-    #[ignore]
-    fn the_real_xenia_can_be_got_and_understood() {
-        let d = dir("xenia-real");
-        let r = get::latest(&XENIA, &Sites::default()).unwrap();
-        println!("{r:?}");
-        let b = get::download(&XENIA, &r, |_, _| {}).unwrap();
-        install(&d, &r.tag, &b).unwrap();
-        let mut k = Kept::default();
-        k.switch(&r.tag);
-        let known = known(&cache(&d), &find(&d, &k).unwrap().exe).unwrap();
-        let missing: Vec<&str> = config::names().filter(|n| !known.has(n)).collect();
-        println!("{} settings, without {missing:?}", known.len());
-        assert!(missing.is_empty(), "{missing:?}");
     }
 }

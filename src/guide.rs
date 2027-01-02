@@ -1675,7 +1675,9 @@ mod tests {
         let mut s = busy(true, false, true);
         xbox(&mut s);
         select(&mut s, "Crackdown", 6.0);
-        assert!(s.question.is_some() && s.take_effects().contains(&Effect::ShowLauncher), "there is no Xenia yet, which is asked about on the dashboard");
+        assert!(s.take_effects().contains(&Effect::ShowLauncher), "there is no Xenia yet, which is asked about on the dashboard");
+        s.xbox_event(crate::xbox::work::Event::Own(crate::emu::own::Event::Sought(None)), 6.01);
+        assert!(s.question.is_some(), "also while the Guide is still closing");
         // Another one is open.
         let mut s = busy(true, false, true);
         xbox(&mut s);

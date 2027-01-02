@@ -13,6 +13,7 @@ use super::{
 use crate::{
     achievements::{Local, Of, Reply},
     audio::Sound,
+    emu::own::{self, Console, Hunt},
     library::unix_now,
     lists::{Answer, Choice as Line, File, Pick, Purpose, Question},
     note,
@@ -22,7 +23,7 @@ use crate::{
     t,
     xbox::{
         config::Choice,
-        menu::{EARLY, NO_RUNTIME, ORDERLY, RUNTIME, Stage, turn},
+        menu::{EARLY, NO_RUNTIME, ORDERLY, RUNTIME, turn},
     },
 };
 use std::{collections::HashMap, path::PathBuf};
@@ -37,7 +38,7 @@ pub struct Ps3 {
     pub kept: Kept,
     pub seen: Seen,
     pub more: HashMap<String, More>,
-    pub stage: Stage,
+    pub hunt: Hunt,
     /// The game that is being played, by its target, and its title.
     pub running: Option<(String, String)>,
     /// The profile whose saved games it has.
@@ -57,7 +58,6 @@ pub struct Ps3 {
     pub putting: bool,
     /// Sony's page is open, and RX360 waits for the download.
     pub waiting: bool,
-    by_hand: bool,
     stopped: bool,
     counting: bool,
 }
@@ -65,7 +65,6 @@ pub struct Ps3 {
 /// What the answers to this module's questions do.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Say {
-    Get,
     OwnRpcs3,
     NotNow,
     /// Open Sony's page, and wait for the file.
@@ -96,7 +95,6 @@ pub enum Row {
     Sharper,
     Vsync,
     Graphics,
-    AutoUpdate,
     GoBack,
     OwnRpcs3,
     // Of one game.
@@ -115,7 +113,7 @@ pub enum Row {
 
 pub const ALL_GAMES: &[Item] = &[
     Item::Ps3(Row::Folders), Item::Ps3(Row::Rpcs3), Item::Ps3(Row::Sony), Item::Ps3(Row::Saves), Item::Ps3(Row::Optimised), Item::Ps3(Row::Faster), Item::Ps3(Row::Quality), Item::Ps3(Row::Sharper),
-    Item::Ps3(Row::Vsync), Item::Ps3(Row::Graphics), Item::Ps3(Row::AutoUpdate), Item::Ps3(Row::GoBack), Item::Ps3(Row::OwnRpcs3),
+    Item::Ps3(Row::Vsync), Item::Ps3(Row::Graphics), Item::Ps3(Row::GoBack), Item::Ps3(Row::OwnRpcs3),
 ];
 pub const ONE_GAME: &[Item] = &[
     Item::Ps3(Row::GameOptimised), Item::Ps3(Row::GameFaster), Item::Ps3(Row::GameCodes), Item::Ps3(Row::GameUpdate), Item::Ps3(Row::GameQuality), Item::Ps3(Row::GameSharper), Item::Ps3(Row::GameVsync),
@@ -253,7 +251,7 @@ impl State {
             );
         }
         self.ps3.next = Some(g.target.clone());
-        let Some(here) = self.ps3.seen.rpcs3.clone() else { return self.ask_for_rpcs3(now) };
+        let Some(here) = self.ps3.seen.rpcs3.clone() else { return self.need_emulator(Console::Ps3, now) };
         if here.ours && self.ps3.seen.sony.is_none() {
             return self.see_to_sony(now);
         }
@@ -289,25 +287,21 @@ impl State {
         }
     }
 
-    fn getting_rpcs3(&self) -> bool {
-        matches!(self.ps3.stage, Stage::Checking | Stage::Loading(_))
+    fn choose_own_rpcs3(&mut self) {
+        self.ps3.hunt.as_it_is = true;
+        self.fx.push(Effect::Choose(File::Rpcs3));
     }
 
-    fn ask_for_rpcs3(&mut self, now: f64) {
-        if self.getting_rpcs3() {
-            self.ps3.by_hand = true;
-            if self.ps3.looked && self.ps3.file.is_none() && self.ps3.seen.sony.is_none() && !self.ps3.waiting {
-                return self.ask_for_sony(now);
-            }
-            return self.say("Getting RPCS3. The game starts when it is there", now);
+    /// The user has one that RX360 keeps the saved games for.
+    pub(crate) fn rpcs3_ready(&mut self, build: &str) {
+        self.ps3.kept.own = None;
+        self.ps3.kept.switch(build);
+        // What is known about each game came with it.
+        self.checked_rpcs3();
+        self.fx.extend([Effect::Ps3(Ask::Look), Effect::GetArtwork]);
+        if self.ps3.seen.sony.is_none() {
+            self.look_for_sony();
         }
-        self.ask_ps3(
-            t!("Get RPCS3?"),
-            t!("PS3 games are played with RPCS3, a free program by other people. RX360 gets it from its page on GitHub, sets it up and keeps it up to date. It is about 37 MB."),
-            vec![("Get RPCS3", Answer::Ps3(Say::Get)), ("Use one I have", Answer::Ps3(Say::OwnRpcs3)), ("Not now", Answer::Ps3(Say::NotNow))],
-            0,
-            now,
-        );
     }
 
     /// Sony's file is needed now: put it in place if it was found, look for it, or ask.
@@ -353,16 +347,7 @@ impl State {
 
     pub(crate) fn answer_ps3(&mut self, say: Say, now: f64) {
         match say {
-            Say::Get => {
-                (self.ps3.by_hand, self.ps3.stage) = (true, Stage::Checking);
-                self.say(if self.ps3.next.is_some() { "Getting RPCS3. The game starts when it is there" } else { "Getting RPCS3" }, now);
-                self.fx.push(Effect::Ps3(Ask::Update { by_hand: true }));
-                // The download takes a moment, which is time enough to see what else is missing.
-                if self.ps3.seen.sony.is_none() {
-                    self.look_for_sony();
-                }
-            }
-            Say::OwnRpcs3 => self.fx.push(Effect::Choose(File::Rpcs3)),
+            Say::OwnRpcs3 => self.choose_own_rpcs3(),
             Say::NotNow => self.ps3.next = None,
             Say::Sony => {
                 self.ps3.waiting = true;
@@ -399,8 +384,12 @@ impl State {
                 self.look_for_ps3_games();
             }
             Say::BackToOurs => {
-                self.ps3.kept.own = None;
+                let own = self.ps3.kept.own.take();
                 self.fx.extend([Effect::Ps3(Ask::Save), Effect::Ps3(Ask::Look)]);
+                // There is no other, so it is the same one with other saved games.
+                if let Some(exe) = own.filter(|_| self.ps3.kept.build.is_none()) {
+                    return self.take_emulator(Console::Ps3, exe, true);
+                }
                 self.say("Using the RPCS3 that RX360 looks after", now);
             }
         }
@@ -430,7 +419,7 @@ impl State {
     pub fn own_rpcs3(&mut self, exe: PathBuf, good: bool, now: f64) {
         if !good {
             self.ps3.next = None;
-            return self.say("That is no RPCS3 that RX360 can use", now);
+            return self.say(t!("That is no {} that RX360 can use", "RPCS3"), now);
         }
         self.ps3.kept.own = Some(exe);
         self.say("Using your own RPCS3. RX360 does not update it", now);
@@ -468,23 +457,21 @@ impl State {
     pub fn ps3_sony(&mut self, file: PathBuf, now: f64) {
         self.ps3.file = Some(file);
         if self.ps3.seen.rpcs3.is_none() {
-            return self.say("That is it. The game starts when RPCS3 is there", now);
+            return self.need_emulator(Console::Ps3, now);
         }
         self.put_sony(now);
     }
 
-    /// Look for a newer RPCS3, if that was not done this week. Only once the user has said yes to having it.
+    /// Get the lists that RPCS3's people have about the games again, if that was not done this week.
     pub fn check_rpcs3(&mut self) {
         let k = &self.ps3.kept;
-        let due = unix_now() > k.checked.saturating_add(WEEK);
-        if due && k.auto_update && k.own.is_none() && k.build.is_some() && self.ps3.running.is_none() && !self.getting_rpcs3() {
-            (self.ps3.stage, self.ps3.by_hand) = (Stage::Checking, false);
-            self.fx.push(Effect::Ps3(Ask::Update { by_hand: false }));
+        if k.own.is_none() && k.build.is_some() && unix_now() > k.checked.saturating_add(WEEK) {
+            self.checked_rpcs3();
+            self.fx.push(Effect::Ps3(Ask::Lists));
         }
     }
 
     pub fn ps3_event(&mut self, e: Event, now: f64) {
-        let by_hand = self.ps3.by_hand;
         match e {
             Event::Seen(s) => {
                 self.ps3.seen = *s;
@@ -496,41 +483,20 @@ impl State {
                     }
                 }
             }
-            Event::Loading(p) => self.ps3.stage = Stage::Loading(p),
-            Event::Newest(tag) => {
-                self.ps3.stage = Stage::Newest;
-                self.checked_rpcs3(0);
-                note!(Debug, "rpcs3.update", "nothing newer"; version = tag);
-                // Their lists may be new all the same.
+            Event::Own(e) => self.emulator_event(Console::Ps3, e, now),
+            Event::Lists(all) => {
+                if !all {
+                    // Most likely there was no network, so it is worth another try in an hour.
+                    self.ps3.kept.checked = unix_now().saturating_sub(WEEK - 3600);
+                    self.fx.push(Effect::Ps3(Ask::Save));
+                }
                 self.fx.push(Effect::GetArtwork);
-                if by_hand {
-                    self.say("RPCS3 is up to date", now);
-                }
-            }
-            Event::Installed(tag) => {
-                self.ps3.stage = Stage::Newest;
-                self.ps3.kept.switch(&tag);
-                self.checked_rpcs3(0);
-                // What is known about each game came with it.
-                self.fx.extend([Effect::Ps3(Ask::Look), Effect::GetArtwork]);
-                if by_hand && self.question.is_none() {
-                    self.say("RPCS3 is ready", now);
-                }
-            }
-            Event::NoRpcs3(why) => {
-                self.ps3.stage = Stage::Failed;
-                self.ps3.next = None;
-                // Most likely there was no network, so it is worth another try in an hour.
-                self.checked_rpcs3(WEEK - 3600);
-                if by_hand {
-                    self.say(t!("RPCS3 was not downloaded: {}", why), now);
-                }
             }
             Event::Looked(file) => {
                 (self.ps3.looked, self.ps3.looking) = (true, false);
                 let missing = file.is_none();
                 self.ps3.file = file.or(self.ps3.file.take());
-                let wanted = self.ps3.next.is_some() || by_hand && self.getting_rpcs3();
+                let wanted = self.ps3.next.is_some() || std::mem::take(&mut self.ps3.hunt.fresh);
                 if missing && self.ps3.file.is_none() {
                     if self.ps3.kept.own.is_none() && self.ps3.seen.sony.is_none() && wanted && !self.away && self.free_for_ps3() {
                         self.ask_for_sony(now);
@@ -550,7 +516,7 @@ impl State {
                 if self.ps3.seen.rpcs3.is_some() {
                     self.put_sony(now);
                 } else {
-                    self.say("That is it. The game starts when RPCS3 is there", now);
+                    self.need_emulator(Console::Ps3, now);
                 }
             }
             Event::Sony(r) => {
@@ -592,8 +558,8 @@ impl State {
                 if std::mem::take(&mut self.ps3.counting) {
                     self.say(if n == 1 { t!("1 PS3 game found") } else { t!("{} PS3 games found", n) }, now);
                     // Everything there is to ask is asked now, so that the first game simply starts.
-                    if n > 0 && self.ps3.seen.rpcs3.is_none() && !self.away && self.free_for_ps3() && !self.getting_rpcs3() {
-                        self.ask_for_rpcs3(now);
+                    if n > 0 && self.ps3.seen.rpcs3.is_none() && !self.away && self.free_for_ps3() {
+                        self.need_emulator(Console::Ps3, now);
                     }
                 }
             }
@@ -641,8 +607,8 @@ impl State {
         }
     }
 
-    fn checked_rpcs3(&mut self, ago: u64) {
-        self.ps3.kept.checked = unix_now().saturating_sub(ago);
+    fn checked_rpcs3(&mut self) {
+        self.ps3.kept.checked = unix_now();
         self.fx.push(Effect::Ps3(Ask::Save));
     }
 
@@ -788,19 +754,11 @@ impl State {
         let (own, more) = (self.own_ps3(), self.more_ps3());
         let same = || tr("As all games");
         let three = |v: Option<bool>| v.map_or_else(same, on);
-        let version = k.build.clone().filter(|_| k.own.is_none()).unwrap_or_default();
         let (icon, label, value, help) = match r {
             Row::Folders => ("folder", "Folders with games", k.folders.len().to_string(), "Games you have copied from your own discs, as a folder or as one file. Folders inside these are looked through as well, and so are those for other consoles."),
             Row::Rpcs3 => {
-                let (label, value) = match (&x.stage, &x.seen.rpcs3) {
-                    (Stage::Checking, _) => ("Look for a newer RPCS3", tr("Checking")),
-                    (Stage::Loading(p), _) => ("Get RPCS3", format!("{p}%")),
-                    (_, None) => ("Get RPCS3", tr("Not here yet")),
-                    (_, Some(h)) if !h.ours => ("RPCS3", tr("My own")),
-                    (Stage::Failed, _) => ("Look for a newer RPCS3", tr("Did not work")),
-                    _ => ("Look for a newer RPCS3", version),
-                };
-                ("down", label, value, "RPCS3 is the program that plays PS3 games. It is made by other people, and is not a part of RX360. Your saved games are copied before each update.")
+                let value = own::state(&x.hunt, x.seen.rpcs3.as_ref().map(|h| h.ours), k.build.as_deref());
+                ("down", "RPCS3", value, "RPCS3 is the program that plays PS3 games. It is made by other people, and you get it from their page. RX360 finds it on your PC.")
             }
             Row::Sony => {
                 let value = match &x.seen.sony {
@@ -818,8 +776,7 @@ impl State {
             Row::Sharper => ("brush", "Sharpening", on(k.every.sharper), "Makes edges clearer, and makes up for a low resolution. It costs a little speed."),
             Row::Vsync => ("resume", "V-Sync", tr(k.every.vsync.name()), "On never shows two pictures at once. Off reacts faster, and suits screens with a changing refresh rate."),
             Row::Graphics => ("grid", "Graphics", tr(k.every.graphics.name()), "How RPCS3 talks to the graphics card. Vulkan is faster nearly everywhere. If games look wrong, try the other."),
-            Row::AutoUpdate => ("globe", "Update RPCS3 automatically", on(k.auto_update), "Looks for a newer RPCS3 once a week, and puts it in place while no game is open."),
-            Row::GoBack => ("refresh", "Go back to the version before", k.before.clone().filter(|_| x.seen.can_go_back).unwrap_or_else(|| tr("None")), "If games run worse after an update. Choose it again to undo it. Saved games are not touched."),
+            Row::GoBack => ("refresh", "Go back to the version before", k.before.as_deref().filter(|_| x.seen.can_go_back).map_or_else(|| tr("None"), |b| own::shown(Some(b))), "If games run worse with another version. Choose it again to undo it. Saved games are not touched."),
             Row::OwnRpcs3 => ("pencil", "Use my own RPCS3", on(k.own.is_some()), "Plays with an RPCS3 you have set up yourself, with its settings and saved games. RX360 does not update it, or change anything in it."),
             Row::GameOptimised => ("resume", "Optimised settings", three(own.optimised), "Uses what RPCS3's people know about this game: what it needs to run well."),
             Row::GameFaster => {
@@ -847,7 +804,7 @@ impl State {
         };
         let steps = matches!(
             r,
-            Row::Optimised | Row::Faster | Row::Quality | Row::Sharper | Row::Vsync | Row::Graphics | Row::AutoUpdate | Row::GameOptimised | Row::GameFaster | Row::GameQuality | Row::GameSharper | Row::GameVsync
+            Row::Optimised | Row::Faster | Row::Quality | Row::Sharper | Row::Vsync | Row::Graphics | Row::GameOptimised | Row::GameFaster | Row::GameQuality | Row::GameSharper | Row::GameVsync
                 | Row::GameGraphics | Row::GameSafer
         );
         Shown { label, value, help, steps, icon }
@@ -856,7 +813,7 @@ impl State {
     /// Left or right on a row with values.
     pub(crate) fn change_ps3(&mut self, r: Row, forward: bool, now: f64) {
         // Nothing that is changed here would reach an RPCS3 of the user's own.
-        if self.ps3.kept.own.is_some() && r != Row::AutoUpdate {
+        if self.ps3.kept.own.is_some() {
             return self.say("Your own RPCS3 keeps its own settings", now);
         }
         let every = &mut self.ps3.kept.every;
@@ -867,7 +824,6 @@ impl State {
             Row::Sharper => every.sharper ^= true,
             Row::Vsync => every.vsync = every.vsync.next(!forward),
             Row::Graphics => every.graphics = every.graphics.next(!forward),
-            Row::AutoUpdate => self.ps3.kept.auto_update ^= true,
             _ => {
                 let all = every.faster;
                 let mut own = self.own_ps3();
@@ -910,15 +866,10 @@ impl State {
             Row::Rpcs3 => {
                 self.ps3.next = None;
                 match self.ps3.seen.rpcs3.as_ref().map(|h| h.ours) {
-                    None => self.ask_for_rpcs3(now),
+                    None => self.need_emulator(Console::Ps3, now),
                     Some(false) => self.say("Using your own RPCS3. RX360 does not update it", now),
                     Some(_) if self.busy_ps3(now) => {}
-                    Some(_) if self.getting_rpcs3() => self.say("Getting RPCS3", now),
-                    Some(_) => {
-                        (self.ps3.stage, self.ps3.by_hand) = (Stage::Checking, true);
-                        self.say("Looking for a newer RPCS3", now);
-                        self.fx.push(Effect::Ps3(Ask::Update { by_hand: true }));
-                    }
+                    Some(_) => self.another_emulator(Console::Ps3, now),
                 }
             }
             Row::Sony => {
@@ -927,7 +878,7 @@ impl State {
                     return self.say("Your own RPCS3 keeps its own settings", now);
                 }
                 if self.ps3.seen.rpcs3.is_none() {
-                    return self.ask_for_rpcs3(now);
+                    return self.need_emulator(Console::Ps3, now);
                 }
                 if !self.busy_ps3(now) {
                     if self.ps3.seen.sony.is_some() { self.ask_for_sony(now) } else { self.see_to_sony(now) }
@@ -953,9 +904,9 @@ impl State {
                     return self.say("There is no version to go back to", now);
                 }
                 self.ps3.kept.go_back();
-                let tag = self.ps3.kept.build.clone().unwrap_or_default();
-                note!(Info, "rpcs3.update", "went back a version"; version = tag, from = self.ps3.kept.before.as_deref().unwrap_or("none"));
-                self.say(t!("RPCS3 {} is in use now", tag), now);
+                let tag = own::shown(self.ps3.kept.build.as_deref());
+                note!(Info, "rpcs3.get", "went back a version"; version = tag, from = self.ps3.kept.before.as_deref().unwrap_or("none"));
+                self.say(t!("{} is in use now: {}", "RPCS3", tag), now);
                 self.fx.extend([Effect::Ps3(Ask::Save), Effect::Ps3(Ask::Look)]);
             }
             Row::OwnRpcs3 if self.ps3.kept.own.is_some() => self.ask_ps3(
@@ -965,7 +916,7 @@ impl State {
                 2,
                 now,
             ),
-            Row::OwnRpcs3 => self.fx.push(Effect::Choose(File::Rpcs3)),
+            Row::OwnRpcs3 => self.choose_own_rpcs3(),
             Row::GameCodes | Row::GameUpdate if self.ps3.kept.own.is_some() => self.say("Your own RPCS3 keeps its own settings", now),
             Row::GameCodes => self.open_chooser(Purpose::Ps3Codes, now),
             Row::GameUpdate => {
@@ -1097,8 +1048,8 @@ pub(crate) mod tests {
             draw(&s, 2.0);
         }
         let mut s = ready();
-        for (stage, ours) in [(Stage::Checking, true), (Stage::Failed, true), (Stage::Newest, true), (Stage::Idle, false)] {
-            s.ps3.stage = stage;
+        for (build, ours) in [("v1", true), ("copy-1", true), ("v1", false)] {
+            s.ps3.kept.build = Some(build.into());
             s.ps3.seen.rpcs3.as_mut().unwrap().ours = ours;
             (s.ps3.putting, s.ps3.waiting) = (ours, !ours);
             s.open_page(Page::Ps3, 1.0);
@@ -1123,6 +1074,17 @@ pub(crate) mod tests {
             assert!(s.question.is_some(), "{text}");
             draw(&s, 10.0);
         }
+        // The questions about the program itself.
+        let exe = || PathBuf::from("C:/Users/Someone With A Long Name/Downloads/a folder with a rather long name/program.exe");
+        for e in [own::Event::Sought(None), own::Event::Sought(Some(exe())), own::Event::HasOwn(exe()), own::Event::Ready("copy-1".into()), own::Event::Not("x".into())] {
+            let mut s = new();
+            go(&mut s, TIDE, 8.0);
+            s.emulator_event(Console::Ps3, e, 9.0);
+            draw(&s, 11.0);
+        }
+        let mut s = ready();
+        s.another_emulator(Console::Ps3, 9.0);
+        draw(&s, 11.0);
         // Each question, by what leads to it, and each thing that is said in passing.
         let ways: [fn(&mut State); 34] = [
             |s| {
@@ -1211,10 +1173,10 @@ pub(crate) mod tests {
             |s| s.ps3_event(Event::Saves(Ok(1)), 9.0),
             |s| s.ps3_event(Event::Saves(Ok(3)), 9.0),
             |s| s.ps3_event(Event::Codes(Ok(Some(3))), 9.0),
-            |s| s.ps3_event(Event::Installed("v".into()), 9.0),
+            |s| s.ps3_event(Event::Lists(true), 9.0),
             |s| s.own_rpcs3("x".into(), false, 9.0),
             |s| s.own_rpcs3("x".into(), true, 9.0),
-            |s| s.answer_ps3(Say::Get, 9.0),
+            |s| s.need_emulator(Console::Ps3, 9.0),
             |s| s.answer_ps3(Say::Sony, 9.0),
         ];
         for way in ways {
@@ -1233,16 +1195,19 @@ pub(crate) mod tests {
         assert!(s.take_effects().contains(&Effect::Choose(File::Ps3Folder)));
         s.ps3_folder("D:/PS3".into(), 3.0);
         s.ps3_event(Event::Found(2), 4.0);
-        assert_eq!((toast(&s), answers(&s)), ("2 PS3 games found", vec!["Get RPCS3", "Use one I have", "Not now"]));
-        say(&mut s, "Get RPCS3", 5.0);
-        assert_eq!(asked(&mut s)[1..], [Ask::Update { by_hand: true }, Ask::Find], "Sony's file is looked for while it loads");
+        assert_eq!(toast(&s), "One moment");
+        assert_eq!(asked(&mut s), [Ask::Save, Ask::Own(own::Ask::Seek)]);
+        s.ps3_event(Event::Own(own::Event::Sought(Some("D:/x/rpcs3.exe".into()))), 4.5);
+        say(&mut s, "Use it", 5.0);
+        s.take_effects();
+        s.ps3_event(Event::Own(own::Event::Ready("D:/x/rpcs3.exe".into())), 5.5);
+        assert_eq!(asked(&mut s), [Ask::Save, Ask::Look, Ask::Find], "Sony's file is looked for as well");
         s.ps3_event(Event::Looked(None), 6.0);
         assert_eq!(answers(&s), ["Open Sony's page", "I have it already", "Not now"]);
         say(&mut s, "Open Sony's page", 7.0);
         let fx = s.take_effects();
         assert!(fx.contains(&Effect::Ps3(Ask::Wait)) && fx.iter().any(|f| matches!(f, Effect::Open { target, .. } if target.starts_with("https://www.playstation.com/"))));
-        // The browser is in front now. RPCS3 is there first, and the file comes later.
-        s.ps3_event(Event::Installed("0.0.44-1".into()), 8.0);
+        // The browser is in front now, and the file comes later.
         s.ps3_event(there(false), 8.5);
         assert!(s.question.is_none(), "nobody is asked again while they see to it");
         s.take_effects();
@@ -1264,10 +1229,9 @@ pub(crate) mod tests {
         // Everything is found on this PC.
         let mut s = new();
         go(&mut s, TIDE, 1.0);
-        say(&mut s, "Get RPCS3", 2.0);
+        s.ps3_event(Event::Own(own::Event::Ready("D:/x/rpcs3.exe".into())), 2.0);
         s.ps3_event(Event::Looked(Some("a.pup".into())), 3.0);
         assert!(s.question.is_none(), "there is nothing to ask");
-        s.ps3_event(Event::Installed("0.0.44-1".into()), 4.0);
         s.take_effects();
         s.ps3_event(there(false), 5.0);
         assert_eq!(asked(&mut s), [Ask::Sony("a.pup".into())]);
@@ -1301,6 +1265,33 @@ pub(crate) mod tests {
         s.take_effects();
         s.ps3_event(there(true), 6.0);
         assert!(s.question.is_none() && asked(&mut s).is_empty());
+    }
+
+    #[test]
+    fn the_lists_are_got_again_once_a_week() {
+        let mut s = ready();
+        s.check_rpcs3();
+        assert!(asked(&mut s).is_empty(), "there is no RPCS3 yet");
+        s.ps3.kept.build = Some("a".into());
+        s.check_rpcs3();
+        s.check_rpcs3();
+        assert_eq!(asked(&mut s), [Ask::Save, Ask::Lists]);
+        // Without a network they are asked for again after an hour, and not only next week.
+        s.ps3_event(Event::Lists(false), 1.0);
+        s.take_effects();
+        s.check_rpcs3();
+        assert!(asked(&mut s).is_empty(), "not at once");
+        s.ps3.kept.checked -= 3601;
+        s.check_rpcs3();
+        assert_eq!(asked(&mut s), [Ask::Save, Ask::Lists]);
+        s.ps3_event(Event::Lists(true), 2.0);
+        s.take_effects();
+        s.ps3.kept.checked -= 3601;
+        s.check_rpcs3();
+        assert!(asked(&mut s).is_empty(), "all of them came");
+        (s.ps3.kept.checked, s.ps3.kept.own) = (0, Some("x".into()));
+        s.check_rpcs3();
+        assert!(asked(&mut s).is_empty());
     }
 
     #[test]

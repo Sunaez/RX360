@@ -3,7 +3,7 @@
 //!
 //! A card is 16,384 pages of 512 bytes, each with 16 more for finding mistakes. Two pages are a cluster. In front is a
 //! description of the card, then the table that says which clusters belong together, then the files.
-use crate::{emu::get::copy_all, note};
+use crate::{emu::files::copy_all, note};
 use std::{
     fs, io,
     path::{Path, PathBuf},

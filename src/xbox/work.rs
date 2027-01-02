@@ -1,4 +1,4 @@
-//! The slow parts, each on a thread of its own: getting Xenia, looking for games, making profiles and
+//! The slow parts, each on a thread of its own: looking for games, making profiles and
 //! playing. How it went comes back to the dashboard as an `Event`.
 use super::{
     config::{self, Known, Value},
@@ -12,7 +12,7 @@ use super::{
 };
 use crate::{
     achievements::Achievement,
-    emu::get::{self, Sites},
+    emu::{get, own},
     library::Game,
     note,
 };
@@ -80,8 +80,8 @@ pub enum Ask {
     Save,
     /// See again what there is of Xenia.
     Look,
-    /// Get the newest Xenia, if there is a newer one. By hand, one the user went back from counts too.
-    Update { by_hand: bool },
+    /// Get hold of the one the user has downloaded.
+    Own(own::Ask),
     /// Make a profile for this one of the people here.
     Make { who: String, id: Id },
     Rename { xuid: String, gamertag: String },
@@ -119,12 +119,7 @@ pub enum Event {
     Seen(Box<Seen>),
     /// Which settings this Xenia has.
     Known(Known),
-    /// So many in a hundred of the download.
-    Loading(u8),
-    /// This one was not put in, because it is here, or because the user went back from it.
-    Newest(String),
-    Installed(String),
-    NoXenia(String),
+    Own(own::Event),
     /// All games were looked for: how many there are.
     Found(usize),
     Pages(HashMap<String, Read>),
@@ -148,7 +143,7 @@ pub fn log_file(dir: &Path) -> PathBuf {
 }
 
 /// Do what was asked. `send` returns false to stop.
-pub fn run(sites: &Sites, dir: &Path, kept: &Kept, ask: Ask, send: impl Fn(Event) -> bool) {
+pub fn run(dir: &Path, kept: &Kept, ask: Ask, send: impl Fn(Event) -> bool) {
     match ask {
         // The window code does this itself, so that nothing is written twice at once.
         Ask::Save => {}
@@ -158,12 +153,15 @@ pub fn run(sites: &Sites, dir: &Path, kept: &Kept, ask: Ask, send: impl Fn(Event
             }
             look(dir, kept, &send);
         }
-        Ask::Update { by_hand } => {
-            let e = update(sites, dir, kept, by_hand, |p| _ = send(Event::Loading(p))).unwrap_or_else(|e| {
-                note!(Warn, "xenia.update", "Xenia was not updated"; by_hand = by_hand, error = e);
-                Event::NoXenia(e)
-            });
-            send(e);
+        Ask::Own(own::Ask::Install) => {
+            // Nothing of it is touched, but another Xenia could change it in a way that the one before cannot read.
+            let back_up = || xenia::back_up(dir, &xenia::data(dir).join("content"), "before-another-version").map(drop);
+            let newest = get::latest(&xenia::XENIA.on_github, &get::Sites::default());
+            send(Event::Own(own::install(&xenia::XENIA, &xenia::builds(dir), kept.build.as_deref(), newest, back_up, |_| Ok(()), |n| _ = send(Event::Own(own::Event::Loading(n))))));
+        }
+        Ask::Own(a) => {
+            let in_use = |exe: &Path| xenia::find(dir, kept).is_some_and(|h| h.exe == exe);
+            send(Event::Own(own::work(&xenia::XENIA, a, in_use, xenia::has_own, |exe| xenia::take(dir, exe))));
         }
         Ask::Make { who, id } => _ = send(Event::Made { who, made: make(dir, kept, id) }),
         Ask::Rename { xuid, gamertag } => {
@@ -211,19 +209,6 @@ pub fn look(dir: &Path, kept: &Kept, send: &impl Fn(Event) -> bool) {
     }
 }
 
-fn update(sites: &Sites, dir: &Path, kept: &Kept, by_hand: bool, progress: impl Fn(u8)) -> Result<Event, String> {
-    let r = get::latest(&xenia::XENIA, sites)?;
-    let new = if by_hand { kept.build.as_ref() != Some(&r.tag) || xenia::find(dir, kept).is_none() } else { kept.wants(&r) };
-    note!(Info, "xenia.update", "looked for the newest version"; newest = r.tag, here = kept.build.as_deref().unwrap_or("none"), skipped = kept.skip.as_deref().unwrap_or("none"), by_hand = by_hand, get_it = new);
-    if !new {
-        return Ok(Event::Newest(r.tag));
-    }
-    let archive = get::download(&xenia::XENIA, &r, get::in_hundred(progress))?;
-    // Nothing of it is touched, but a newer Xenia could change it in a way that an older one cannot read.
-    xenia::back_up(dir, &xenia::data(dir).join("content"), "before-update")?;
-    xenia::install(dir, &r.tag, &archive)?;
-    Ok(Event::Installed(r.tag))
-}
 
 fn place(dir: &Path, kept: &Kept) -> Result<Here, String> {
     xenia::find(dir, kept).ok_or_else(|| crate::lang::tr("Xenia is not there any more.").into_owned())
@@ -564,22 +549,19 @@ mod tests {
         xbox::{
             tests::{dir, server},
             title,
-            xenia::tests::github,
+            xenia::tests::unpacked,
         },
     };
     use std::cell::RefCell;
 
-    fn ask(sites: &Sites, d: &Path, kept: &Kept, a: Ask) -> Vec<Event> {
+    fn ask(d: &Path, kept: &Kept, a: Ask) -> Vec<Event> {
         let all = RefCell::new(vec![]);
         heed(&a);
-        run(sites, d, kept, a, |e| {
+        run(d, kept, a, |e| {
             all.borrow_mut().push(e);
             true
         });
         all.into_inner()
-    }
-    fn nowhere() -> Sites {
-        Sites { api: "http://127.0.0.1:9".into(), web: "http://127.0.0.1:9".into() }
     }
     fn me() -> Id {
         Id { gamertag: "Tester".into(), country: 103, language: 3, ..Default::default() }
@@ -587,28 +569,27 @@ mod tests {
 
     #[test]
     fn from_nothing_to_a_xenia_with_a_profile() {
-        let (d, (sites, _)) = (dir("work"), github("9f27f98", true));
+        let d = dir("work");
         let mut kept = Kept::default();
-        assert_eq!(ask(&sites, &d, &kept, Ask::Look), [Event::Seen(Box::default())]);
-        let got = ask(&sites, &d, &kept, Ask::Update { by_hand: true });
-        assert_eq!((got.first(), got.last()), (Some(&Event::Loading(100)), Some(&Event::Installed("9f27f98".into()))));
-        kept.switch("9f27f98");
-        let got = ask(&sites, &d, &kept, Ask::Look);
+        assert_eq!(ask(&d, &kept, Ask::Look), [Event::Seen(Box::default())]);
+        let exe = unpacked(&dir("work-unpacked"));
+        let take = || Ask::Own(own::Ask::Take { exe: exe.clone(), sure: false });
+        let got = ask(&d, &kept, take());
+        let [Event::Own(own::Event::Ready(build))] = &got[..] else { panic!("{got:?}") };
+        kept.switch(build);
+        let got = ask(&d, &kept, Ask::Look);
         assert!(matches!(&got[..], [Event::Seen(s), Event::Known(k)] if s.xenia.is_some() && s.profiles.is_empty() && k.has("vsync")));
-        let got = ask(&sites, &d, &kept, Ask::Make { who: "2".into(), id: me() });
+        let got = ask(&d, &kept, Ask::Make { who: "2".into(), id: me() });
         let [Event::Made { who, made: Ok(id) }] = &got[..] else { panic!("{got:?}") };
         assert_eq!(who, "2");
         assert_eq!((id.xuid.len(), id.gamertag.as_str()), (16, "Tester"));
-        assert_eq!(ask(&sites, &d, &kept, Ask::Rename { xuid: id.xuid.clone(), gamertag: "Other".into() }), [Event::Renamed { xuid: id.xuid.clone(), renamed: Ok("Other".into()) }]);
+        assert_eq!(ask(&d, &kept, Ask::Rename { xuid: id.xuid.clone(), gamertag: "Other".into() }), [Event::Renamed { xuid: id.xuid.clone(), renamed: Ok("Other".into()) }]);
         let seen = Seen::of(&d, &kept);
         assert_eq!((seen.profiles[0].id.to_string(), seen.profiles[0].gamertag.as_str()), (id.xuid.clone(), "Other"));
-        assert_eq!(ask(&sites, &d, &kept, Ask::Update { by_hand: true }), [Event::Newest("9f27f98".into())]);
-        // One that was removed by hand, or by an antivirus, comes back.
-        fs::remove_file(&seen.xenia.unwrap().exe).unwrap();
-        assert!(matches!(ask(&sites, &d, &kept, Ask::Update { by_hand: true }).last(), Some(Event::Installed(_))));
+        // Another one leaves everyone there, and a copy of them too.
+        assert!(matches!(ask(&d, &kept, take())[..], [Event::Own(own::Event::Ready(_))]));
         assert_eq!(Seen::of(&d, &kept).profiles.len(), 1, "with everyone still there");
-        assert!(said().iter().any(|l| l.contains("why=before-update profiles=1")));
-        assert!(matches!(&ask(&nowhere(), &d, &kept, Ask::Update { by_hand: false })[..], [Event::NoXenia(_)]));
+        assert!(said().iter().any(|l| l.contains("why=before-another-version profiles=1")));
         assert!(!said().iter().any(|l| l.contains("Tester")), "names are nobody's business");
     }
 
@@ -645,7 +626,7 @@ mod tests {
         });
         let s = game(&d);
         Pages::open(&xenia::cache(&d)).update(&site, &[super::super::pages::Wanted::new(&s.target, 0x4D53_07E6, None, &["Some Game 3"])]);
-        let got = ask(&nowhere(), &d, &kept, Ask::Start(Box::new(s.clone())));
+        let got = ask(&d, &kept, Ask::Start(Box::new(s.clone())));
         assert!(matches!(&got[..], [Event::Ended { code: Some(0), seconds: 0, .. }, Event::Seen(seen), Event::Known(_)] if seen.profiles.len() == 1), "{got:?}");
         let args = fs::read_to_string(d.join("own/said.txt")).unwrap();
         let args: Vec<&str> = args.lines().collect();
@@ -661,7 +642,7 @@ mod tests {
         assert!(lines.iter().any(|l| l.contains(r#""chose the settings""#) && l.contains("page=true from_wiki=8")), "{lines:#?}");
 
         // Without listening to it, it writes everything down itself.
-        ask(&nowhere(), &d, &Kept { ask: false, ..kept.clone() }, Ask::Start(Box::new(s.clone())));
+        ask(&d, &Kept { ask: false, ..kept.clone() }, Ask::Start(Box::new(s.clone())));
         let args = fs::read_to_string(d.join("own/said.txt")).unwrap();
         assert!(args.contains(&format!("--log_file={}\n", log_file(&d).display())) && !args.contains("log_level"));
 
@@ -672,7 +653,7 @@ mod tests {
         let mut kept = Kept::default();
         kept.switch("abc");
         kept.every.optimised = false;
-        ask(&nowhere(), &d, &kept, Ask::Start(Box::new(s)));
+        ask(&d, &kept, Ask::Start(Box::new(s)));
         let args = fs::read_to_string(d.join("xenia/builds/abc/said.txt")).unwrap();
         assert!(args.contains(&format!("--storage_root={}\n", d.join("xenia/data").display())) && !args.contains("protect_zero"));
         assert!(profile::exists(&d.join("xenia/data/content"), Xuid::parse("E0300000ABCDEF01").unwrap()), "the same profile as in the other one");
@@ -703,7 +684,7 @@ for f in after/*; do cp "$f" "content/${{f#after/}}/FFFE07D1/00010000/${{f#after
             fs::write(profile::package(&content, id).join("4D5307E6.gpd"), file(0xB)).unwrap();
             fs::write(d.join("own/after").join(id.to_string()), file(if id == eve { 0xB } else { 0x2_000B })).unwrap();
         }
-        let got = ask(&nowhere(), &d, &kept, Ask::Start(Box::new(s)));
+        let got = ask(&d, &kept, Ask::Start(Box::new(s)));
         let [Event::Unlocked { game: 0x4D53_07E6, who: Xuid(0xE030_0000_ABCD_EF01), player: Some(1), new: a, progress: (2, 2) }, Event::Unlocked { who: Xuid(0xE030_0000_ABCD_EF02), player: Some(3), new: b, progress: (2, 2), .. }, Event::Ended { .. }, ..] = &got[..] else { panic!("{got:?}") };
         assert!(a == b && a[..] == [("Marathon".into(), Some(20))], "each has it for themselves: {got:?}");
     }
@@ -731,7 +712,7 @@ for f in after/*; do cp "$f" "content/${{f#after/}}/FFFE07D1/00010000/${{f#after
         let d = dir("work-players");
         let kept = pretend(&d, r#"printf '%s\n' "$@" > "$(dirname "$0")/said.txt""#);
         let slots = |kept: &Kept, s: &Start| {
-            ask(&nowhere(), &d, kept, Ask::Start(Box::new(s.clone())));
+            ask(&d, kept, Ask::Start(Box::new(s.clone())));
             let all = fs::read_to_string(d.join("own/said.txt")).unwrap();
             let of = |start: &str| all.lines().filter(|l| l.starts_with(start)).map(|l| l["--".len()..].to_string()).collect::<Vec<_>>();
             (of("--logged_profile_slot_"), of("--hid"))
@@ -765,7 +746,7 @@ for f in after/*; do cp "$f" "content/${{f#after/}}/FFFE07D1/00010000/${{f#after
         fs::write(&log, "!> 00000001 From another time").unwrap();
         // It writes this down itself.
         let kept = Kept { ask: false, ..pretend(&d, &script) };
-        let got = ask(&nowhere(), &d, &kept, Ask::Start(Box::new(game(&d))));
+        let got = ask(&d, &kept, Ask::Start(Box::new(game(&d))));
         assert!(matches!(&got[0], Event::Ended { code: Some(57), .. }));
         let lines = said();
         assert!(lines.iter().any(|l| l.contains("the game ended early or with an error") && l.contains("code=0x00000039") && l.contains("errors=2")), "{lines:#?}");
@@ -774,8 +755,8 @@ for f in after/*; do cp "$f" "content/${{f#after/}}/FFFE07D1/00010000/${{f#after
         // The game is gone, or everything is.
         let mut s = game(&d);
         s.file = d.join("gone.iso");
-        assert!(matches!(&ask(&nowhere(), &d, &kept, Ask::Start(Box::new(s)))[0], Event::NotStarted { why, .. } if why.contains("not there")));
-        assert!(matches!(&ask(&nowhere(), &d, &Kept::default(), Ask::Start(Box::new(game(&d))))[0], Event::NotStarted { why, .. } if why.contains("Xenia")));
+        assert!(matches!(&ask(&d, &kept, Ask::Start(Box::new(s)))[0], Event::NotStarted { why, .. } if why.contains("not there")));
+        assert!(matches!(&ask(&d, &Kept::default(), Ask::Start(Box::new(game(&d))))[0], Event::NotStarted { why, .. } if why.contains("Xenia")));
     }
 
     /// The game asks for someone, and gets them, in the words of the real one.
@@ -785,12 +766,12 @@ for f in after/*; do cp "$f" "content/${{f#after/}}/FFFE07D1/00010000/${{f#after
         let d = dir("work-asks");
         let script = "cat <<END\ni> 00000001 Starting\nd> F8000008 XamShowSigninUI(00000002, 00000000)\nd> F8000008 XamShowSigninUI(00000002, 00000000)\ni> 00000002 Playing\nEND\nsleep 0.5";
         let kept = pretend(&d, script);
-        let got = ask(&nowhere(), &d, &kept, Ask::Start(Box::new(game(&d))));
+        let got = ask(&d, &kept, Ask::Start(Box::new(game(&d))));
         assert!(matches!(&got[..], [Event::Asks(2), Event::Ended { code: Some(0), .. }, ..]), "{got:?}");
         assert_eq!(fs::read_to_string(log_file(&d)).unwrap(), "i> 00000001 Starting\ni> 00000002 Playing\n");
         // Its window cannot be reached from here.
         let a = Answers { target: game(&d).target, window: 1, wanted: 1, slot: 0, picks: vec![] };
-        let got = ask(&nowhere(), &d, &kept, Ask::Answer(Box::new(a)));
+        let got = ask(&d, &kept, Ask::Answer(Box::new(a)));
         assert!(matches!(&got[..], [Event::Answered { now: Err(_), .. }]), "{got:?}");
     }
 
@@ -815,7 +796,7 @@ for f in after/*; do cp "$f" "content/${{f#after/}}/FFFE07D1/00010000/${{f#after
         let s = Start { title: "Game".into(), target: target.clone(), file: d.join("game.xex"), players: [Some(id.clone()), None, None, None], id, everyone: vec![], xinput: false, notices: true };
         let (tx, rx) = mpsc::channel();
         let (k, d2) = (kept.clone(), d.clone());
-        let playing = std::thread::spawn(move || run(&nowhere(), &d2, &k, Ask::Start(Box::new(s)), &|e| tx.send(e).is_ok()));
+        let playing = std::thread::spawn(move || run(&d2, &k, Ask::Start(Box::new(s)), &|e| tx.send(e).is_ok()));
         let wanted = loop {
             match rx.recv_timeout(Duration::from_secs(60)).unwrap() {
                 Event::Asks(n) => break n,
@@ -833,9 +814,9 @@ for f in after/*; do cp "$f" "content/${{f#after/}}/FFFE07D1/00010000/${{f#after
             std::thread::sleep(Duration::from_millis(100));
         };
         let since = Instant::now();
-        let got = ask(&nowhere(), &d, &kept, Ask::Answer(Box::new(Answers { target: target.clone(), window, wanted, slot: 0, picks: picks.clone() })));
+        let got = ask(&d, &kept, Ask::Answer(Box::new(Answers { target: target.clone(), window, wanted, slot: 0, picks: picks.clone() })));
         println!("{wanted} players, {:?}: {got:#?}", since.elapsed());
-        ask(&nowhere(), &d, &kept, Ask::Stop(target));
+        ask(&d, &kept, Ask::Stop(target));
         playing.join().unwrap();
         let [Event::Answered { now: Ok(now), .. }] = &got[..] else { panic!("not answered") };
         assert_eq!(now.iter().map(|p| (p.slot, &p.who)).collect::<Vec<_>>(), picks.iter().map(|p| (p.slot, &p.who)).collect::<Vec<_>>());
@@ -859,8 +840,8 @@ for f in after/*; do cp "$f" "content/${{f#after/}}/FFFE07D1/00010000/${{f#after
             got.lock().unwrap().push(e);
             true
         };
-        run(&nowhere(), &d, &kept, stop, &send);
-        run(&nowhere(), &d, &kept, start.clone(), &send);
+        run(&d, &kept, stop, &send);
+        run(&d, &kept, start.clone(), &send);
         assert!(matches!(&got.lock().unwrap()[0], Event::Ended { code: None, seconds: 0, .. }));
         assert!(!d.join("own/ran").exists());
         // The next time it is wanted again.
@@ -876,11 +857,11 @@ for f in after/*; do cp "$f" "content/${{f#after/}}/FFFE07D1/00010000/${{f#after
         let mut s = game(&d);
         s.target = "xenia:4D5307E7".into();
         let (k, d2, t) = (kept.clone(), d.clone(), s.target.clone());
-        let playing = std::thread::spawn(move || ask(&nowhere(), &d2, &k, Ask::Start(Box::new(s))));
+        let playing = std::thread::spawn(move || ask(&d2, &k, Ask::Start(Box::new(s))));
         let since = Instant::now();
         while !playing.is_finished() && since.elapsed().as_secs() < 20 {
             std::thread::sleep(Duration::from_millis(100));
-            assert!(ask(&nowhere(), &d, &kept, Ask::Stop(t.clone())).is_empty());
+            assert!(ask(&d, &kept, Ask::Stop(t.clone())).is_empty());
         }
         assert!(matches!(&playing.join().unwrap()[0], Event::Ended { code: None, .. }));
     }

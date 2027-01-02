@@ -125,15 +125,12 @@ pub enum Answer {
     /// VacuumTube's own page.
     TubePage,
     TubeSite,
-    GetTube,
     OpenYoutube,
     SkipUpdate,
-    GetLiner,
     LinerPage,
     /// Of RX360 itself.
     UpdateNow,
     UpdatePage,
-    UpdateNotes,
     UpdateSkip,
     Uninstall,
     ShowProgram,
@@ -148,6 +145,8 @@ pub enum Answer {
     /// Use the saved games in this file instead of those that are here.
     Import(Box<crate::pack::Pack>),
     ClearRecent,
+    /// Of the program that plays the games of this console.
+    Emulator(crate::emu::own::Console, crate::emu::own::Way),
     Xbox(crate::xbox::menu::Say),
     Ps2(crate::ps2::menu::Say),
     Ps3(crate::ps3::menu::Say),
@@ -479,11 +478,9 @@ impl State {
                     Answer::Nothing => {}
                     Answer::TubePage => self.youtube_page(now),
                     Answer::TubeSite => self.youtube_site(now),
-                    Answer::GetTube => self.get_youtube(now),
-                    Answer::GetLiner => self.get_liner(),
                     Answer::LinerPage => self.liner_page(now),
                     Answer::UpdateNow => self.download_update(now),
-                    Answer::UpdatePage | Answer::UpdateNotes => self.update_page(),
+                    Answer::UpdatePage => self.update_page(),
                     Answer::UpdateSkip => self.skip_update(),
                     // Windows' own list, where it is uninstalled.
                     Answer::Uninstall => self.fx.push(Effect::Open { target: "ms-settings:appsfeatures".into(), args: String::new(), what: What::Link }),
@@ -509,6 +506,7 @@ impl State {
                         self.say(if yes { "This copy will start with Windows" } else { "RX360 will not start with Windows" }, now);
                         self.fx.push(Effect::Startup);
                     }
+                    Answer::Emulator(c, way) => self.answer_emulator(c, way, now),
                     Answer::Xbox(say) => self.answer_xbox(say, now),
                     Answer::Ps2(say) => self.answer_ps2(say, now),
                     Answer::Ps3(say) => self.answer_ps3(say, now),

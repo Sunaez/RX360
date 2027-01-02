@@ -89,15 +89,6 @@ impl Open {
     }
 }
 
-impl Play {
-    /// The same app goes by another target from now on.
-    pub(crate) fn rename(&mut self, from: &str, to: &str) {
-        let open = self.open.iter_mut().filter_map(|o| o.target.as_mut());
-        let playing = self.playing.as_mut().and_then(|p| p.target.as_mut());
-        open.chain(playing).chain(&mut self.used).filter(|t| *t == from).for_each(|t| *t = to.into());
-    }
-}
-
 impl State {
     /// What is open of this game or app.
     pub fn open_as(&self, target: &str) -> Option<&Open> {
@@ -238,6 +229,34 @@ impl State {
     /// It could not be opened after all.
     pub fn launch_failed(&mut self) {
         (self.live.starting, self.live.playing) = (None, None);
+    }
+
+    /// What was to be opened is not on this PC any more. Liner and YouTube can be got again.
+    pub fn launch_gone(&mut self, now: f64) {
+        let gone = self.live.playing.take();
+        self.launch_failed();
+        let Some(p) = gone else { return };
+        if p.target.as_deref() == Some(crate::state::YOUTUBE) {
+            self.tube.installed = None;
+            self.ask_youtube(now);
+        } else if p.app && p.title.eq_ignore_ascii_case(crate::liner::NAME) {
+            self.ask_liner(now);
+        } else {
+            let (title, target) = (p.title, p.target.unwrap_or_default());
+            let list = if p.app { &self.apps } else { &self.games };
+            let mine = self.book.pins.contains(&target) || list.iter().any(|g| g.target == target && g.source == Source::Own);
+            if !mine {
+                return self.say(t!("{} was not found. It may have been uninstalled.", title), now);
+            }
+            // It would stay where the user has put it.
+            self.question = Some(Question {
+                title: t!("{} was not found", title),
+                text: t!("It may have been uninstalled. Take it off the dashboard? Nothing on your PC is deleted."),
+                answers: vec![("Remove", Answer::Remove { app: p.app, target }), ("Keep it", Answer::Nothing)],
+                sel: 1,
+                opened: now,
+            });
+        }
     }
 
     /// Whether what was opened from here last is this, and has had a window.
@@ -494,6 +513,26 @@ mod tests {
     /// Only what has to do with windows.
     fn did(s: &mut State) -> Vec<Effect> {
         s.take_effects().into_iter().filter(|e| matches!(e, Effect::Open { .. } | Effect::Enter { .. } | Effect::ShowLauncher | Effect::Close(_) | Effect::End(_) | Effect::Hide)).collect()
+    }
+
+    #[test]
+    fn something_that_is_gone_can_be_taken_off_the_dashboard() {
+        let mut s = ready();
+        s.launch_gone(1.0);
+        assert!(s.question.is_none() && s.toast.is_none(), "nothing was opened");
+        // Nothing of it stays once the lists are looked through again.
+        go(&mut s, "Paint.exe", 2.0);
+        s.launch_gone(2.1);
+        assert!(s.launched().is_none() && s.question.is_none() && s.toast.is_some());
+        s.book.pins = vec!["Paint.exe".into()];
+        for (answer, pinned) in [(1, true), (0, false)] {
+            go(&mut s, "Paint.exe", 3.0);
+            s.launch_gone(3.1);
+            assert!(s.question.as_ref().is_some_and(|q| q.title == "Paint was not found"));
+            s.question_select(answer);
+            s.input(crate::state::Action::Activate, 4.0);
+            assert_eq!(s.book.pins.len() == 1, pinned);
+        }
     }
 
     #[test]

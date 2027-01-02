@@ -7,12 +7,12 @@ use super::{
     pages::Read,
     profile,
     work::{Ask, Event, Id, Seen, Start},
-    xenia::{DAY, Kept},
+    xenia::Kept,
 };
 use crate::{
     achievements::{Of, Reply},
     audio::Sound,
-    library::unix_now,
+    emu::own::{self, Console, Hunt},
     lists::{Answer, EntryFor, File, Pick, Purpose, Question},
     note,
     notice::Notice,
@@ -33,17 +33,6 @@ pub(crate) const EARLY: u64 = 120;
 /// Seconds between the window and the program going, from which on someone must have closed it.
 pub(crate) const ORDERLY: f64 = 0.8;
 
-#[derive(Clone, Debug, Default, PartialEq)]
-pub enum Stage {
-    #[default]
-    Idle,
-    Checking,
-    /// So many in a hundred.
-    Loading(u8),
-    Newest,
-    Failed,
-}
-
 /// Everything about Xbox 360 games that the dashboard knows.
 #[derive(Clone, Default)]
 pub struct Xbox {
@@ -51,7 +40,7 @@ pub struct Xbox {
     pub seen: Seen,
     pub known: Known,
     pub pages: HashMap<String, Read>,
-    pub stage: Stage,
+    pub hunt: Hunt,
     /// The game that is being played, by its target, and its title.
     pub running: Option<(String, String)>,
     /// Which of the profiles here are signed in in it.
@@ -62,8 +51,6 @@ pub struct Xbox {
     pub at: Option<String>,
     /// The profile that is being filled in.
     pub form: Id,
-    /// The user asked for this, and wants to hear how it went.
-    by_hand: bool,
     /// They ended the game themselves, however that looks to Windows.
     stopped: bool,
     /// Whose profile is being made in Xenia.
@@ -77,7 +64,6 @@ pub struct Xbox {
 /// What can be answered to the questions about Xbox 360 games.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Say {
-    Get,
     OwnXenia,
     NotNow,
     NewProfile,
@@ -104,7 +90,6 @@ pub enum Row {
     Vsync,
     Graphics,
     SignIn,
-    AutoUpdate,
     GoBack,
     OwnXenia,
     // Of one game.
@@ -126,7 +111,7 @@ pub enum Row {
 
 pub const ALL_GAMES: &[Item] = &[
     Item::Xbox(Row::Folders), Item::Xbox(Row::Xenia), Item::Xbox(Row::Profile), Item::Xbox(Row::Optimised), Item::Xbox(Row::Quality), Item::Xbox(Row::Sharpening),
-    Item::Xbox(Row::Vsync), Item::Xbox(Row::Graphics), Item::Xbox(Row::SignIn), Item::Xbox(Row::AutoUpdate), Item::Xbox(Row::GoBack), Item::Xbox(Row::OwnXenia),
+    Item::Xbox(Row::Vsync), Item::Xbox(Row::Graphics), Item::Xbox(Row::SignIn), Item::Xbox(Row::GoBack), Item::Xbox(Row::OwnXenia),
 ];
 pub const ONE_GAME: &[Item] = &[
     Item::Xbox(Row::GameOptimised), Item::Xbox(Row::GameFrames), Item::Xbox(Row::GameQuality), Item::Xbox(Row::GameSharpening), Item::Xbox(Row::GameVsync),
@@ -246,7 +231,7 @@ impl State {
         }
         self.xbox.next = Some(g.target.clone());
         if self.xbox.seen.xenia.is_none() {
-            return self.ask_for_xenia(now);
+            return self.need_emulator(Console::Xbox, now);
         }
         let Some(id) = self.xbox_id().cloned() else {
             // Only someone who has saved games in Xenia already has anything to choose.
@@ -291,18 +276,16 @@ impl State {
         }
     }
 
-    fn ask_for_xenia(&mut self, now: f64) {
-        if matches!(self.xbox.stage, Stage::Checking | Stage::Loading(_)) {
-            self.xbox.by_hand = true;
-            return self.say("Getting Xenia. The game starts when it is there", now);
-        }
-        self.put_question(
-            t!("Get Xenia?"),
-            t!("Xbox 360 games are played with Xenia, a free program by other people. RX360 gets it from its page on GitHub, sets it up and keeps it up to date. It is about 4 MB."),
-            vec![("Get Xenia", Answer::Xbox(Say::Get)), ("Use one I have", Answer::Xbox(Say::OwnXenia)), ("Not now", Answer::Xbox(Say::NotNow))],
-            0,
-            now,
-        );
+    fn choose_own_xenia(&mut self) {
+        self.xbox.hunt.as_it_is = true;
+        self.fx.push(Effect::Choose(File::Xenia));
+    }
+
+    /// The user has one that RX360 keeps the saved games for.
+    pub(crate) fn xenia_ready(&mut self, build: &str) {
+        self.xbox.kept.own = None;
+        self.xbox.kept.switch(build);
+        self.fx.extend([Effect::Xbox(Ask::Save), Effect::Xbox(Ask::Look)]);
     }
 
     /// Profiles that are in Xenia and belong to nobody here.
@@ -336,12 +319,7 @@ impl State {
 
     pub(crate) fn answer_xbox(&mut self, say: Say, now: f64) {
         match say {
-            Say::Get => {
-                (self.xbox.by_hand, self.xbox.stage) = (true, Stage::Checking);
-                self.say(if self.xbox.next.is_some() { "Getting Xenia. The game starts when it is there" } else { "Getting Xenia" }, now);
-                self.fx.push(Effect::Xbox(Ask::Update { by_hand: true }));
-            }
-            Say::OwnXenia => self.fx.push(Effect::Choose(File::Xenia)),
+            Say::OwnXenia => self.choose_own_xenia(),
             Say::NotNow => self.xbox.next = None,
             Say::NewProfile => self.make_mine(),
             Say::ChangeProfile => self.open_form(now),
@@ -367,8 +345,12 @@ impl State {
                 self.look_for_xbox_games();
             }
             Say::BackToOurs => {
-                self.xbox.kept.own = None;
+                let own = self.xbox.kept.own.take();
                 self.fx.extend([Effect::Xbox(Ask::Save), Effect::Xbox(Ask::Look)]);
+                // There is no other, so it is the same one with other saved games.
+                if let Some(exe) = own.filter(|_| self.xbox.kept.build.is_none()) {
+                    return self.take_emulator(Console::Xbox, exe, true);
+                }
                 self.say("Using the Xenia that RX360 looks after", now);
             }
         }
@@ -397,25 +379,14 @@ impl State {
     pub fn own_xenia(&mut self, exe: PathBuf, good: bool, now: f64) {
         if !good {
             self.xbox.next = None;
-            return self.say("That is no Xenia that RX360 can use", now);
+            return self.say(t!("That is no {} that RX360 can use", "Xenia"), now);
         }
         self.xbox.kept.own = Some(exe);
         self.say("Using your own Xenia. RX360 does not update it", now);
         self.fx.extend([Effect::Xbox(Ask::Save), Effect::Xbox(Ask::Look)]);
     }
 
-    /// Look for a newer Xenia, if that was not done today. Only once the user has said yes to having it.
-    pub fn check_xenia(&mut self) {
-        let k = &self.xbox.kept;
-        let due = unix_now() > k.checked.saturating_add(DAY);
-        if due && k.auto_update && k.own.is_none() && k.build.is_some() && self.xbox.running.is_none() && !matches!(self.xbox.stage, Stage::Checking | Stage::Loading(_)) {
-            (self.xbox.stage, self.xbox.by_hand) = (Stage::Checking, false);
-            self.fx.push(Effect::Xbox(Ask::Update { by_hand: false }));
-        }
-    }
-
     pub fn xbox_event(&mut self, e: Event, now: f64) {
-        let by_hand = self.xbox.by_hand;
         match e {
             Event::Seen(s) => {
                 self.xbox.seen = *s;
@@ -425,33 +396,7 @@ impl State {
                 }
             }
             Event::Known(k) => self.xbox.known = k,
-            Event::Loading(p) => self.xbox.stage = Stage::Loading(p),
-            Event::Newest(tag) => {
-                self.xbox.stage = Stage::Newest;
-                self.checked_xenia(0);
-                note!(Debug, "xenia.update", "nothing newer"; version = tag);
-                if by_hand {
-                    self.say("Xenia is up to date", now);
-                }
-            }
-            Event::Installed(tag) => {
-                self.xbox.stage = Stage::Newest;
-                self.xbox.kept.switch(&tag);
-                self.checked_xenia(0);
-                self.fx.push(Effect::Xbox(Ask::Look));
-                if by_hand {
-                    self.say("Xenia is ready", now);
-                }
-            }
-            Event::NoXenia(why) => {
-                self.xbox.stage = Stage::Failed;
-                self.xbox.next = None;
-                // Most likely there was no network, so it is worth another try in an hour.
-                self.checked_xenia(DAY - 3600);
-                if by_hand {
-                    self.say(t!("Xenia was not downloaded: {}", why), now);
-                }
-            }
+            Event::Own(e) => self.emulator_event(Console::Xbox, e, now),
             Event::Found(n) => {
                 self.scanning = false;
                 if std::mem::take(&mut self.xbox.counting) {
@@ -510,11 +455,6 @@ impl State {
             }
             Event::Ended { target, code, seconds } => self.xbox_ended(target, code, seconds, now),
         }
-    }
-
-    fn checked_xenia(&mut self, ago: u64) {
-        self.xbox.kept.checked = unix_now().saturating_sub(ago);
-        self.fx.push(Effect::Xbox(Ask::Save));
     }
 
     fn leave_form(&mut self, now: f64) {
@@ -679,19 +619,11 @@ impl State {
         let same = || tr("As all games");
         let id = self.xbox_id();
         let editing = id.is_some();
-        let version = k.build.clone().filter(|_| k.own.is_none()).unwrap_or_default();
         let (icon, label, value, help) = match r {
             Row::Folders => ("folder", "Folders with games", k.folders.len().to_string(), "Games you have copied from your own discs, or downloads of the console. Folders inside these are looked through as well."),
             Row::Xenia => {
-                let (label, value) = match (&x.stage, &x.seen.xenia) {
-                    (Stage::Checking, _) => ("Look for a newer Xenia", tr("Checking")),
-                    (Stage::Loading(p), _) => ("Get Xenia", format!("{p}%")),
-                    (_, None) => ("Get Xenia", tr("Not here yet")),
-                    (_, Some(h)) if !h.ours => ("Xenia", tr("My own")),
-                    (Stage::Failed, _) => ("Look for a newer Xenia", tr("Did not work")),
-                    _ => ("Look for a newer Xenia", version),
-                };
-                ("down", label, value, "Xenia is the program that plays Xbox 360 games. It is made by other people, and is not a part of RX360. Your profiles are copied before each update.")
+                let value = own::state(&x.hunt, x.seen.xenia.as_ref().map(|h| h.ours), k.build.as_deref());
+                ("down", "Xenia", value, "Xenia is the program that plays Xbox 360 games. It is made by other people, and you get it from their page. RX360 finds it on your PC.")
             }
             Row::Profile => ("person", "Xbox 360 profile", id.map_or_else(|| tr("Not set up"), |i| i.gamertag.clone()), "Who you are in Xbox 360 games. Everyone who has a profile in RX360 has one of their own, with their own saved games. It has the same name."),
             Row::Optimised => ("resume", "Optimised settings", on(k.every.optimised), "Uses the settings that A1eNaz's list has for each game: what it needs to run well or without mistakes. Your own choices for a game come first."),
@@ -700,8 +632,7 @@ impl State {
             Row::Vsync => ("resume", "V-Sync", tr(k.every.vsync.name()), "On never shows two pictures at once. Off reacts faster, and suits screens with a changing refresh rate."),
             Row::Graphics => ("grid", "Graphics", tr(k.every.graphics.name()), "How Xenia talks to the graphics card. If games look wrong with one of them, try the other."),
             Row::SignIn => ("person", "Ask who is playing like the Guide", on(k.ask), "When a game wants someone to sign in, RX360 asks in a window of its own, and tells Xenia. Turn this off if a game runs slower with it. It counts from the next start of a game."),
-            Row::AutoUpdate => ("globe", "Update Xenia automatically", on(k.auto_update), "Looks for a newer Xenia once a day, and puts it in place while no game is open."),
-            Row::GoBack => ("refresh", "Go back to the version before", k.before.clone().filter(|_| x.seen.can_go_back).unwrap_or_else(|| tr("None")), "If games run worse after an update. Choose it again to undo it. Saved games are not touched."),
+            Row::GoBack => ("refresh", "Go back to the version before", k.before.as_deref().filter(|_| x.seen.can_go_back).map_or_else(|| tr("None"), |b| own::shown(Some(b))), "If games run worse with another version. Choose it again to undo it. Saved games are not touched."),
             Row::OwnXenia => ("pencil", "Use my own Xenia", on(k.own.is_some()), "Plays with a Xenia Canary you have set up yourself, with its profiles and saved games. RX360 does not update it, or change its settings."),
             Row::GameOptimised => {
                 let used = own.optimised.unwrap_or(k.every.optimised);
@@ -734,7 +665,7 @@ impl State {
         };
         let steps = matches!(
             r,
-            Row::Optimised | Row::Quality | Row::Sharpening | Row::Vsync | Row::Graphics | Row::SignIn | Row::AutoUpdate | Row::GameOptimised | Row::GameFrames | Row::GameQuality | Row::GameSharpening | Row::GameVsync
+            Row::Optimised | Row::Quality | Row::Sharpening | Row::Vsync | Row::Graphics | Row::SignIn | Row::GameOptimised | Row::GameFrames | Row::GameQuality | Row::GameSharpening | Row::GameVsync
                 | Row::GameGraphics | Row::GameSafer
         );
         Shown { label, value, help, steps, icon }
@@ -752,7 +683,6 @@ impl State {
             Row::Vsync => every.vsync = every.vsync.next(!forward),
             Row::Graphics => every.graphics = every.graphics.next(!forward),
             Row::SignIn => self.xbox.kept.ask ^= true,
-            Row::AutoUpdate => self.xbox.kept.auto_update ^= true,
             _ => {
                 let Some(target) = self.xbox.at.clone() else { return };
                 let every = every.clone();
@@ -806,15 +736,10 @@ impl State {
             Row::Xenia => {
                 self.xbox.next = None;
                 match &self.xbox.seen.xenia {
-                    None => self.ask_for_xenia(now),
+                    None => self.need_emulator(Console::Xbox, now),
                     Some(h) if !h.ours => self.say("Using your own Xenia. RX360 does not update it", now),
                     Some(_) if self.xbox.running.is_some() => self.say(t!("Close {} first", self.xbox.running.as_ref().unwrap().1), now),
-                    Some(_) if matches!(self.xbox.stage, Stage::Checking | Stage::Loading(_)) => self.say("Getting Xenia", now),
-                    Some(_) => {
-                        (self.xbox.stage, self.xbox.by_hand) = (Stage::Checking, true);
-                        self.say("Looking for a newer Xenia", now);
-                        self.fx.push(Effect::Xbox(Ask::Update { by_hand: true }));
-                    }
+                    Some(_) => self.another_emulator(Console::Xbox, now),
                 }
             }
             Row::Profile => {
@@ -843,9 +768,9 @@ impl State {
                     return self.say("There is no version to go back to", now);
                 }
                 self.xbox.kept.go_back();
-                let tag = self.xbox.kept.build.clone().unwrap_or_default();
-                note!(Info, "xenia.update", "went back a version"; version = tag, from = self.xbox.kept.before.as_deref().unwrap_or("none"));
-                self.say(t!("Xenia {} is in use now", tag), now);
+                let tag = own::shown(self.xbox.kept.build.as_deref());
+                note!(Info, "xenia.get", "went back a version"; version = tag, from = self.xbox.kept.before.as_deref().unwrap_or("none"));
+                self.say(t!("{} is in use now: {}", "Xenia", tag), now);
                 self.fx.extend([Effect::Xbox(Ask::Save), Effect::Xbox(Ask::Look)]);
             }
             Row::OwnXenia if self.xbox.kept.own.is_some() => self.put_question(
@@ -855,7 +780,7 @@ impl State {
                 2,
                 now,
             ),
-            Row::OwnXenia => self.fx.push(Effect::Choose(File::Xenia)),
+            Row::OwnXenia => self.choose_own_xenia(),
             Row::GameNotes => {
                 let target = match self.page_here() {
                     Some(p) => p.address.clone(),
@@ -1018,8 +943,8 @@ pub(crate) mod tests {
             }
         }
         let mut s = ready();
-        for (stage, ours) in [(Stage::Checking, true), (Stage::Failed, true), (Stage::Newest, true), (Stage::Idle, false)] {
-            s.xbox.stage = stage;
+        for (build, ours) in [("v1", true), ("copy-1", true), ("v1", false)] {
+            s.xbox.kept.build = Some(build.into());
             s.xbox.seen.xenia.as_mut().unwrap().ours = ours;
             s.open_page(Page::Xbox, 1.0);
             draw(&s, 2.0);
@@ -1035,6 +960,17 @@ pub(crate) mod tests {
         let r = s.find(HALO).unwrap();
         s.open_details(r, None, 3.0);
         draw(&s, 4.0);
+        // The questions about the program itself.
+        let exe = || PathBuf::from("C:/Users/Someone With A Long Name/Downloads/a folder with a rather long name/program.exe");
+        for e in [own::Event::Sought(None), own::Event::Sought(Some(exe())), own::Event::HasOwn(exe()), own::Event::Ready("copy-1".into()), own::Event::Not("x".into())] {
+            let mut s = new();
+            go(&mut s, HALO, 8.0);
+            s.emulator_event(Console::Xbox, e, 9.0);
+            draw(&s, 11.0);
+        }
+        let mut s = ready();
+        s.another_emulator(Console::Xbox, 9.0);
+        draw(&s, 11.0);
         // Each question, by what leads to it.
         let ways: [fn(&mut State); 9] = [
             |s| *s = new(),
@@ -1065,6 +1001,7 @@ pub(crate) mod tests {
             way(&mut s);
             if s.question.is_none() {
                 go(&mut s, HALO, 9.5);
+                s.xbox_event(Event::Own(own::Event::Sought(None)), 9.6);
             }
             assert!(s.question.is_some());
             draw(&s, 11.0);
@@ -1088,18 +1025,28 @@ pub(crate) mod tests {
     fn the_first_game_needs_nothing_but_a_few_presses_of_a() {
         let mut s = new();
         go(&mut s, HALO, 1.0);
-        assert_eq!(answers(&s), ["Get Xenia", "Use one I have", "Not now"]);
-        assert!(asked(&mut s).is_empty(), "nothing is downloaded before the user says so");
-        s.input(Action::Activate, 2.0);
-        assert_eq!(asked(&mut s), [Ask::Update { by_hand: true }]);
-        // Impatient, but it is only fetched once.
-        go(&mut s, HALO, 3.0);
-        assert!(s.question.is_none() && asked(&mut s).is_empty() && toast(&s).starts_with("Getting Xenia."));
-        s.xbox_event(Event::Loading(40), 4.0);
-        assert_eq!(s.show_xbox(Row::Xenia).value, "40%");
-        s.xbox_event(Event::Installed("9f27f98".into()), 5.0);
+        assert_eq!(asked(&mut s), [Ask::Own(own::Ask::Seek)], "it may be here already");
+        s.xbox_event(Event::Own(own::Event::Sought(None)), 1.5);
+        assert_eq!(answers(&s), ["Install it for me", "Open the download page", "Use one I have", "Not now"]);
+        say(&mut s, "Open the download page", 2.0);
+        let fx = s.take_effects();
+        assert!(matches!(&fx[..], [Effect::Play(_), Effect::Open { target, .. }] if target == own::Console::Xbox.program().page), "nothing is downloaded");
+        // They come back with it.
+        s.back_from_page();
+        s.back_from_page();
+        assert_eq!(asked(&mut s), [Ask::Own(own::Ask::Seek)]);
+        s.xbox_event(Event::Own(own::Event::Sought(None)), 3.0);
+        assert!(s.question.is_none(), "not yet, and nobody is bothered");
+        s.back_from_page();
+        s.take_effects();
+        s.xbox_event(Event::Own(own::Event::Sought(Some("D:/x/xenia_canary.exe".into()))), 4.0);
+        assert_eq!(answers(&s), ["Use it", "Choose another one", "Not now"]);
+        s.input(Action::Activate, 4.5);
+        assert_eq!(asked(&mut s), [Ask::Own(own::Ask::Take { exe: "D:/x/xenia_canary.exe".into(), sure: false })]);
+        assert_eq!(s.show_xbox(Row::Xenia).value, "One moment");
+        s.xbox_event(Event::Own(own::Event::Ready("D:/x/xenia_canary.exe".into())), 5.0);
         assert_eq!(asked(&mut s), [Ask::Save, Ask::Look]);
-        assert_eq!(s.xbox.kept.build.as_deref(), Some("9f27f98"));
+        assert_eq!(s.xbox.kept.build.as_deref(), Some("D:/x/xenia_canary.exe"));
         // Now it goes on by itself.
         s.xbox_event(xenia(&[]), 6.0);
         assert!(s.question.is_none(), "a profile with the name of the one here is made without asking");
@@ -1133,20 +1080,25 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn saying_no_or_having_no_network_leaves_nothing_behind() {
+    fn saying_no_or_choosing_something_else_leaves_nothing_behind() {
         let mut s = new();
         go(&mut s, HALO, 1.0);
+        s.xbox_event(Event::Own(own::Event::Sought(None)), 1.5);
         s.input(Action::Back, 2.0);
         s.xbox_event(xenia(&[]), 3.0);
         assert!(s.question.is_none(), "the user did not want it any more");
         let mut s = new();
         go(&mut s, HALO, 1.0);
-        s.input(Action::Activate, 2.0);
-        s.xbox_event(Event::NoXenia("no route".into()), 3.0);
-        assert!(toast(&s).contains("no route") && s.xbox.next.is_none());
+        s.xbox_event(Event::Own(own::Event::Sought(None)), 1.5);
+        say(&mut s, "Use one I have", 2.0);
+        assert!(s.take_effects().contains(&Effect::Choose(File::Xenia)));
+        s.chose_emulator(Console::Xbox, "notepad.exe".into(), false, 2.5);
+        s.xbox_event(Event::Own(own::Event::Not("no use".into())), 3.0);
+        assert!(toast(&s).contains("no use") && s.xbox.next.is_none() && s.xbox.kept.build.is_none());
         assert_eq!(s.show_xbox(Row::Xenia).value, "Not here yet");
         go(&mut s, HALO, 4.0);
-        assert_eq!(answers(&s)[0], "Get Xenia", "and can be tried again");
+        s.xbox_event(Event::Own(own::Event::Sought(Some("x.exe".into()))), 4.5);
+        assert_eq!(answers(&s)[0], "Use it", "and can be tried again");
         // The game that waits is not forced on someone who does something else by then.
         s.input(Action::Activate, 5.0);
         s.away = true;
@@ -1452,29 +1404,42 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_newer_xenia_is_looked_for_once_a_day_and_only_if_there_is_one() {
+    fn xenia_is_installed_and_the_game_goes_on() {
+        let mut s = new();
+        go(&mut s, HALO, 1.0);
+        s.xbox_event(Event::Own(own::Event::Sought(None)), 1.5);
+        s.take_effects();
+        s.input(Action::Activate, 2.0);
+        assert_eq!(asked(&mut s), [Ask::Own(own::Ask::Install)]);
+        s.xbox_event(Event::Own(own::Event::Loading(40)), 3.0);
+        assert_eq!(s.show_xbox(Row::Xenia).value, "40 %");
+        // Impatient, but it is only got once.
+        go(&mut s, HALO, 3.5);
+        assert!(s.question.is_none() && asked(&mut s).is_empty() && toast(&s).contains("40%"));
+        s.xbox_event(Event::Own(own::Event::Ready("9f27f98".into())), 4.0);
+        assert_eq!(asked(&mut s), [Ask::Save, Ask::Look]);
+        s.xbox_event(xenia(&[]), 5.0);
+        assert!(matches!(&asked(&mut s)[..], [Ask::Make { .. }]), "it goes on by itself");
+    }
+
+    #[test]
+    fn another_version_is_got_by_the_user() {
         let mut s = ready();
-        s.check_xenia();
-        assert!(asked(&mut s).is_empty(), "the user has not asked for any yet");
-        s.xbox.kept.build = Some("a".into());
-        s.check_xenia();
-        s.check_xenia();
-        assert_eq!(asked(&mut s), [Ask::Update { by_hand: false }]);
-        s.toast = None;
-        s.xbox_event(Event::Newest("a".into()), 1.0);
-        s.check_xenia();
-        assert!(asked(&mut s) == [Ask::Save] && toast(&s).is_empty(), "quietly, and not again today");
-        s.xbox.kept.checked = 0;
-        s.check_xenia();
-        s.xbox_event(Event::NoXenia("offline".into()), 2.0);
-        assert!(toast(&s).is_empty() && unix_now() - s.xbox.kept.checked >= DAY - 3601, "again in an hour");
-        for f in [|k: &mut Xbox| k.kept.auto_update = false, |k: &mut Xbox| k.kept.own = Some("x".into()), |k: &mut Xbox| k.running = Some((HALO.into(), String::new()))] {
-            let mut s = ready();
-            s.xbox.kept.build = Some("a".into());
-            f(&mut s.xbox);
-            s.check_xenia();
-            assert!(asked(&mut s).is_empty());
-        }
+        s.xbox.kept.switch("9f27f98");
+        row(&mut s, Row::Xenia, Action::Activate, 1.0);
+        assert_eq!(answers(&s), ["Install it for me", "Open the download page", "Use one I have", "Leave it"]);
+        say(&mut s, "Open the download page", 2.0);
+        s.take_effects();
+        s.xbox.running = Some((HALO.into(), "Halo 3".into()));
+        s.back_from_page();
+        assert!(asked(&mut s).is_empty(), "not in the middle of a game");
+        s.xbox.running = None;
+        s.back_from_page();
+        assert_eq!(asked(&mut s), [Ask::Own(own::Ask::Seek)]);
+        s.xbox_event(Event::Own(own::Event::Ready("/new/xenia_canary.exe".into())), 3.0);
+        assert_eq!((s.xbox.kept.before.as_deref(), s.show_xbox(Row::Xenia).value.as_str()), (Some("9f27f98"), "Ready"));
+        s.back_from_page();
+        assert!(!asked(&mut s).contains(&Ask::Own(own::Ask::Seek)), "that is done");
     }
 
     #[test]
@@ -1488,7 +1453,7 @@ pub(crate) mod tests {
         assert_eq!(s.show_xbox(Row::GoBack).value, "a");
         s.take_effects();
         row(&mut s, Row::GoBack, Action::Activate, 2.0);
-        assert_eq!((s.xbox.kept.build.as_deref(), s.xbox.kept.skip.as_deref()), (Some("a"), Some("b")));
+        assert_eq!((s.xbox.kept.build.as_deref(), s.xbox.kept.before.as_deref()), (Some("a"), Some("b")));
         assert_eq!(asked(&mut s), [Ask::Save, Ask::Look]);
         assert!(said().iter().any(|l| l.contains("went back a version") && l.contains("version=a from=b")));
     }
@@ -1496,14 +1461,17 @@ pub(crate) mod tests {
     #[test]
     fn the_users_own_xenia_is_theirs() {
         let mut s = new();
-        go(&mut s, HALO, 1.0);
-        say(&mut s, "Use one I have", 2.0);
+        row(&mut s, Row::OwnXenia, Action::Activate, 1.0);
         assert!(s.take_effects().contains(&Effect::Choose(File::Xenia)));
-        s.own_xenia("notepad.exe".into(), false, 3.0);
+        s.chose_emulator(Console::Xbox, "notepad.exe".into(), false, 3.0);
         assert!(s.xbox.kept.own.is_none() && s.xbox.next.is_none());
+        s.leave_screens(3.5);
+        // One with saved games of its own is found.
         go(&mut s, HALO, 4.0);
-        say(&mut s, "Use one I have", 5.0);
-        s.own_xenia("D:/x/xenia_canary.exe".into(), true, 6.0);
+        s.xbox_event(Event::Own(own::Event::HasOwn("D:/x/xenia_canary.exe".into())), 4.5);
+        assert_eq!(answers(&s), ["Use its own", "Use RX360's", "Not now"]);
+        say(&mut s, "Use its own", 5.0);
+        assert_eq!(s.xbox.kept.own.as_deref(), Some(std::path::Path::new("D:/x/xenia_canary.exe")));
         let mut seen = xenia(&[]);
         if let Event::Seen(x) = &mut seen {
             x.xenia.as_mut().unwrap().ours = false;
@@ -1514,6 +1482,8 @@ pub(crate) mod tests {
         assert!(asked(&mut s).is_empty(), "it is not updated");
         row(&mut s, Row::OwnXenia, Action::Activate, 10.0);
         say(&mut s, "Use RX360's", 11.0);
-        assert!(s.xbox.kept.own.is_none() && asked(&mut s) == [Ask::Save, Ask::Look]);
+        // There is no other, so RX360 keeps the saved games for this one.
+        assert_eq!(asked(&mut s), [Ask::Save, Ask::Look, Ask::Own(own::Ask::Take { exe: "D:/x/xenia_canary.exe".into(), sure: true })]);
+        assert!(s.xbox.kept.own.is_none());
     }
 }

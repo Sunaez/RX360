@@ -80,6 +80,18 @@ jobs:
           name: next
           path: next/
           retention-days: 1
+      - name: Tests to run on Windows
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          mkdir tests
+          cp "$(cargo test --locked --no-run --target x86_64-pc-windows-gnu --message-format json | jq -r 'select(.executable and .profile.test) | .executable')" tests/tests.exe
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: tests
+          path: tests/
+          if-no-files-found: error
+          retention-days: 1
 
   windows:
     needs: build
@@ -171,14 +183,15 @@ jobs:
         run: |
           cargo test --locked -- 'battery::' 'media::' 'recall::'
 
-  # Only when started by hand, as it gets what other people published, which may change or be gone any day.
+  # Only when started by hand, as it takes a while. Defender does not find the same thing every time, so more than once.
   apps:
     if: github.event_name == 'workflow_dispatch'
     needs: build
     strategy:
       fail-fast: false
       matrix:
-        app: [liner, youtube, update]
+        app: [liner, youtube]
+        time: [1, 2, 3, gone]
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -189,15 +202,102 @@ jobs:
         with:
           name: RX360
           path: dist
-      - name: Get it from its tile, and install it
+      - name: Open its download page from its tile
         shell: pwsh
-        run: installer/apps.ps1 -New dist/rx360.exe -App ${{ matrix.app }}
+        run: installer/apps.ps1 -New dist/rx360.exe -App ${{ matrix.app }} ${{ matrix.time == 'gone' && '-Gone' || '' }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
-          name: apps-${{ matrix.app }}
+          name: apps-${{ matrix.app }}-${{ matrix.time }}
           path: pictures/
           if-no-files-found: ignore
+          retention-days: 7
+
+  # RX360 itself installs the emulators and its own update, as after a press of A. Defender does not find the same thing every time.
+  install:
+    if: github.event_name == 'workflow_dispatch'
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        what: [xbox, ps2, ps3, update]
+        time: [1, 2, 3]
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: RX360
+          path: dist
+      - name: Install it from its question
+        shell: pwsh
+        run: installer/install.ps1 -New dist/rx360.exe -Msi dist/RX360.msi -What ${{ matrix.what }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: install-${{ matrix.what }}-${{ matrix.time }}
+          path: pictures/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # What Defender says of a download of the newest release, before it was ever started.
+  download:
+    if: github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        time: [1, 2, 3, 4]
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Download them
+        shell: pwsh
+        run: |
+          $out = 'https://github.com/Sunaez/RX360/releases/latest/download'
+          installer/download.ps1 -From @{ program = "$out/rx360.exe"; installer = "$out/RX360.msi" }
+
+  # Whether RX360 finds and understands the emulators as their makers publish them, and whether their pages are there.
+  emulators:
+    if: github.event_name == 'workflow_dispatch'
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: tests
+          path: tests
+      - name: Get and unpack them as a user would, and run the test
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: installer/emulators.ps1 -Tests tests/tests.exe
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: RX360
+          path: dist
+      - name: Draw the questions about them
+        shell: pwsh
+        run: |
+          $null = New-Item -ItemType Directory pictures
+          foreach ($x in 'ps2-get', 'ps2-bios') {
+            $p = Start-Process dist/rx360.exe -ArgumentList '--shot', "pictures\$x.png", $x -PassThru
+            if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "$x took too long" }
+          }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: emulators
+          path: pictures/
+          if-no-files-found: error
           retention-days: 7
 
   release:

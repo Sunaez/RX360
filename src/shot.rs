@@ -295,7 +295,7 @@ pub fn run(args: &[String]) -> Res<()> {
                 s.arrange();
                 continue;
             }
-            // Liner is here, or on its way: liner:43. With a question mark it is asked about.
+            // Liner is here. With a question mark it is asked about.
             "liner" => {
                 let mut all = s.apps.clone();
                 all.retain(|a| a.source != crate::library::Source::Web);
@@ -307,17 +307,9 @@ pub fn run(args: &[String]) -> Res<()> {
                 s.ask_liner(t);
                 continue;
             }
-            w if w.starts_with("liner:") => {
-                s.liner_event(w[6..].parse().map_or(crate::setup::Event::Installing, crate::setup::Event::Loading), t);
-                continue;
-            }
             // The same for YouTube.
             "tube?" => {
                 s.ask_youtube(t);
-                continue;
-            }
-            w if w.starts_with("tube:") => {
-                s.tube_event(crate::tube::Event::Setup(w[5..].parse().map_or(crate::setup::Event::Installing, crate::setup::Event::Loading)), t);
                 continue;
             }
             // YouTube is open, and was in front last.
@@ -485,13 +477,14 @@ pub fn run(args: &[String]) -> Res<()> {
             "ps2-get" => {
                 if let Some(r) = s.find("pcsx2:SLUS-20001") {
                     s.start_ps2(r, t);
+                    s.ps2_event(crate::ps2::work::Event::Own(crate::emu::own::Event::Sought(None)), t);
                 }
                 continue;
             }
             "ps2-bios" => {
-                use crate::ps2::{menu::Say, work::Event};
+                use crate::{emu::own, ps2::work::Event};
                 s.question = None;
-                s.answer_ps2(Say::Get, t);
+                s.ps2_event(Event::Own(own::Event::Ready("copy-1".into())), t);
                 s.ps2_event(Event::Looked { bios: vec![], cards: 0 }, t);
                 continue;
             }

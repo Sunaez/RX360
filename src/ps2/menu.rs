@@ -5,12 +5,12 @@ use super::{
     bios, config::Own,
     library::More,
     names,
-    pcsx2::{DAY, Kept},
+    pcsx2::Kept,
     work::{Ask, Event, Seen, Start, Why},
 };
 use crate::{
     audio::Sound,
-    library::unix_now,
+    emu::own::{self, Console, Hunt},
     lists::{Answer, Choice as Line, File, Pick, Purpose, Question},
     note,
     settings::{Item, Page, Shown},
@@ -18,7 +18,7 @@ use crate::{
     t,
     xbox::{
         config::Choice,
-        menu::{EARLY, NO_RUNTIME, ORDERLY, RUNTIME, Stage, turn},
+        menu::{EARLY, NO_RUNTIME, ORDERLY, RUNTIME, turn},
     },
 };
 use std::{collections::HashMap, path::PathBuf};
@@ -33,7 +33,7 @@ pub struct Ps2 {
     pub kept: Kept,
     pub seen: Seen,
     pub more: HashMap<String, More>,
-    pub stage: Stage,
+    pub hunt: Hunt,
     /// The game that is being played, by its target, and its title.
     pub running: Option<(String, String)>,
     /// The profile whose memory cards it has.
@@ -45,8 +45,6 @@ pub struct Ps2 {
     /// This PC was looked through for a BIOS since RX360 started.
     pub looked: bool,
     looking: bool,
-    /// The user asked for this, and wants to hear how it went.
-    by_hand: bool,
     /// They ended the game themselves, however that looks to Windows.
     stopped: bool,
     /// They chose a folder, and want to hear what is in it.
@@ -58,7 +56,6 @@ pub struct Ps2 {
 /// What the answers to this module's questions do.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Say {
-    Get,
     OwnPcsx2,
     NotNow,
     Bios,
@@ -87,7 +84,6 @@ pub enum Row {
     Sharpening,
     Vsync,
     Graphics,
-    AutoUpdate,
     GoBack,
     OwnPcsx2,
     // Of one game.
@@ -106,7 +102,7 @@ pub enum Row {
 
 pub const ALL_GAMES: &[Item] = &[
     Item::Ps2(Row::Folders), Item::Ps2(Row::Pcsx2), Item::Ps2(Row::Bios), Item::Ps2(Row::Cards), Item::Ps2(Row::Optimised), Item::Ps2(Row::Faster), Item::Ps2(Row::Wide), Item::Ps2(Row::Quality),
-    Item::Ps2(Row::Sharpening), Item::Ps2(Row::Vsync), Item::Ps2(Row::Graphics), Item::Ps2(Row::AutoUpdate), Item::Ps2(Row::GoBack), Item::Ps2(Row::OwnPcsx2),
+    Item::Ps2(Row::Sharpening), Item::Ps2(Row::Vsync), Item::Ps2(Row::Graphics), Item::Ps2(Row::GoBack), Item::Ps2(Row::OwnPcsx2),
 ];
 pub const ONE_GAME: &[Item] = &[
     Item::Ps2(Row::GameOptimised), Item::Ps2(Row::GameFaster), Item::Ps2(Row::GameCodes), Item::Ps2(Row::GameWide), Item::Ps2(Row::GameQuality), Item::Ps2(Row::GameSharpening), Item::Ps2(Row::GameVsync),
@@ -190,9 +186,9 @@ impl State {
             return;
         }
         self.ps2.next = Some(g.target.clone());
-        let Some(here) = &self.ps2.seen.pcsx2 else { return self.ask_for_pcsx2(now) };
-        if here.ours && self.ps2.seen.bios.is_empty() {
-            return if self.ps2.looked { self.ask_for_bios(now) } else { self.look_for_bios() };
+        let Some(here) = &self.ps2.seen.pcsx2 else { return self.need_emulator(Console::Ps2, now) };
+        if here.ours && (self.ps2.looking || self.ps2.seen.bios.is_empty()) {
+            return if self.ps2.looked && !self.ps2.looking { self.ask_for_bios(now) } else { self.look_for_bios() };
         }
         self.ps2.next = None;
         let Some(file) = g.place.clone() else { return self.say("Could not open that", now) };
@@ -218,25 +214,20 @@ impl State {
         }
     }
 
-    fn getting_pcsx2(&self) -> bool {
-        matches!(self.ps2.stage, Stage::Checking | Stage::Loading(_))
+    fn choose_own_pcsx2(&mut self) {
+        self.ps2.hunt.as_it_is = true;
+        self.fx.push(Effect::Choose(File::Pcsx2));
     }
 
-    fn ask_for_pcsx2(&mut self, now: f64) {
-        if self.getting_pcsx2() {
-            self.ps2.by_hand = true;
-            if self.ps2.looked && self.ps2.seen.bios.is_empty() {
-                return self.ask_for_bios(now);
-            }
-            return self.say("Getting PCSX2. The game starts when it is there", now);
+    /// The user has one that RX360 keeps the saved games for.
+    pub(crate) fn pcsx2_ready(&mut self, build: &str) {
+        self.ps2.kept.own = None;
+        self.ps2.kept.switch(build);
+        // It knows what the games are called, and the codes for them.
+        self.fx.extend([Effect::Ps2(Ask::Save), Effect::Ps2(Ask::Look), Effect::GetArtwork]);
+        if self.ps2.seen.bios.is_empty() || !self.ps2.kept.taken {
+            self.look_for_bios();
         }
-        self.ask_ps2(
-            t!("Get PCSX2?"),
-            t!("PS2 games are played with PCSX2, a free program by other people. RX360 gets it from its page on GitHub, sets it up and keeps it up to date. It is about 27 MB."),
-            vec![("Get PCSX2", Answer::Ps2(Say::Get)), ("Use one I have", Answer::Ps2(Say::OwnPcsx2)), ("Not now", Answer::Ps2(Say::NotNow))],
-            0,
-            now,
-        );
     }
 
     fn look_for_bios(&mut self) {
@@ -257,16 +248,7 @@ impl State {
 
     pub(crate) fn answer_ps2(&mut self, say: Say, now: f64) {
         match say {
-            Say::Get => {
-                (self.ps2.by_hand, self.ps2.stage) = (true, Stage::Checking);
-                self.say(if self.ps2.next.is_some() { "Getting PCSX2. The game starts when it is there" } else { "Getting PCSX2" }, now);
-                self.fx.push(Effect::Ps2(Ask::Update { by_hand: true }));
-                // The download takes a moment, which is time enough to see what else is missing.
-                if self.ps2.seen.bios.is_empty() || !self.ps2.kept.taken {
-                    self.look_for_bios();
-                }
-            }
-            Say::OwnPcsx2 => self.fx.push(Effect::Choose(File::Pcsx2)),
+            Say::OwnPcsx2 => self.choose_own_pcsx2(),
             Say::NotNow => self.ps2.next = None,
             Say::Bios => self.fx.push(Effect::Choose(File::Bios)),
             Say::HowBios => {
@@ -295,8 +277,12 @@ impl State {
                 self.look_for_ps2_games();
             }
             Say::BackToOurs => {
-                self.ps2.kept.own = None;
+                let own = self.ps2.kept.own.take();
                 self.fx.extend([Effect::Ps2(Ask::Save), Effect::Ps2(Ask::Look)]);
+                // There is no other, so it is the same one with other saved games.
+                if let Some(exe) = own.filter(|_| self.ps2.kept.build.is_none()) {
+                    return self.take_emulator(Console::Ps2, exe, true);
+                }
                 self.say("Using the PCSX2 that RX360 looks after", now);
             }
         }
@@ -327,7 +313,7 @@ impl State {
     pub fn own_pcsx2(&mut self, exe: PathBuf, good: bool, now: f64) {
         if !good {
             self.ps2.next = None;
-            return self.say("That is no PCSX2 that RX360 can use", now);
+            return self.say(t!("That is no {} that RX360 can use", "PCSX2"), now);
         }
         self.ps2.kept.own = Some(exe);
         self.say("Using your own PCSX2. RX360 does not update it", now);
@@ -350,18 +336,7 @@ impl State {
         self.fx.push(Effect::Ps2(Ask::Card { file, who: self.people.current.clone() }));
     }
 
-    /// Look for a newer PCSX2, if that was not done today. Only once the user has said yes to having it.
-    pub fn check_pcsx2(&mut self) {
-        let k = &self.ps2.kept;
-        let due = unix_now() > k.checked.saturating_add(DAY);
-        if due && k.auto_update && k.own.is_none() && k.build.is_some() && self.ps2.running.is_none() && !self.getting_pcsx2() {
-            (self.ps2.stage, self.ps2.by_hand) = (Stage::Checking, false);
-            self.fx.push(Effect::Ps2(Ask::Update { by_hand: false }));
-        }
-    }
-
     pub fn ps2_event(&mut self, e: Event, now: f64) {
-        let by_hand = self.ps2.by_hand;
         match e {
             Event::Seen(s) => {
                 self.ps2.seen = *s;
@@ -369,36 +344,10 @@ impl State {
                     self.next_ps2(now);
                 }
             }
-            Event::Loading(p) => self.ps2.stage = Stage::Loading(p),
-            Event::Newest(tag) => {
-                self.ps2.stage = Stage::Newest;
-                self.checked_pcsx2(0);
-                note!(Debug, "pcsx2.update", "nothing newer"; version = tag);
-                if by_hand {
-                    self.say("PCSX2 is up to date", now);
-                }
-            }
-            Event::Installed(tag) => {
-                self.ps2.stage = Stage::Newest;
-                self.ps2.kept.switch(&tag);
-                self.checked_pcsx2(0);
-                // It knows what the games are called, and the codes for them.
-                self.fx.extend([Effect::Ps2(Ask::Look), Effect::GetArtwork]);
-                if by_hand && self.question.is_none() {
-                    self.say("PCSX2 is ready", now);
-                }
-            }
-            Event::NoPcsx2(why) => {
-                self.ps2.stage = Stage::Failed;
-                self.ps2.next = None;
-                // Most likely there was no network, so it is worth another try in an hour.
-                self.checked_pcsx2(DAY - 3600);
-                if by_hand {
-                    self.say(t!("PCSX2 was not downloaded: {}", why), now);
-                }
-            }
+            Event::Own(e) => self.emulator_event(Console::Ps2, e, now),
             Event::Looked { bios, cards } => {
                 (self.ps2.looked, self.ps2.looking) = (true, false);
+                let fresh = std::mem::take(&mut self.ps2.hunt.fresh);
                 self.ps2.seen.bios = bios;
                 if !std::mem::replace(&mut self.ps2.kept.taken, true) {
                     self.fx.push(Effect::Ps2(Ask::Save));
@@ -407,7 +356,7 @@ impl State {
                     self.say("Your saved games from PCSX2 are here too", now);
                 }
                 let ours = self.ps2.kept.own.is_none();
-                if ours && self.ps2.seen.bios.is_empty() && self.nothing_open() && (self.ps2.next.is_some() || self.ps2.by_hand && self.getting_pcsx2()) {
+                if ours && self.ps2.seen.bios.is_empty() && self.nothing_open() && (self.ps2.next.is_some() || fresh) {
                     self.ask_for_bios(now);
                 } else if self.ps2.seen.pcsx2.is_some() {
                     self.next_ps2(now);
@@ -417,8 +366,7 @@ impl State {
                 if !self.ps2.seen.bios.contains(&r) {
                     self.ps2.seen.bios.push(r);
                 }
-                let next = self.ps2.next.is_some() && self.ps2.seen.pcsx2.is_none();
-                self.say(if next { "That is it. The game starts when PCSX2 is there" } else { "That is it. The BIOS is ready" }, now);
+                self.say("That is it. The BIOS is ready", now);
                 if self.ps2.seen.pcsx2.is_some() {
                     self.next_ps2(now);
                 }
@@ -445,8 +393,8 @@ impl State {
                 if std::mem::take(&mut self.ps2.counting) {
                     self.say(if n == 1 { t!("1 PS2 game found") } else { t!("{} PS2 games found", n) }, now);
                     // Everything there is to ask is asked now, so that the first game simply starts.
-                    if n > 0 && self.ps2.seen.pcsx2.is_none() && self.nothing_open() && !self.getting_pcsx2() {
-                        self.ask_for_pcsx2(now);
+                    if n > 0 && self.ps2.seen.pcsx2.is_none() && self.nothing_open() {
+                        self.need_emulator(Console::Ps2, now);
                     }
                 }
             }
@@ -475,11 +423,6 @@ impl State {
             }
             Event::Ended { target, code, seconds, why } => self.ps2_ended(target, code, seconds, why, now),
         }
-    }
-
-    fn checked_pcsx2(&mut self, ago: u64) {
-        self.ps2.kept.checked = unix_now().saturating_sub(ago);
-        self.fx.push(Effect::Ps2(Ask::Save));
     }
 
     fn uncover(&mut self) {
@@ -618,19 +561,11 @@ impl State {
         let (own, more) = (self.own_ps2(), self.more_here());
         let same = || tr("As all games");
         let three = |v: Option<bool>| v.map_or_else(same, on);
-        let version = k.build.clone().filter(|_| k.own.is_none()).unwrap_or_default();
         let (icon, label, value, help) = match r {
             Row::Folders => ("folder", "Folders with games", k.folders.len().to_string(), "Games you have copied from your own discs. Folders inside these are looked through as well, and so are those for Xbox 360 games."),
             Row::Pcsx2 => {
-                let (label, value) = match (&x.stage, &x.seen.pcsx2) {
-                    (Stage::Checking, _) => ("Look for a newer PCSX2", tr("Checking")),
-                    (Stage::Loading(p), _) => ("Get PCSX2", format!("{p}%")),
-                    (_, None) => ("Get PCSX2", tr("Not here yet")),
-                    (_, Some(h)) if !h.ours => ("PCSX2", tr("My own")),
-                    (Stage::Failed, _) => ("Look for a newer PCSX2", tr("Did not work")),
-                    _ => ("Look for a newer PCSX2", version),
-                };
-                ("down", label, value, "PCSX2 is the program that plays PS2 games. It is made by other people, and is not a part of RX360. Your memory cards are copied before each update.")
+                let value = own::state(&x.hunt, x.seen.pcsx2.as_ref().map(|h| h.ours), k.build.as_deref());
+                ("down", "PCSX2", value, "PCSX2 is the program that plays PS2 games. It is made by other people, and you get it from their page. RX360 finds it on your PC.")
             }
             Row::Bios => {
                 let all: Vec<String> = x.seen.bios.iter().map(|r| tr(bios::name(*r))).collect();
@@ -644,8 +579,7 @@ impl State {
             Row::Sharpening => ("brush", "Sharpening", tr(k.every.sharpening.name()), "Sharpen makes edges clearer. Upscale also makes up for a low resolution, and costs a little speed."),
             Row::Vsync => ("resume", "V-Sync", tr(k.every.vsync.name()), "On never shows two pictures at once. Off reacts faster, and suits screens with a changing refresh rate."),
             Row::Graphics => ("grid", "Graphics", tr(k.every.graphics.name()), "How PCSX2 talks to the graphics card. If games look wrong with one of them, try another."),
-            Row::AutoUpdate => ("globe", "Update PCSX2 automatically", on(k.auto_update), "Looks for a newer PCSX2 once a day, and puts it in place while no game is open."),
-            Row::GoBack => ("refresh", "Go back to the version before", k.before.clone().filter(|_| x.seen.can_go_back).unwrap_or_else(|| tr("None")), "If games run worse after an update. Choose it again to undo it. Saved games are not touched."),
+            Row::GoBack => ("refresh", "Go back to the version before", k.before.as_deref().filter(|_| x.seen.can_go_back).map_or_else(|| tr("None"), |b| own::shown(Some(b))), "If games run worse with another version. Choose it again to undo it. Saved games are not touched."),
             Row::OwnPcsx2 => ("pencil", "Use my own PCSX2", on(k.own.is_some()), "Plays with a PCSX2 you have set up yourself, with its settings and saved games. RX360 does not update it, or change anything in it."),
             Row::GameOptimised => ("resume", "Optimised settings", three(own.optimised), "Uses what PCSX2 knows about this game: what it needs to run without mistakes, and with a calm picture."),
             Row::GameFaster => {
@@ -674,7 +608,7 @@ impl State {
         };
         let steps = matches!(
             r,
-            Row::Optimised | Row::Faster | Row::Wide | Row::Quality | Row::Sharpening | Row::Vsync | Row::Graphics | Row::AutoUpdate | Row::GameOptimised | Row::GameFaster | Row::GameWide | Row::GameQuality
+            Row::Optimised | Row::Faster | Row::Wide | Row::Quality | Row::Sharpening | Row::Vsync | Row::Graphics | Row::GameOptimised | Row::GameFaster | Row::GameWide | Row::GameQuality
                 | Row::GameSharpening | Row::GameVsync | Row::GameGraphics | Row::GameSafer
         );
         Shown { label, value, help, steps, icon }
@@ -683,7 +617,7 @@ impl State {
     /// Left or right on a row with values.
     pub(crate) fn change_ps2(&mut self, r: Row, forward: bool, now: f64) {
         // Nothing that is changed here would reach a PCSX2 of the user's own.
-        if self.ps2.kept.own.is_some() && r != Row::AutoUpdate {
+        if self.ps2.kept.own.is_some() {
             return self.say("Your own PCSX2 keeps its own settings", now);
         }
         let every = &mut self.ps2.kept.every;
@@ -695,7 +629,6 @@ impl State {
             Row::Sharpening => every.sharpening = every.sharpening.next(!forward),
             Row::Vsync => every.vsync = every.vsync.next(!forward),
             Row::Graphics => every.graphics = every.graphics.next(!forward),
-            Row::AutoUpdate => self.ps2.kept.auto_update ^= true,
             _ => {
                 let all = every.faster;
                 let mut own = self.own_ps2();
@@ -727,15 +660,10 @@ impl State {
             Row::Pcsx2 => {
                 self.ps2.next = None;
                 match &self.ps2.seen.pcsx2 {
-                    None => self.ask_for_pcsx2(now),
+                    None => self.need_emulator(Console::Ps2, now),
                     Some(h) if !h.ours => self.say("Using your own PCSX2. RX360 does not update it", now),
                     Some(_) if self.ps2.running.is_some() => self.say(t!("Close {} first", self.ps2.running.as_ref().unwrap().1), now),
-                    Some(_) if self.getting_pcsx2() => self.say("Getting PCSX2", now),
-                    Some(_) => {
-                        (self.ps2.stage, self.ps2.by_hand) = (Stage::Checking, true);
-                        self.say("Looking for a newer PCSX2", now);
-                        self.fx.push(Effect::Ps2(Ask::Update { by_hand: true }));
-                    }
+                    Some(_) => self.another_emulator(Console::Ps2, now),
                 }
             }
             Row::Bios => {
@@ -764,9 +692,9 @@ impl State {
                     return self.say("There is no version to go back to", now);
                 }
                 self.ps2.kept.go_back();
-                let tag = self.ps2.kept.build.clone().unwrap_or_default();
-                note!(Info, "pcsx2.update", "went back a version"; version = tag, from = self.ps2.kept.before.as_deref().unwrap_or("none"));
-                self.say(t!("PCSX2 {} is in use now", tag), now);
+                let tag = own::shown(self.ps2.kept.build.as_deref());
+                note!(Info, "pcsx2.get", "went back a version"; version = tag, from = self.ps2.kept.before.as_deref().unwrap_or("none"));
+                self.say(t!("{} is in use now: {}", "PCSX2", tag), now);
                 self.fx.extend([Effect::Ps2(Ask::Save), Effect::Ps2(Ask::Look)]);
             }
             Row::OwnPcsx2 if self.ps2.kept.own.is_some() => self.ask_ps2(
@@ -776,7 +704,7 @@ impl State {
                 2,
                 now,
             ),
-            Row::OwnPcsx2 => self.fx.push(Effect::Choose(File::Pcsx2)),
+            Row::OwnPcsx2 => self.choose_own_pcsx2(),
             Row::GameCodes if self.ps2.kept.own.is_some() => self.say("Your own PCSX2 keeps its own settings", now),
             Row::GameCodes if self.more_here().is_none() => self.say("PCSX2 cannot tell which game this is, so there are no codes for it", now),
             Row::GameCodes => self.open_chooser(Purpose::Ps2Codes, now),
@@ -894,8 +822,8 @@ pub(crate) mod tests {
             draw(&s, 2.0);
         }
         let mut s = ready();
-        for (stage, ours) in [(Stage::Checking, true), (Stage::Failed, true), (Stage::Newest, true), (Stage::Idle, false)] {
-            s.ps2.stage = stage;
+        for (build, ours) in [("v1", true), ("copy-1", true), ("v1", false)] {
+            s.ps2.kept.build = Some(build.into());
             s.ps2.seen.pcsx2.as_mut().unwrap().ours = ours;
             s.open_page(Page::Ps2, 1.0);
             draw(&s, 2.0);
@@ -925,6 +853,17 @@ pub(crate) mod tests {
             assert!(s.question.is_some(), "{title}");
             draw(&s, 10.0);
         }
+        // The questions about the program itself.
+        let exe = || PathBuf::from("C:/Users/Someone With A Long Name/Downloads/a folder with a rather long name/program.exe");
+        for e in [own::Event::Sought(None), own::Event::Sought(Some(exe())), own::Event::HasOwn(exe()), own::Event::Ready("copy-1".into()), own::Event::Not("x".into())] {
+            let mut s = new();
+            go(&mut s, GTA, 8.0);
+            s.emulator_event(Console::Ps2, e, 9.0);
+            draw(&s, 11.0);
+        }
+        let mut s = ready();
+        s.another_emulator(Console::Ps2, 9.0);
+        draw(&s, 11.0);
         // Each question, by what leads to it, and each thing that is said in passing.
         let ways: [fn(&mut State); 22] = [
             |s| {
@@ -976,7 +915,7 @@ pub(crate) mod tests {
             |s| s.ps2_event(Event::Looked { bios: vec![], cards: 1 }, 9.0),
             |s| s.own_pcsx2("x".into(), false, 9.0),
             |s| s.own_pcsx2("x".into(), true, 9.0),
-            |s| s.answer_ps2(Say::Get, 9.0),
+            |s| s.need_emulator(Console::Ps2, 9.0),
         ];
         for way in ways {
             let mut s = ready();
@@ -996,15 +935,15 @@ pub(crate) mod tests {
         assert!(s.take_effects().contains(&Effect::GetArtwork));
         // The games are there, so what is missing for them is asked at once.
         s.ps2_event(Event::Found(2), 4.0);
-        assert_eq!((toast(&s), answers(&s)), ("2 PS2 games found", vec!["Get PCSX2", "Use one I have", "Not now"]));
-        say(&mut s, "Get PCSX2", 5.0);
-        assert_eq!(asked(&mut s), [Ask::Update { by_hand: true }, Ask::Find { who: s.people.current.clone() }], "the BIOS is looked for while it loads");
-        s.ps2_event(Event::Loading(50), 6.0);
+        assert_eq!(asked(&mut s), [Ask::Own(own::Ask::Seek)]);
+        s.ps2_event(Event::Own(own::Event::Sought(Some("D:/x/pcsx2-qt.exe".into()))), 4.5);
+        say(&mut s, "Use it", 5.0);
+        assert_eq!(asked(&mut s), [Ask::Own(own::Ask::Take { exe: "D:/x/pcsx2-qt.exe".into(), sure: false })]);
+        s.ps2_event(Event::Own(own::Event::Ready("copy-1".into())), 6.0);
+        assert_eq!(s.ps2.kept.build.as_deref(), Some("copy-1"));
+        assert_eq!(asked(&mut s), [Ask::Save, Ask::Look, Ask::Find { who: s.people.current.clone() }], "and the BIOS is looked for");
         s.ps2_event(Event::Looked { bios: vec!['E'], cards: 1 }, 7.0);
         assert!(s.question.is_none() && s.ps2.kept.taken, "there is nothing to ask if it was found");
-        s.ps2_event(Event::Installed("v2.6.3".into()), 8.0);
-        assert_eq!(s.ps2.kept.build.as_deref(), Some("v2.6.3"));
-        assert!(asked(&mut s).contains(&Ask::Look));
         s.ps2.seen = Seen { pcsx2: Some(Here { exe: "x".into(), ours: true }), bios: vec!['E'], can_go_back: false };
         s.leave_screens(9.0);
         go(&mut s, GTA, 10.0);
@@ -1018,14 +957,13 @@ pub(crate) mod tests {
     fn the_game_that_was_wanted_starts_by_itself() {
         let mut s = new();
         go(&mut s, GTA, 1.0);
-        say(&mut s, "Get PCSX2", 2.0);
-        assert_eq!(toast(&s), "Getting PCSX2. The game starts when it is there");
-        // No BIOS is on this PC. That is asked while it loads, and the download goes on behind the question.
+        s.ps2_event(Event::Own(own::Event::Ready("copy-1".into())), 2.0);
+        s.take_effects();
+        s.ps2_event(there(), 2.5);
+        assert!(s.question.is_none(), "it is being looked for");
+        // No BIOS is on this PC.
         s.ps2_event(Event::Looked { bios: vec![], cards: 0 }, 3.0);
         assert_eq!(answers(&s), ["Choose the file", "How to get it", "Not now"]);
-        s.ps2_event(Event::Installed("v2.6.3".into()), 4.0);
-        s.ps2_event(there(), 4.5);
-        assert_eq!(answers(&s)[0], "Choose the file", "the question stays");
         say(&mut s, "Choose the file", 5.0);
         assert!(s.take_effects().contains(&Effect::Choose(File::Bios)));
         // A wrong file first.
@@ -1037,23 +975,22 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_bios_that_comes_first_waits_for_pcsx2() {
+    fn the_game_waits_until_everything_was_looked_through() {
         let mut s = new();
         go(&mut s, GTA, 1.0);
-        say(&mut s, "Get PCSX2", 2.0);
-        s.ps2_event(Event::Looked { bios: vec![], cards: 0 }, 3.0);
-        say(&mut s, "Choose the file", 4.0);
-        s.ps2_event(Event::Bios(Ok(Some('A'))), 5.0);
-        assert!(started(&asked(&mut s)).is_none());
-        s.ps2_event(Event::Installed("v2.6.3".into()), 6.0);
+        s.ps2_event(Event::Own(own::Event::Ready("copy-1".into())), 2.0);
         let Event::Seen(mut seen) = there() else { panic!() };
         seen.bios = vec!['A'];
-        s.ps2_event(Event::Seen(seen), 7.0);
+        s.ps2_event(Event::Seen(seen), 3.0);
+        assert!(started(&asked(&mut s)).is_none(), "the saved games of another PCSX2 may be on their way");
+        s.ps2_event(Event::Looked { bios: vec!['A'], cards: 1 }, 4.0);
         assert!(started(&asked(&mut s)).is_some());
         // Whoever says no is left in peace.
         let mut s = new();
         go(&mut s, GTA, 1.0);
+        s.ps2_event(Event::Own(own::Event::Sought(None)), 1.5);
         say(&mut s, "Not now", 2.0);
+        s.take_effects();
         s.ps2_event(there(), 3.0);
         assert!(s.question.is_none() && asked(&mut s).is_empty());
     }

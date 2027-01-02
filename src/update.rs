@@ -84,15 +84,17 @@ impl State {
     fn ask_update(&mut self, now: f64) {
         let Some(new) = self.update.latest.clone() else { return };
         self.update.asked = true;
-        let (first, text) = if self.update.installed {
-            (("Update now", Answer::UpdateNow), t!("RX360 {} is available. You have {}. RX360 closes while it is installed, and opens again.", new, HERE))
+        let mut answers = vec![("Open the download page", Answer::UpdatePage), ("Later", Answer::Nothing), ("Skip this version", Answer::UpdateSkip)];
+        let text = if self.update.installed {
+            answers.insert(0, ("Install it for me", Answer::UpdateNow));
+            t!("RX360 {} is available. You have {}. RX360 closes while it is installed, and opens again. Microsoft Defender may show an alert or block it, as it is not signed.", new, HERE)
         } else {
-            (("Open the download page", Answer::UpdatePage), t!("RX360 {} is available. You have {}. This copy was not installed, so get the new one from its download page.", new, HERE))
+            t!("RX360 {} is available. You have {}. This copy was not installed, so get the new one from its download page.", new, HERE)
         };
         self.question = Some(Question {
             title: t!("Update RX360?"),
             text,
-            answers: vec![first, ("What is new", Answer::UpdateNotes), ("Later", Answer::Nothing), ("Skip this version", Answer::UpdateSkip)],
+            answers,
             sel: 0,
             opened: now,
         });
@@ -312,6 +314,18 @@ mod tests {
         assert!(!s.take_effects().iter().any(|e| matches!(e, Effect::UpdateInstall(_))));
         s.update_row(21.0);
         assert!(s.take_effects().iter().any(|e| matches!(e, Effect::UpdateInstall(_))));
+    }
+
+    #[test]
+    fn a_copy_that_was_not_installed_gets_its_page_only() {
+        let mut s = newer_is_out();
+        answer(&mut s, 1);
+        assert!(s.take_effects().iter().any(|e| matches!(e, Effect::Open { target, .. } if target.ends_with("/releases/tag/v99.0.0"))));
+        s.update.installed = false;
+        s.update_row(20.0);
+        answer(&mut s, 0);
+        let fx = s.take_effects();
+        assert!(fx.iter().any(|e| matches!(e, Effect::Open { .. })) && !fx.iter().any(|e| matches!(e, Effect::UpdateDownload(_))), "{fx:?}");
     }
 
     #[test]

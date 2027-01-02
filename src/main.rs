@@ -42,7 +42,6 @@ mod saver;
 mod scene;
 mod screens;
 mod seats;
-mod setup;
 mod settings;
 mod shelf;
 mod shot;
@@ -54,6 +53,7 @@ mod tube;
 mod update;
 mod xbox;
 
+use emu::own::Console;
 use library::Game;
 use lists::{File, Keys};
 use render::{Fit, Renderer};
@@ -102,7 +102,6 @@ pub enum Msg {
     Steam(Vec<accounts::Account>, Option<u64>),
     Gamer(gamer::Reply),
     Tube(tube::Event),
-    Liner(setup::Event),
     Update(update::Event),
     Xbox(xbox::work::Event),
     Ps2(ps2::work::Event),
@@ -509,7 +508,7 @@ fn scan_ps3(found: &Found, folders: &[PathBuf], ready: impl Fn()) {
 /// Do something for Xbox 360 games that takes a while.
 fn xbox_work(dir: PathBuf, kept: xbox::xenia::Kept, ask: xbox::work::Ask, proxy: Proxy) {
     xbox::work::heed(&ask);
-    std::thread::spawn(move || xbox::work::run(&Default::default(), &dir, &kept, ask, |e| proxy.send_event(Msg::Xbox(e)).is_ok()));
+    std::thread::spawn(move || xbox::work::run(&dir, &kept, ask, |e| proxy.send_event(Msg::Xbox(e)).is_ok()));
 }
 
 /// List the apps at once, then make the icons that are not saved yet.
@@ -627,9 +626,7 @@ impl App {
         let now = self.now();
         self.state.check_for_update(false, now);
         self.xbox(xbox::work::Ask::Look);
-        self.state.check_xenia();
         self.ps2(ps2::work::Ask::Look);
-        self.state.check_pcsx2();
         self.ps3(ps3::work::Ask::Look);
         self.state.check_rpcs3();
         self.find_steam();
@@ -679,7 +676,7 @@ impl App {
         }
         let pc = Pc { screen: self.screen_for_games(), pads: self.pads.here() };
         ps2::work::heed(&ask);
-        self.away(move |dir, proxy| ps2::work::run(&Default::default(), &dir, &kept, ask, pc, |e| proxy.send_event(Msg::Ps2(e)).is_ok()));
+        self.away(move |dir, proxy| ps2::work::run(&dir, &kept, ask, pc, |e| proxy.send_event(Msg::Ps2(e)).is_ok()));
     }
 
     fn ps3(&mut self, ask: ps3::work::Ask) {
@@ -716,15 +713,16 @@ impl App {
         let screen = self.gfx.as_ref().map_or(String::new(), |g| format!("{} x {}, {:.0} Hz", g.main.config.width, g.main.config.height, refresh_rate(&g.main.window)));
         self.saver.finish();
         let count = |what: Option<library::Source>| s.games.iter().filter(|g| if let Some(w) = what { g.source == w } else { !g.source.emulated() }).count();
+        let version = |b: &Option<String>| b.as_deref().and_then(emu::own::version).unwrap_or("one the user got").to_string();
         let facts = [
             ("windows", platform::system()),
             ("graphics", self.gfx.as_ref().map_or(String::new(), |g| g.gpu.name.clone())),
             ("screen", screen),
             ("language", lang::code(&s.settings.language)),
             ("games", format!("{}, {} for Xbox 360, {} for PS2, {} for PS3", count(None), count(Some(library::Source::Xbox)), count(Some(library::Source::Ps2)), count(Some(library::Source::Ps3)))),
-            ("xenia", x.seen.xenia.as_ref().map_or("none".into(), |h| if h.ours { x.kept.build.clone().unwrap_or_default() } else { "the user's own".into() })),
-            ("pcsx2", s.ps2.seen.pcsx2.as_ref().map_or("none".into(), |h| format!("{}, {} BIOS", if h.ours { s.ps2.kept.build.as_deref().unwrap_or("") } else { "the user's own" }, s.ps2.seen.bios.len()))),
-            ("rpcs3", s.ps3.seen.rpcs3.as_ref().map_or("none".into(), |h| format!("{}, Sony's file {}", if h.ours { s.ps3.kept.build.as_deref().unwrap_or("") } else { "the user's own" }, s.ps3.seen.sony.as_deref().unwrap_or("none")))),
+            ("xenia", x.seen.xenia.as_ref().map_or("none".into(), |h| if h.ours { version(&x.kept.build) } else { "the user's own".into() })),
+            ("pcsx2", s.ps2.seen.pcsx2.as_ref().map_or("none".into(), |h| format!("{}, {} BIOS", if h.ours { version(&s.ps2.kept.build) } else { "the user's own".into() }, s.ps2.seen.bios.len()))),
+            ("rpcs3", s.ps3.seen.rpcs3.as_ref().map_or("none".into(), |h| format!("{}, Sony's file {}", if h.ours { version(&s.ps3.kept.build) } else { "the user's own".into() }, s.ps3.seen.sony.as_deref().unwrap_or("none")))),
         ];
         let people = s.people.list.iter().flat_map(|p| [p.name.clone(), p.xbox.as_ref().map_or(String::new(), |i| i.gamertag.clone())]);
         let names: Vec<String> = people.chain([s.gamertag(), platform::user_name()]).chain(s.accounts.iter().map(|a| a.profile.name.clone())).collect();
@@ -889,6 +887,7 @@ impl App {
             // Steam may have started, or someone else signed in, since this program did.
             self.find_steam();
             self.state.back_ps3(now);
+            self.state.back_from_page();
         }
         w.set_minimized(false);
         platform::take_front(w);
@@ -896,8 +895,6 @@ impl App {
         // Opened again, perhaps after days in the background.
         if self.started {
             self.state.check_for_update(false, now);
-            self.state.check_xenia();
-            self.state.check_pcsx2();
             self.state.check_rpcs3();
             self.state.offer_update(now);
         }
@@ -910,6 +907,7 @@ impl App {
         self.booting = false;
         if let Some(g) = &self.gfx {
             g.main.window.set_visible(false);
+            platform::leave_front(&g.main.window);
         }
         self.set_focus(false, self.overlay_focus);
     }
@@ -1166,7 +1164,16 @@ impl App {
                     let own_window = what == What::Site && self.state.settings.sites == looks::Sites::Window;
                     let r = if own_window { platform::open_site(&target) } else { platform::open(&target, &args).map(|()| String::new()) };
                     let browser = r.as_ref().map(Clone::clone).unwrap_or_default();
-                    if !self.check("Could not open that", r.map(drop)) {
+                    if what != What::Site
+                        && let Err(e) = &r
+                        && e.kind() == std::io::ErrorKind::NotFound
+                    {
+                        // Uninstalled since RX360 looked, so it looks again.
+                        note!(Warn, "play", "it is not there any more"; error = e);
+                        let now = self.now();
+                        self.state.launch_gone(now);
+                        scan_apps(self.dir.clone(), self.proxy.clone());
+                    } else if !self.check("Could not open that", r.map(drop)) {
                         self.state.launch_failed();
                     } else if let Some((title, target, app)) = self.state.launched() {
                         self.launches.push(recall::Launch { title, target, app, at: library::unix_now(), before, browser, window: None });
@@ -1418,7 +1425,7 @@ impl App {
                             _ => platform::Pick::Picture,
                         };
                         let Some(p) = platform::choose_file(owner, kind) else {
-                            if matches!(what, File::Pcsx2 | File::Bios | File::Rpcs3 | File::Sony) {
+                            if matches!(what, File::Xenia | File::Pcsx2 | File::Bios | File::Rpcs3 | File::Sony) {
                                 let _ = proxy.send_event(Msg::ChoseNothing);
                             }
                             return;
@@ -1478,9 +1485,6 @@ impl App {
                     let _ = self.startup.send(platform::AtStart { background: s.startup, boot: s.boot, old_task });
                 }
                 Effect::TubeLook => check_tube(self.proxy.clone()),
-                Effect::GetLiner => self.away(|dir, proxy| setup::get(&liner::LINER, &dir, false, |e| proxy.send_event(Msg::Liner(e)).is_ok())),
-                Effect::GetTube { update } => self.away(move |dir, proxy| setup::get(&tube::TUBE, &dir, update, |e| proxy.send_event(Msg::Tube(tube::Event::Setup(e))).is_ok())),
-                Effect::FindApps => scan_apps(self.dir.clone(), self.proxy.clone()),
                 Effect::UpdateCheck => self.away(|_, proxy| drop(proxy.send_event(Msg::Update(update::check())))),
                 Effect::UpdateDownload(v) => self.away(move |dir, proxy| drop(proxy.send_event(Msg::Update(update::download(&dir.join("updates"), &v))))),
                 Effect::UpdateInstall(p) => {
@@ -1643,21 +1647,21 @@ impl App {
             }
             File::XboxFolder => return self.state.xbox_folder(path, now),
             File::Xenia => {
-                let good = xbox::xenia::is_xenia(&path);
-                return self.state.own_xenia(path, good, now);
+                let good = self.state.xbox.hunt.as_it_is && xbox::xenia::is_xenia(&path);
+                return self.state.chose_emulator(Console::Xbox, path, good, now);
             }
             File::Ps2Folder => return self.state.ps2_folder(path, now),
             File::Pcsx2 => {
-                let good = ps2::pcsx2::is_pcsx2(&path);
-                return self.state.own_pcsx2(path, good, now);
+                let good = self.state.ps2.hunt.as_it_is && ps2::pcsx2::is_pcsx2(&path);
+                return self.state.chose_emulator(Console::Ps2, path, good, now);
             }
             File::Bios => return self.ps2(ps2::work::Ask::Bios(path)),
             File::Ps2Card => return self.state.ps2_card(path),
             File::Ps2Codes => return self.state.ps2_codes(path),
             File::Ps3Folder => return self.state.ps3_folder(path, now),
             File::Rpcs3 => {
-                let good = ps3::rpcs3::is_rpcs3(&path);
-                return self.state.own_rpcs3(path, good, now);
+                let good = self.state.ps3.hunt.as_it_is && ps3::rpcs3::is_rpcs3(&path);
+                return self.state.chose_emulator(Console::Ps3, path, good, now);
             }
             File::Sony => return self.state.ps3_sony(path, now),
             File::Ps3Saves => return self.state.ps3_saves(path),
@@ -2188,8 +2192,6 @@ impl ApplicationHandler<Msg> for App {
                 // Now that the dashboard's own apps are among them.
                 art::use_saved(&self.dir.join("art"), &mut self.state.apps);
                 self.warm = true;
-                let (now, in_front) = (self.now(), self.main_focus);
-                self.state.liner_ready(in_front, now);
                 self.after(el);
             }
             Msg::Icon(target, icon) => {
@@ -2240,7 +2242,8 @@ impl ApplicationHandler<Msg> for App {
                 self.after(el);
             }
             Msg::Update(e) => {
-                let (now, in_front) = (self.now(), self.main_focus);
+                let now = self.now();
+                let in_front = self.main_focus;
                 self.state.update_event(e, in_front, now);
                 self.after(el);
             }
@@ -2282,18 +2285,13 @@ impl ApplicationHandler<Msg> for App {
                 self.after(el);
             }
             Msg::ChoseNothing => {
+                self.state.xbox.next = None;
                 self.state.chose_no_ps2_file();
                 self.state.chose_no_ps3_file();
-            }
-            Msg::Liner(e) => {
-                let now = self.now();
-                self.state.liner_event(e, now);
-                self.after(el);
             }
             Msg::Tube(e) => {
                 let now = self.now();
                 self.state.tube_event(e, now);
-                self.state.tube_ready(self.main_focus, now);
                 self.after(el);
             }
             Msg::Media((song, volume)) => {
@@ -2399,6 +2397,10 @@ impl ApplicationHandler<Msg> for App {
             return;
         }
         let overlay = pane == Pane::Guide;
+        // Nobody types into what cannot be seen, though Windows may leave the keyboard there.
+        if !overlay && matches!(ev, WindowEvent::KeyboardInput { .. }) && (self.state.away || g.main.window.is_minimized() == Some(true)) {
+            return;
+        }
         let key = match &ev {
             WindowEvent::KeyboardInput { event, .. } => Some((input::Key::Board(event.physical_key), event.state)),
             WindowEvent::MouseInput { button, state, .. } => Some((input::Key::Mouse(*button), *state)),
@@ -2422,6 +2424,9 @@ impl ApplicationHandler<Msg> for App {
             }
             WindowEvent::Focused(f) => {
                 self.focused(overlay, f);
+                if f && !overlay {
+                    self.state.back_from_page();
+                }
                 self.after(el);
             }
             WindowEvent::Occluded(o) if !overlay && !self.state.away => {
